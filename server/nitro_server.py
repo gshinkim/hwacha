@@ -50,11 +50,8 @@ def _matrix(m):
 
 
 def _loada(source):
-    """te.loada, with constant species made boundary species, as libroadrunner treats them. The installed
-    tellurium_nitro's Rust front end keeps them floating (consumed by reactions; steady state then falls back to
-    roadrunner and fails with "index N is out of bounds"). ponytail: drop once tellurium_nitro >= d4a8d838 ships."""
-    sbml = te.antimonyToSBML(source)
-    return te.loadSBMLModel(re.sub(r'(<species\b[^>]*?)boundaryCondition="false"([^>]*?constant="true")', r'\1boundaryCondition="true"\2', sbml))
+    """te.loada on RoadRunner Nitro. Hwacha's Python has no libroadrunner (scripts/setup-engine.sh)."""
+    return te.loada(source)
 
 
 class Session:
@@ -88,7 +85,10 @@ class Session:
         items = dict(values or {})
         if scan:
             items[scan["varyingParameter"]] = scan["varyingParameterValue"]
+        rules = set(rr.getAssignmentRuleIds()) if items else ()
         for name, v in items.items():
+            if name in rules:
+                raise ValueError(f"'{name}' is set by an assignment rule; change the rule or its inputs instead.")
             if rr is self.rr and name.startswith("init("):
                 self.dirty_init = True
             rr.setValue(name, float(v))
@@ -248,7 +248,17 @@ class Bridge:
     bridge.hello, and resolves the call with the app's bridge.reply. All state lives on the event loop thread."""
 
     def __init__(self):
-        self.app, self.pending, self.next = None, {}, 0  # pending: callId -> (future, caller progress fn, app ws, key)
+        self.apps, self.pending, self.next = [], {}, 0  # pending: callId -> (future, caller progress fn, app ws, key)
+
+    @property
+    def app(self):
+        """The window that said hello last and is still open: closing a dev tab hands the AI back to the app window."""
+        return self.apps[-1] if self.apps else None
+
+    def hello(self, ws):
+        if ws in self.apps:
+            self.apps.remove(ws)
+        self.apps.append(ws)
 
     async def call(self, msg, progress, key=None):
         p = msg.get("payload") or {}
@@ -297,8 +307,8 @@ class Bridge:
                     pass  # closed() fails the call
 
     def closed(self, ws):
-        if self.app is ws:
-            self.app = None
+        if ws in self.apps:
+            self.apps.remove(ws)
         for cid, (fut, _, app, _k) in list(self.pending.items()):
             if app is ws and not fut.done():
                 fut.set_exception(RuntimeError(f"The Hwacha app closed (or reloaded) during call {cid}. {APP_CLOSED}"))
@@ -341,7 +351,8 @@ async def serve_socket(ws):
         t, p = msg["type"], msg.get("payload") or {}
         try:
             if t == "bridge.hello":
-                BRIDGE.app, data = ws, {"ok": True}
+                BRIDGE.hello(ws)
+                data = {"ok": True}
             elif t == "bridge.call":
                 data = await BRIDGE.call(msg, lambda prog: ws.send(_dumps({"id": msg.get("id"), "progress": prog})),
                                          (ws, msg.get("id")))

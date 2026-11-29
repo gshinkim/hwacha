@@ -1,6 +1,6 @@
 # Running Hwacha
 
-Requires macOS 13+, Homebrew Python at `/opt/homebrew/bin/python3` with `tellurium_nitro`, `numpy`, `scipy`, `websockets`, plus Node (for building the UI) and the Xcode command-line tools (`swiftc`).
+Requires macOS 13+, Hwacha's own Python at `~/Library/Application Support/Hwacha/python` (made by `scripts/setup-engine.sh`: tellurium-nitro + RoadRunner Nitro, no libroadrunner), plus Node (for building the UI) and the Xcode command-line tools (`swiftc`).
 
 ## Desktop app
 

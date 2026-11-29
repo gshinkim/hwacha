@@ -23,13 +23,10 @@ Open the **Terminal** app and paste these lines one block at a time.
    xcode-select --install   # Apple's command-line tools; skip if already installed
    ```
 
-2. Install the Nitro engine and Tellurium Nitro for Python:
+2. Download Tellurium Nitro (it includes the source of the Nitro engine):
 
    ```sh
-   python3 -m pip install --break-system-packages git+https://github.com/gshinkim/libroadrunner_nitro.git
    git clone https://github.com/gshinkim/tellurium-nitro.git
-   cd tellurium-nitro && python3 -m pip install --break-system-packages . && cd ..
-   python3 -m pip install --break-system-packages numpy scipy pandas websockets
    ```
 
 3. Download Hwacha and build the app:
@@ -37,6 +34,7 @@ Open the **Terminal** app and paste these lines one block at a time.
    ```sh
    git clone https://github.com/gshinkim/hwacha.git
    cd hwacha
+   scripts/setup-engine.sh ../tellurium-nitro   # Hwacha's own Python: Nitro engine only, no libroadrunner (1-3 min)
    (cd hwacha && npm ci)
    scripts/package-mac.sh
    open build/Hwacha.app
@@ -44,7 +42,9 @@ Open the **Terminal** app and paste these lines one block at a time.
 
    The first time, macOS may say the app is from an unidentified developer. Right-click **Hwacha.app**, choose **Open**, then **Open** again.
 
-To update later: `git pull`, then run `scripts/package-mac.sh` again.
+To update later: `git pull`, then run `scripts/package-mac.sh` again. After updating tellurium-nitro, run `scripts/setup-engine.sh` again too.
+
+Hwacha runs every simulation on RoadRunner Nitro. `setup-engine.sh` puts its Python in `~/Library/Application Support/Hwacha/python` and leaves libroadrunner out on purpose, so nothing can quietly fall back to it.
 
 ## A five-minute tour
 
@@ -140,8 +140,8 @@ On the Mac where Hwacha was built, this is already done: both Claude Code and Co
 On another Mac, install Hwacha first. Then run these two lines once in Terminal. Replace `<path-to-hwacha>` with the folder you cloned Hwacha into.
 
 ```sh
-claude mcp add --scope user hwacha -- /opt/homebrew/bin/python3 <path-to-hwacha>/server/mcp_server.py --root "$HOME/Library/Application Support/Hwacha/projects"
-codex mcp add hwacha -- /opt/homebrew/bin/python3 <path-to-hwacha>/server/mcp_server.py --root "$HOME/Library/Application Support/Hwacha/projects"
+claude mcp add --scope user hwacha -- "$HOME/Library/Application Support/Hwacha/python/bin/python3" <path-to-hwacha>/server/mcp_server.py --root "$HOME/Library/Application Support/Hwacha/projects"
+codex mcp add hwacha -- "$HOME/Library/Application Support/Hwacha/python/bin/python3" <path-to-hwacha>/server/mcp_server.py --root "$HOME/Library/Application Support/Hwacha/projects"
 ```
 
 You only need the line for the assistant you use. Check it with `claude mcp list` (it should say **Connected**) or `codex mcp list`. Then open **Hwacha.app** and start a new Claude Code or Codex session.

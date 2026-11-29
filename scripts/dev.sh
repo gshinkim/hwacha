@@ -3,7 +3,7 @@
 # Usage: scripts/dev.sh   Ctrl-C stops both.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-/opt/homebrew/bin/python3 -u "$ROOT/server/nitro_server.py" &
+"$HOME/Library/Application Support/Hwacha/python/bin/python3" -u "$ROOT/server/nitro_server.py" &
 SERVER=$!
 trap 'kill $SERVER 2>/dev/null' EXIT INT TERM
 cd "$ROOT/hwacha" && npx vite

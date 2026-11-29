@@ -4,7 +4,9 @@ import AppKit
 import WebKit
 
 let uiPort: UInt16 = 47138, enginePort: UInt16 = 47137
-let python = "/opt/homebrew/bin/python3"
+// Hwacha's own Python: tellurium-nitro + RoadRunner Nitro and no libroadrunner (scripts/setup-engine.sh).
+let python = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Application Support/Hwacha/python/bin/python3").path
 let uiURL = URL(string: "http://127.0.0.1:\(uiPort)/WebIridium/")!
 let logURL = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Logs/IridiumNitro.log")
@@ -71,7 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         }
         let res = Bundle.main.resourceURL!
         guard FileManager.default.isExecutableFile(atPath: python) else {
-            showStatus("Python not found at \(python)", detail: "Install Homebrew python3 with tellurium_nitro."); return
+            showStatus("Hwacha's engine is not installed", detail: "Run scripts/setup-engine.sh in the Hwacha folder, then reopen Hwacha."); return
         }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: python)

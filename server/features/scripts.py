@@ -81,7 +81,7 @@ def delete(ctx, payload):
     return {"deleted": payload["name"]}
 
 
-PYTHON = "/opt/homebrew/bin/python3" if os.path.exists("/opt/homebrew/bin/python3") else sys.executable
+PYTHON = sys.executable  # the server's own Nitro-only Python, so scripts use the same engine
 
 RUNNER = r'''
 import json, sys

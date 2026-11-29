@@ -5,7 +5,7 @@
 ## Add to Claude Code
 
 ```sh
-claude mcp add hwacha -- /opt/homebrew/bin/python3 <path-to-hwacha>/server/mcp_server.py --root <dir>
+claude mcp add hwacha -- "$HOME/Library/Application Support/Hwacha/python/bin/python3" <path-to-hwacha>/server/mcp_server.py --root <dir>
 ```
 
 `<dir>` is the project folder that the server may read and write, for example `~/models/glycolysis`. Add `--scope user` to make it available in every project. Check it with `claude mcp list`, or `/mcp` inside Claude Code.
@@ -16,11 +16,11 @@ Put this in `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.hwacha]
-command = "/opt/homebrew/bin/python3"
+command = "/Users/<you>/Library/Application Support/Hwacha/python/bin/python3"
 args = ["<path-to-hwacha>/server/mcp_server.py", "--root", "/path/to/project"]
 ```
 
-Or run `codex mcp add hwacha -- /opt/homebrew/bin/python3 <path-to-hwacha>/server/mcp_server.py --root /path/to/project`.
+Or run `codex mcp add hwacha -- "$HOME/Library/Application Support/Hwacha/python/bin/python3" <path-to-hwacha>/server/mcp_server.py --root /path/to/project`.
 
 ## App tools: drive the open Hwacha window
 

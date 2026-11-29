@@ -118,6 +118,13 @@ try:
     m = json.loads(lines.get(timeout=10))
     assert m["id"] == 16 and m["result"]["isError"] and "Cancelled" in m["result"]["content"][0]["text"], m
 
+    # a second window (dev tab) says hello last, then closes: the AI falls back to the app window, not "not open"
+    with connect(f"ws://127.0.0.1:{PORT}") as tab:
+        tab.send(json.dumps({"type": "bridge.hello", "id": 1, "payload": {"client": "hwacha-app", "version": 1}}))
+        assert json.loads(tab.recv())["data"] == {"ok": True}
+    time.sleep(0.3)
+    assert tool(17, "app_status") == {"action": "app.status", "args": {}}
+
     err = tool(14, "app_calibrate_run", {"preset": "Quick"}, ok=False)
     assert "closed" in err and "Open Hwacha.app" in err, err
     assert "The Hwacha app is not open" in tool(15, "app_status", ok=False)  # registration dropped on close

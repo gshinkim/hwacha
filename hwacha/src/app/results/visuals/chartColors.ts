@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import type { GraphSettings } from "@/features/savedData";
+import { defaultGraphSettings as D } from "@/globals/graphPresets";
 
 /** Theme colors resolved to rgb() so WebGL/canvas charts can use them. */
 export type ChartColors = {
@@ -65,4 +67,41 @@ export const useChartColors = (): ChartColors => {
     return () => observer.disconnect();
   }, []);
   return colors;
+};
+
+/**
+ * Swaps colors the user never changed from the light defaults for theme colors,
+ * so the 2D plot follows the app theme. Edited colors and presets stay as set.
+ */
+export const themeGraphSettings = (
+  g: GraphSettings,
+  c: ChartColors,
+): GraphSettings => {
+  const t = (v: string, d: string, themed: string) =>
+    v.toLowerCase() === d.toLowerCase() ? themed : v;
+  return {
+    ...g,
+    backgroundColor: t(g.backgroundColor, D.backgroundColor, c.bg),
+    drawingAreaColor: t(g.drawingAreaColor, D.drawingAreaColor, c.bg),
+    titleColor: t(g.titleColor, D.titleColor, c.fg),
+    borderColor: t(g.borderColor, D.borderColor, c.fg),
+    xAxis: { ...g.xAxis, color: t(g.xAxis.color, D.xAxis.color, c.fg) },
+    yAxis: { ...g.yAxis, color: t(g.yAxis.color, D.yAxis.color, c.fg) },
+    majorGrid: {
+      ...g.majorGrid,
+      xColor: t(g.majorGrid.xColor, D.majorGrid.xColor, c.dim),
+      yColor: t(g.majorGrid.yColor, D.majorGrid.yColor, c.dim),
+    },
+    minorGrid: {
+      ...g.minorGrid,
+      xColor: t(g.minorGrid.xColor, D.minorGrid.xColor, c.line),
+      yColor: t(g.minorGrid.yColor, D.minorGrid.yColor, c.line),
+    },
+    legend: {
+      ...g.legend,
+      textColor: t(g.legend.textColor, D.legend.textColor, c.fg),
+      backgroundColor: t(g.legend.backgroundColor, D.legend.backgroundColor, c.bg),
+      borderColor: t(g.legend.borderColor, D.legend.borderColor, c.fg),
+    },
+  };
 };

@@ -11,6 +11,7 @@ import { graphSettingsAtom } from "@/globals/graphPresets";
 import { independentVariableAtom, paletteAtom } from "@/globals/settings";
 import { useScanIndependentVariable } from "@/features/simulation/useScanIndependentVariable";
 import { generatePlotParameters } from "../generatePlotParameters";
+import { themeGraphSettings, useChartColors } from "./chartColors";
 
 import { xAxisTitleAtom, yAxisTitleAtom } from "@/globals/plot";
 import type { Dataset } from "@/globals/overlays";
@@ -32,7 +33,10 @@ const SeriesLineChart = ({
   const palette = useAtomValue(paletteAtom);
   const scanIndependentVariable = useScanIndependentVariable();
   const timeCourseIndependentVariable = useAtomValue(independentVariableAtom);
-  const graphSettings = useAtomValue(graphSettingsAtom);
+  const graphSettings = themeGraphSettings(
+    useAtomValue(graphSettingsAtom),
+    useChartColors(),
+  );
   const legendSettings = graphSettings.legend;
   const xAxisTitle = useAtomValue(xAxisTitleAtom);
   const yAxisTitle = useAtomValue(yAxisTitleAtom);
