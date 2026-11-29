@@ -1,0 +1,77 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.strip {
+  display: flex;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3) var(--spacing-4) 0;
+  border-bottom: var(--border-layer1);
+  background-color: var(--color-layer1-bg);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  flex-shrink: 0;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  min-height: 32px;
+  padding: var(--spacing-2) var(--spacing-5);
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: var(--border-radius) var(--border-radius) 0 0;
+  background: none;
+  color: var(--color-layer1-fg-dim);
+  font: inherit;
+  font-size: var(--font-size-medium);
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--color-layer1-fg);
+    background-color: var(--color-ghost-button-hover-bg);
+  }
+
+  &:focus-visible {
+    outline: var(--outline-focused);
+  }
+}
+
+/* separates the model source from the tool modes that work on it */
+.sep {
+  align-self: center;
+  width: 1px;
+  height: 18px;
+  margin: 0 var(--spacing-2);
+  background-color: var(--color-layer1-border);
+  flex-shrink: 0;
+}
+
+.active {
+  color: var(--color-layer1-fg);
+  background-color: var(--color-layer2-bg);
+  border-color: var(--color-layer1-border);
+  margin-bottom: -1px;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+
+  & > * {
+    flex: 1;
+    min-height: 0;
+  }
+}
+
+.page[hidden] {
+  display: none;
+}

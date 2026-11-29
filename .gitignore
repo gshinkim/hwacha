@@ -1,7 +1,13 @@
+# local-only
 reference/
 build/
-hwacha/
 libroadrunner_nitro/
+.impeccable/
+graphify-out/
+hwacha/graphify-out/
+# generated
+node_modules/
+hwacha/dist/
 __pycache__/
 *.pyc
-node_modules/
+.DS_Store

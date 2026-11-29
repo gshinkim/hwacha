@@ -1,0 +1,24 @@
+.legend {
+  /* Thsese are set in the JS */
+  --drag-x: 0px;
+  --drag-y: 0px;
+  position: absolute;
+  top: calc(25px + var(--drag-y));
+  right: calc(25px - var(--drag-x));
+
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 300px;
+  max-width: 50%;
+  overflow: auto;
+  z-index: 999;
+  cursor: move;
+}
+
+.item {
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}

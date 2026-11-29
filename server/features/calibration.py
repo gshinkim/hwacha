@@ -641,7 +641,8 @@ def suggest_parameters(rr):
             continue
         v = float(rr.getValue(pid))
         if v > 0:
-            out.append({"id": pid, "value": v, "lower": v / 100, "upper": v * 100, "scale": "log10", "fit": True,
+            out.append({"id": pid, "value": v, "lower": float(f"{v / 100:.4g}"), "upper": float(f"{v * 100:.4g}"),  # rounded: 0.0035, not 0.0034999999
+                         "scale": "log10", "fit": True,
                         "boundSource": "heuristic"})
         else:  # zero or negative: log scale impossible, a sign-preserving linear box is only a guess
             w = abs(v) * 10 or 1.0

@@ -1,0 +1,231 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  padding: var(--spacing-panel);
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.chat-box {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  background: var(--color-layer1-bg);
+  border-radius: var(--border-radius);
+  min-height: 0;
+}
+
+.title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+}
+
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  padding: var(--spacing-4);
+  border-bottom: 1px solid var(--color-layer2-border);
+  background: color-mix(in oklch, var(--color-layer1-bg) 95%, transparent);
+}
+
+.clear-key-button {
+  padding: 0 var(--spacing-3);
+  border-radius: var(--border-radius);
+  background: var(--color-button-bg);
+  color: var(--color-button-fg);
+  border: 1px solid var(--color-button-border);
+  cursor: pointer;
+}
+
+.clear-key-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.settings-note {
+  color: var(--color-layer1-fg);
+  font-size: var(--font-size-small);
+}
+
+.api-key-row {
+  display: flex;
+  gap: var(--spacing-2);
+  margin-bottom: var(--spacing-3);
+  align-items: center;
+}
+
+.api-key-input {
+  flex: 1 1 auto;
+  padding: var(--spacing-2);
+  border-radius: var(--border-radius);
+  border: 1px solid var(--color-layer2-border);
+  background: transparent;
+  color: var(--color-layer1-fg);
+}
+
+.api-key-button {
+  padding: 0 var(--spacing-3);
+  border-radius: var(--border-radius);
+  background: var(--color-button-bg);
+  color: var(--color-button-fg);
+  border: 1px solid var(--color-button-border);
+}
+
+.chat-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Copied from HistoryPanel.module.css button */
+.history-item {
+  display: flex;
+  flex-direction: row;
+  gap: var(--spacing-3);
+
+  color: var(--color-button-fg);
+  background-color: var(--color-button-bg);
+  border: var(--border-button);
+  border-radius: var(--border-radius);
+  padding: var(--spacing-3);
+  cursor: pointer;
+  text-align: left;
+
+  &:hover {
+    background-color: var(--color-button-bg-hover);
+  }
+
+  &:active {
+    background-color: var(--color-button-bg-active);
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+}
+
+.history-main {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+}
+
+.history-subtitle {
+  color: var(--color-button-fg-dim);
+}
+
+.history-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.history-list {
+  margin-top: var(--spacing-3);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  list-style: none;
+}
+
+.settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--spacing-3);
+}
+
+.settings-title {
+  margin: 0;
+  font-size: var(--font-size-medium);
+  font-weight: bold;
+  color: var(--color-layer1-fg);
+}
+
+.close-button {
+  background: none;
+  border: none;
+  color: var(--color-layer1-fg);
+  cursor: pointer;
+  font-size: var(--font-size-small);
+  padding: var(--spacing-1);
+  opacity: 0.7;
+}
+
+.close-button:hover {
+  opacity: 1;
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
+.settings-label {
+  font-size: var(--font-size-small);
+  color: var(--color-layer1-fg);
+  font-weight: bold;
+}
+
+.key-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--color-layer2-bg);
+  padding: var(--spacing-2);
+  border-radius: var(--border-radius);
+  border: 1px solid var(--color-layer2-border);
+}
+
+.key-active {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  color: var(--color-success);
+  font-size: var(--font-size-small);
+}
+
+.clear-key-button {
+  padding: var(--spacing-1) var(--spacing-2);
+  border-radius: var(--border-radius);
+  background: var(--color-button-bg);
+  color: var(--color-button-fg);
+  border: 1px solid var(--color-button-border);
+  cursor: pointer;
+  font-size: var(--font-size-small);
+}
+
+.clear-key-button:hover {
+  background: var(--color-button-bg-hover);
+}
+
+.clear-key-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.verification-error {
+  color: var(--color-error);
+  margin-top: var(--spacing-2);
+  font-size: 0.9em;
+}
+
+.title-buttons {
+  display: flex;
+  gap: var(--spacing-1);
+}
+
+.chat-content {
+  padding: var(--spacing-2);
+}

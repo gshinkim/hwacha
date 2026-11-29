@@ -1,16 +1,17 @@
 """ChronoCell adapter: is a composite of staggered measurements a state the model can occupy?
 
-Reuses the ChronoCell package unchanged from /Users/gio/Desktop/davidson/chronocell/packages
+Reuses the ChronoCell package unchanged from $HWACHA_DAVIDSON/chronocell/packages (default ~/Desktop/davidson)
 (chronocell_core + chronocell_optimization, numpy/scipy only). The editor's model is exported
 to SBML by the Nitro RoadRunner and read by ChronoCell's own SBML reader; ChronoCell then
 solves with its native SciPy backend (its documented, tested path).
 """
+import os
 
 import math
 import sys
 import time
 
-_CC = "/Users/gio/Desktop/davidson/chronocell/packages"
+_CC = os.path.join(os.path.expanduser(os.environ.get("HWACHA_DAVIDSON", "~/Desktop/davidson")), "chronocell", "packages")
 for _p in ("core", "optimization", "simulation"):
     if f"{_CC}/{_p}/src" not in sys.path:
         sys.path.insert(0, f"{_CC}/{_p}/src")

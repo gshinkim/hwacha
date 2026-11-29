@@ -2,7 +2,7 @@
 
 Engine: exact rational arithmetic (fractions.Fraction) on the model's full stoichiometry matrix N.
 A law c is "verified" only when c^T N = 0 holds exactly, re-checked by a second, separate routine,
-and (when the BioProof CLI from /Users/gio/Desktop/davidson/bioproof is built) BioProof's own
+and (when the BioProof CLI from $HWACHA_DAVIDSON/bioproof is built) BioProof's own
 engine + checker agree. Any disagreement downgrades to "unknown". "disproven" means a reaction
 with a non-zero exact residual c . N[:, j] exists (the witness is in the evidence).
 """
@@ -18,7 +18,7 @@ TOOL = {"id": "bioproof", "name": "BioProof conservation proofs",
         "question": "Which linear conservation laws does the reaction network provably obey?",
         "inputs": ["model"], "status": "port"}
 
-BIOPROOF_BIN = os.environ.get("BIOPROOF_BIN", "/Users/gio/Desktop/davidson/bioproof/target/release/bioproof")
+BIOPROOF_BIN = os.environ.get("BIOPROOF_BIN", os.path.join(os.path.expanduser(os.environ.get("HWACHA_DAVIDSON", "~/Desktop/davidson")), "bioproof", "target", "release", "bioproof"))
 
 
 def _frac(v):

@@ -1,0 +1,12 @@
+// Reactions:
+
+A -> B; k1*A
+B -> C; k2*B
+C -> D; k3*C
+D -> E; k4*D
+
+// Species initialization:
+A = 10
+
+// Parameter initialization:
+k1 = 0.35; k2 = 0.2;k3 = 0.23; k4 = 0.33

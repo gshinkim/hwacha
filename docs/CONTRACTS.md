@@ -14,7 +14,7 @@ Every agent reads this first. These are fixed; do not redesign them. If one is i
 
 ## Token discipline (mandatory, added mid-run)
 - Invoke the `ponytail:ponytail` skill with args `ultra` (Skill tool) before writing code: YAGNI, reuse, smallest working diff, short reports.
-- For codebase questions run `graphify query "<question>"` / `graphify explain "<concept>"` before raw grep/reading many files. Two graphs: run from /Users/gio/Desktop/SB_Workspace for server/, tests/, scripts/; run from /Users/gio/Desktop/SB_Workspace/hwacha for the TypeScript app. Use `--budget 1500` to keep output small. After changing code run `graphify update .` in the folder you changed.
+- For codebase questions run `graphify query "<question>"` / `graphify explain "<concept>"` before raw grep/reading many files. Two graphs: run from <path-to-hwacha> for server/, tests/, scripts/; run from <path-to-hwacha>/hwacha for the TypeScript app. Use `--budget 1500` to keep output small. After changing code run `graphify update .` in the folder you changed.
 - Every sub-agent you spawn must be told these two rules too.
 
 ## Rules for every agent

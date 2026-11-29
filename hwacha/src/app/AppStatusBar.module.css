@@ -1,0 +1,109 @@
+.item-loading {
+  color: var(--color-layer1-fg-dim);
+  background-color: var(--color-layer3-bg);
+}
+
+.item-success {
+  color: var(--color-accent-fg);
+  background-color: var(--color-accent);
+}
+
+.item-fail {
+  color: var(--color-layer1-fg-dim);
+  background-color: var(--color-layer3-bg);
+}
+
+.error-icon {
+  color: var(--color-error);
+}
+
+.warning-icon {
+  color: var(--color-warning);
+}
+
+.saving-item {
+  color: var(--color-layer1-fg-dim);
+}
+
+.compact {
+  padding: 0;
+  gap: 0;
+}
+
+/* Status-bar buttons read as part of the bar, like desktop IDEs; hover reveals they are clickable. */
+.status-button {
+  all: unset;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  height: 100%;
+  padding: 0 var(--spacing-3);
+  color: var(--color-layer1-fg-dim);
+  cursor: default;
+  white-space: nowrap;
+}
+
+.status-button:hover {
+  color: var(--color-layer1-fg);
+  background-color: var(--color-layer3-bg);
+}
+
+.status-button:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.lamp {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--color-disabled-fg);
+}
+
+.lamp[data-state="connected"] {
+  background-color: var(--color-success);
+}
+
+.lamp[data-state="reconnecting"] {
+  background-color: var(--color-warning);
+}
+
+.lamp[data-state="disconnected"] {
+  background-color: var(--color-error);
+}
+
+/* Half-filled disc: current foreground on the left, background on the right. */
+.theme-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+}
+
+/* Offline must stand out from the calm bar (Von Restorff): error-tinted, not just a red dot. */
+.status-button[data-engine="disconnected"] {
+  color: var(--color-error);
+  font-weight: 600;
+}
+
+.offline-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  min-height: 28px;
+  padding: var(--spacing-2) var(--spacing-3);
+  font-size: var(--font-size-small);
+  color: var(--color-layer1-fg);
+  background-color: var(--color-layer3-bg);
+  border-bottom: 1px solid var(--color-error);
+}
+
+.offline-banner > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.offline-banner > button {
+  min-height: 28px;
+}

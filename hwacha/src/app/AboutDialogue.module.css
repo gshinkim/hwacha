@@ -1,0 +1,37 @@
+.about {
+  width: 360px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  font-size: var(--font-size-small);
+  line-height: 1.45;
+}
+
+.lead {
+  margin: 0;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--spacing-1) var(--spacing-3);
+  margin: 0;
+}
+
+.facts dt {
+  color: var(--color-layer1-fg-dim);
+}
+
+.facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.credits {
+  margin: 0;
+  color: var(--color-layer1-fg-dim);
+}
+
+.credits a {
+  color: var(--color-accent);
+}

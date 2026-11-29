@@ -1,0 +1,43 @@
+.app {
+  display: flex;
+  flex-direction: column;
+
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  right: 0;
+}
+
+.app-main {
+  display: flex;
+  flex-direction: row;
+  flex-grow: 1;
+  overflow-y: hidden;
+}
+
+/* Pane stuff */
+
+.allotment-container {
+  flex-grow: 1;
+  background-color: var(--color-layer1-bg);
+}
+
+:root {
+  --focus-border: var(--color-accent);
+  --separator-border: var(--color-layer1-border);
+}
+
+/* Iridium-style footer: "Example Models:" on the left, status on the right, one row */
+.footer {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  border-top: 1px solid var(--color-layer1-border);
+  background-color: var(--color-layer1-bg);
+}
+
+.footer > :last-child {
+  flex: 1;
+  border-top: none;
+}

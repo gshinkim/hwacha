@@ -1,0 +1,13 @@
+.icon-button {
+  aspect-ratio: 1 / 1;
+  justify-content: center;
+}
+
+.normal {
+  font-size: 1.25em;
+  padding: var(--spacing-1);
+}
+
+.smalll {
+  font-size: 1em;
+}

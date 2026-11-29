@@ -1,0 +1,200 @@
+.property-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  padding: var(--spacing-1);
+  margin: 0;
+  font-size: var(--font-size-small);
+}
+
+.property {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+}
+
+.property-name {
+  color: var(--color-layer2-fg);
+  text-align: start;
+  font-size: 1em;
+  width: 60%;
+  padding-inline-end: var(--spacing-5);
+
+  .property-list[data-alignment="center"] > .property > & {
+    text-align: end;
+    width: 40%;
+  }
+
+  .property-list[data-alignment="leftSmall"] > .property > & {
+    width: 30%;
+  }
+}
+
+.heading {
+  color: var(--color-layer2-fg-dim);
+  font-size: 1em;
+  font-weight: 600;
+  margin: 0;
+
+  &:not(:first-child) {
+    padding-top: var(--spacing-5);
+  }
+}
+
+/* See the comment in BooleanProperty.tsx for more about this. */
+.aside-property {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-items: start;
+  margin: 0;
+  padding: 0;
+
+  & > .property-name {
+    order: 2;
+    flex-grow: 1;
+    padding-inline-end: 0;
+    padding-inline-start: var(--spacing-5);
+  }
+}
+
+/* See the comment in StringProperty for more about this. */
+.long-property {
+  flex-direction: column;
+  gap: var(--spacing-3);
+
+  & > .property-name {
+    flex-grow: 1;
+    width: 100%;
+  }
+
+  & > .property-input {
+    align-self: stretch;
+    width: 100%;
+  }
+}
+
+.property-input {
+  flex-grow: 1;
+  width: 0;
+  box-sizing: border-box;
+  min-height: calc(var(--size-3) + var(--spacing-2));
+  padding: var(--spacing-2) var(--spacing-3);
+  font-variant-numeric: tabular-nums;
+  font-size: 1em;
+  color: var(--color-input-fg);
+  background-color: var(--color-input-bg);
+  border: var(--border-input);
+  border-radius: var(--border-radius);
+  transition-duration: var(--timing-fast);
+}
+
+/* used for stuff like slider where you this is the secondary form of input */
+.secondary {
+  flex-grow: 0.25;
+  margin-inline-end: var(--spacing-4);
+
+  .property-list[data-alignment="leftSmall"] > .property > & {
+    flex-grow: 0.5;
+  }
+}
+
+.property-input:focus {
+  border: 1px solid var(--color-accent);
+  outline: var(--border-input-focused);
+}
+
+.property-input.invalid {
+  border: 1px solid var(--color-error);
+  background-color: color-mix(
+    in srgb,
+    var(--color-error) 10%,
+    var(--color-input-bg)
+  );
+}
+
+.property-input.invalid:focus {
+  border: 1px solid var(--color-error);
+  outline: 2px solid color-mix(in srgb, var(--color-error) 30%, transparent);
+}
+
+/* Color Picker */
+
+.color-button {
+  cursor: pointer;
+  border: var(--border-input);
+  align-self: stretch;
+  border-radius: var(--border-radius);
+  width: 0;
+
+  &:focus-visible {
+    outline: var(--outline-focused);
+  }
+}
+
+.color-popup {
+  background-color: var(--color-layer3-bg);
+  border: var(--border-layer3);
+  padding: var(--spacing-4);
+  margin: var(--spacing-3);
+  border-radius: var(--border-radius);
+  box-shadow: var(--shadow-medium);
+
+  animation-duration: var(--timing-fast);
+  &[data-state="open"][data-side="top"] {
+    animation-name: slideDownAndFade;
+  }
+  &[data-state="open"][data-side="bottom"] {
+    animation-name: slideUpAndFade;
+  }
+}
+
+.color-popup :global(.react-colorful) {
+  height: 140px;
+}
+
+.color-popup :global(.react-colorful__saturation) {
+  cursor: pointer;
+  border-radius: var(--border-radius);
+  margin-bottom: var(--spacing-4);
+}
+
+.color-popup :global(.react-colorful__hue) {
+  cursor: pointer;
+  border-radius: var(--border-radius);
+  height: 12px;
+}
+
+.color-popup :global(.react-colorful__saturation-pointer) {
+  width: 20px;
+  height: 20px;
+}
+
+.color-popup :global(.react-colorful__hue-pointer) {
+  width: 20px;
+  height: 20px;
+}
+
+@keyframes slideUpAndFade {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes slideDownAndFade {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
