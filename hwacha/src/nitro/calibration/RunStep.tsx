@@ -18,6 +18,8 @@ import type { CalibrationProblem, FitOptions, FitProgress, FitResult, Method, Ob
  * Presets are a fixed, documented mapping (no hidden auto-selection):
  * - Quick: one local trust-region (trf) run from the current start values, maxiter 200. Finds the nearest minimum only.
  * - Balanced: multistart, 20 Latin-hypercube starts inside the bounds, each refined by trf to convergence.
+ * - Ultra: global search always. Differential evolution + dual annealing + 128 Sobol local starts, then local
+ *   refinement of the 5 best distinct candidates. Slowest; for rugged problems where local fits disagree.
  * - Thorough: hybrid, differential evolution (its own Latin-hypercube population, from the seed and current start values),
  *   then trf refinement of its best point, maxiter 2000. starts/sampler are stored but unused by hybrid.
  */
@@ -25,6 +27,7 @@ export const PRESETS = {
   Quick: { method: "trf", options: { starts: 1, sampler: "lhs", maxiter: 200, local: "trf" } },
   Balanced: { method: "multistart", options: { starts: 20, sampler: "lhs", maxiter: null, local: "trf" } },
   Thorough: { method: "hybrid", options: { starts: 64, sampler: "sobol", maxiter: 2000, local: "trf" } },
+  Ultra: { method: "ultra", options: { starts: 128, sampler: "sobol", maxiter: 2000, local: "trf" } },
 } as const satisfies Record<string, { method: Method; options: Omit<FitOptions, "seed"> }>;
 export type PresetName = keyof typeof PRESETS;
 
@@ -51,8 +54,9 @@ const METHODS: Record<string, Method> = {
   "Dual annealing (global)": "dual_annealing",
   "Multistart local": "multistart",
   "Hybrid global + local": "hybrid",
+  "Ultra: always global (DE + annealing + Sobol multistart)": "ultra",
 };
-const MULTI = new Set<Method>(["multistart", "hybrid", "de", "dual_annealing"]);
+const MULTI = new Set<Method>(["multistart", "hybrid", "de", "dual_annealing", "ultra"]);
 
 export const OBJECTIVES: Record<Objective, { label: string; assumption: string }> = {
   sse: { label: "Sum of squared errors", assumption: "Assumes independent noise with the same constant variance on every point; SDs in the data are ignored." },

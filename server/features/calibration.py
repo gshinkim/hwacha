@@ -17,7 +17,7 @@ from scipy import optimize, stats
 PENALTY = 1e5          # residual given to every point of a failed simulation (counted in nFailures)
 COND_MAX = 1e8         # J^T J condition number above which CIs are not reported
 FINE_POINTS = 201      # trajectory grid size
-METHODS = ("trf", "lm", "lbfgsb", "nelder", "de", "dual_annealing", "multistart", "hybrid")
+METHODS = ("trf", "lm", "lbfgsb", "nelder", "de", "dual_annealing", "multistart", "hybrid", "ultra")
 OBJECTIVES = ("sse", "wlsq", "gauss_nll")
 _FUNCS = {"exp": np.exp, "log": np.log, "ln": np.log, "log10": np.log10, "sqrt": np.sqrt, "abs": np.abs,
           "sin": np.sin, "cos": np.cos, "tanh": np.tanh, "min": np.minimum, "max": np.maximum, "pow": np.power}
@@ -163,7 +163,7 @@ def validate_problem(problem, rr):
         errors.append("gauss_nll with unknown sd is not a sum of squares; choose lbfgsb, nelder, de, dual_annealing "
                       "or multistart/hybrid with local lbfgsb")
     local = (problem.get("options") or {}).get("local")
-    if objective == "gauss_nll" and missing_sd and method in ("multistart", "hybrid") and local in ("trf", "lm"):
+    if objective == "gauss_nll" and missing_sd and method in ("multistart", "hybrid", "ultra") and local in ("trf", "lm"):
         warnings.append(f"gauss_nll with unknown sd is not a sum of squares; local optimizer {local} replaced by lbfgsb")
     pids = {p.get("id") for p in params if p.get("fit", True) or p.get("value") is not None}
     for e in exps:
@@ -453,6 +453,42 @@ def run_fit(problem, rr, ctx=None):
             n_close = sum(abs(s["cost"] - starts[best]["cost"]) <= 1e-6 * max(1.0, abs(starts[best]["cost"])) for s in starts)
             message = (f"best of {len(starts)} {local} starts ({n_close} reached the same cost); "
                        "global optimality not guaranteed")
+        elif method == "ultra":
+            # Global search always: two different global optimizers plus a space-filling multistart, then local
+            # refinement of the best distinct candidates. Every candidate is kept; still no proof of a global optimum.
+            cands = []
+            for i, gm in enumerate(("de", "dual_annealing")):
+                prob.start = i
+                g, gst, _ = _global(prob, gm, seed + i, maxiter)
+                c, gst = _checked(prob, g, gst)
+                starts.append({"cost": c, "status": gst, "stage": gm, "estimate": g.tolist()})
+                cands.append(g)
+            k = max(8, int(opt.get("starts") or 128))
+            for j, x0 in enumerate(_sample(prob, k, "sobol", seed)):
+                prob.start = 2 + j
+                th, st, _ = _local(prob, local, x0, maxiter)
+                c, st = _checked(prob, th, st)
+                starts.append({"cost": c, "status": st, "stage": "sobol", "start": x0.tolist(), "estimate": th.tolist()})
+                cands.append(th)
+            # refine the 5 best distinct candidates (distinct = more than 1e-3 apart in scaled space)
+            order = sorted(range(len(starts)), key=lambda i: starts[i]["cost"])
+            picked = []
+            for i in order:
+                if all(np.linalg.norm(cands[i] - cands[q]) > 1e-3 for q in picked):
+                    picked.append(i)
+                if len(picked) == 5:
+                    break
+            for q in picked:
+                prob.start = len(starts)
+                th, st, _ = _local(prob, local, cands[q], maxiter)
+                c, st = _checked(prob, th, st)
+                starts.append({"cost": c, "status": st, "stage": f"refine {local}", "estimate": th.tolist()})
+            best = min(range(len(starts)), key=lambda i: starts[i]["cost"])
+            theta, status = np.array(starts[best]["estimate"]), starts[best]["status"]
+            n_close = sum(abs(st["cost"] - starts[best]["cost"]) <= 1e-6 * max(1.0, abs(starts[best]["cost"])) for st in starts)
+            message = (f"ultra: differential evolution + dual annealing + {k} Sobol {local} starts, top {len(picked)} "
+                       f"refined; best found by {starts[best]['stage']} ({n_close} of {len(starts)} candidates reached it); "
+                       "global optimality not guaranteed")
         else:  # hybrid
             prob.start = 0
             g, gst, gmsg = _global(prob, "de", seed, maxiter)
@@ -465,7 +501,7 @@ def run_fit(problem, rr, ctx=None):
             message = f"differential evolution then {local}: {message}; global optimality not guaranteed"
     except Cancelled:
         theta, status, message = prob.best[1], "cancelled", "cancelled; returning best parameters evaluated so far"
-    if local != asked and method in ("multistart", "hybrid"):
+    if local != asked and method in ("multistart", "hybrid", "ultra"):
         message += f"; local {asked} replaced by lbfgsb (gauss_nll with unknown sd is not a sum of squares)"
     prob.ctx = None  # final evaluations must not be cancelled
     return summarize(prob, np.asarray(theta, dtype=float), status, message, starts, time.monotonic() - t0)

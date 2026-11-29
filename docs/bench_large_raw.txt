@@ -1,0 +1,172 @@
+# hardware: Apple M5 Pro, 18 cores (6 super + 12 performance), 48 GB RAM, macOS 26.6.2, Python 3.14.7
+# N=3 (median), jobs=4 concurrent subprocesses, tc = simulate(0,100,1000), rep100 = 100x(reset+simulate)
+# c:libroadrunner: 2.9.2
+# c:nitro: 0.1.0
+# py:roadrunner: tellurium_nitro 2.2.13.1 / libroadrunner 2.11.0 / turbo=False
+# py:nitro: tellurium_nitro 2.2.13.1 / libroadrunner 2.11.0 / turbo=True
+# py:strict: tellurium_nitro 2.2.13.1 / libroadrunner 2.11.0 / turbo=True
+
+net_1000_1.ant [C]  ERRORS {"c:libroadrunner": {"error": "timeout: killed after 600 s (phases after the last listed one did not finish)"}, "c:nitro": {}}
+  load    rr   202.22 ms  nitro   128.98 ms  speedup     1.6x  
+  tc      rr   244.54 ms  nitro     8.86 ms  speedup    27.6x  agree=yes maxrel=1.6e-05  vs rr2.11: NO  2.0e+01
+  rep100  rr     24.60 s  nitro   729.62 ms  speedup    33.7x  
+  ss      rr     78.32 s  nitro    10.18 ms  speedup  7694.4x  agree=yes maxrel=6.4e-09
+  jac     rr           -  nitro     3.41 ms  speedup       -  
+  ee      rr           -  nitro     8.64 ms  speedup       -  
+  fcc     rr           -  nitro    52.90 ms  speedup       -  
+  ccc     rr           -  nitro    53.81 ms  speedup       -  
+  mca     rr           -  nitro   110.85 ms  speedup       -  
+
+net_1000_1.ant [Py]  ERRORS {"py:roadrunner": {"error": "timeout: killed after 600 s (phases after the last listed one did not finish)"}, "py:nitro": {"ss_error": "index 4283 is out of bounds for axis 0 with size 4283"}}
+  load    rr   483.38 ms  nitro   524.34 ms  speedup     0.9x  
+  tc      rr   242.15 ms  nitro     9.72 ms  speedup    24.9x  
+  rep100  rr     25.00 s  nitro   759.14 ms  speedup    32.9x  
+  ss      rr           -  nitro           -  speedup       -  
+  jac     rr           -  nitro           -  speedup       -  
+  ee      rr           -  nitro           -  speedup       -  
+  fcc     rr           -  nitro           -  speedup       -  
+  ccc     rr           -  nitro           -  speedup       -  
+  mca     rr           -  nitro           -  speedup       -  
+
+net_1000_1.ant [Strict]  ERRORS {"py:roadrunner": {"error": "timeout: killed after 600 s (phases after the last listed one did not finish)"}, "py:strict": {"ss_error": "steadyState: Rust Newton found no steady state"}}
+  load    rr   483.38 ms  nitro   496.38 ms  speedup     1.0x  
+  tc      rr   242.15 ms  nitro     9.21 ms  speedup    26.3x  
+  rep100  rr     25.00 s  nitro   731.72 ms  speedup    34.2x  
+  ss      rr           -  nitro           -  speedup       -  
+  jac     rr           -  nitro           -  speedup       -  
+  ee      rr           -  nitro           -  speedup       -  
+  fcc     rr           -  nitro           -  speedup       -  
+  ccc     rr           -  nitro           -  speedup       -  
+  mca     rr           -  nitro           -  speedup       -  
+
+net_250_1.ant [C]  ERRORS {"c:libroadrunner": {"error": "timeout: killed after 600 s (phases after the last listed one did not finish)"}, "c:nitro": {}}
+  load    rr    25.95 ms  nitro    11.45 ms  speedup     2.3x  
+  tc      rr    13.07 ms  nitro     1.99 ms  speedup     6.6x  agree=yes maxrel=1.2e-06  vs rr2.11: NO  2.0e+01
+  rep100  rr      1.25 s  nitro   147.38 ms  speedup     8.5x  
+  ss      rr      5.83 s  nitro    545.7 µs  speedup 10676.0x  agree=yes maxrel=1.2e-08  vs rr2.11: yes 1.2e-08
+  jac     rr     48.64 s  nitro    139.8 µs  speedup 347939.2x  agree=yes maxrel=9.0e-06
+  ee      rr     46.41 s  nitro    289.4 µs  speedup 160370.4x  
+  fcc     rr           -  nitro     1.72 ms  speedup       -  
+  ccc     rr           -  nitro     1.36 ms  speedup       -  
+  mca     rr           -  nitro     3.29 ms  speedup       -  
+
+net_250_1.ant [Py]  ERRORS {"py:roadrunner": {"error": "timeout: killed after 600 s (phases after the last listed one did not finish)"}, "py:nitro": {}}
+  load    rr    45.71 ms  nitro    72.97 ms  speedup     0.6x  
+  tc      rr    13.87 ms  nitro     2.21 ms  speedup     6.3x  
+  rep100  rr      1.35 s  nitro   174.22 ms  speedup     7.8x  
+  ss      rr     18.15 s  nitro    23.37 ms  speedup   776.5x  agree=NO  maxrel=1.0e+00
+  jac     rr           -  nitro    270.5 µs  speedup       -  
+  ee      rr           -  nitro     2.35 ms  speedup       -  
+  fcc     rr           -  nitro     1.50 ms  speedup       -  
+  ccc     rr           -  nitro     1.10 ms  speedup       -  
+  mca     rr           -  nitro    30.32 ms  speedup       -  
+
+net_250_1.ant [Strict]  ERRORS {"py:roadrunner": {"error": "timeout: killed after 600 s (phases after the last listed one did not finish)"}, "py:strict": {}}
+  load    rr    45.71 ms  nitro    71.74 ms  speedup     0.6x  
+  tc      rr    13.87 ms  nitro     2.27 ms  speedup     6.1x  
+  rep100  rr      1.35 s  nitro   172.17 ms  speedup     7.8x  
+  ss      rr     18.15 s  nitro    23.72 ms  speedup   765.1x  agree=NO  maxrel=1.0e+00
+  jac     rr           -  nitro    179.1 µs  speedup       -  
+  ee      rr           -  nitro     2.47 ms  speedup       -  
+  fcc     rr           -  nitro     1.68 ms  speedup       -  
+  ccc     rr           -  nitro     1.33 ms  speedup       -  
+  mca     rr           -  nitro    25.62 ms  speedup       -  
+
+net_250_2.ant [C]  ERRORS {"c:libroadrunner": {"error": "timeout: killed after 600 s (phases after the last listed one did not finish)"}, "c:nitro": {}}
+  load    rr    27.06 ms  nitro    12.14 ms  speedup     2.2x  
+  tc      rr    15.84 ms  nitro     2.02 ms  speedup     7.9x  agree=yes maxrel=1.0e-05  vs rr2.11: NO  1.8e+01
+  rep100  rr      1.44 s  nitro   160.29 ms  speedup     9.0x  
+  ss      rr      6.15 s  nitro    598.7 µs  speedup 10276.7x  agree=yes maxrel=2.1e-11  vs rr2.11: yes 2.1e-11
+  jac     rr     48.58 s  nitro    112.3 µs  speedup 432589.3x  agree=yes maxrel=8.3e-06
+  ee      rr     49.06 s  nitro    247.0 µs  speedup 198587.4x  
+  fcc     rr           -  nitro     2.03 ms  speedup       -  
+  ccc     rr           -  nitro     1.58 ms  speedup       -  
+  mca     rr           -  nitro     3.83 ms  speedup       -  
+
+net_250_2.ant [Py]  ERRORS {"py:roadrunner": {"error": "timeout: killed after 600 s (phases after the last listed one did not finish)"}, "py:nitro": {"ss_error": "after a 0.1-0.6% parameter bump: index 1076 is out of bounds for axis 0 with size 1076"}}
+  load    rr    49.44 ms  nitro    75.52 ms  speedup     0.7x  
+  tc      rr    15.52 ms  nitro     2.75 ms  speedup     5.7x  
+  rep100  rr      1.53 s  nitro   203.65 ms  speedup     7.5x  
+  ss      rr     18.93 s  nitro           -  speedup       -  agree=NO  maxrel=1.0e+00
+  jac     rr           -  nitro           -  speedup       -  
+  ee      rr           -  nitro           -  speedup       -  
+  fcc     rr           -  nitro           -  speedup       -  
+  ccc     rr           -  nitro           -  speedup       -  
+  mca     rr           -  nitro           -  speedup       -  
+
+net_250_2.ant [Strict]  ERRORS {"py:roadrunner": {"error": "timeout: killed after 600 s (phases after the last listed one did not finish)"}, "py:strict": {"ss_error": "after a 0.1-0.6% parameter bump: steadyState: Rust Newton found no steady state"}}
+  load    rr    49.44 ms  nitro    75.81 ms  speedup     0.7x  
+  tc      rr    15.52 ms  nitro     2.55 ms  speedup     6.1x  
+  rep100  rr      1.53 s  nitro   199.75 ms  speedup     7.7x  
+  ss      rr     18.93 s  nitro           -  speedup       -  agree=NO  maxrel=1.0e+00
+  jac     rr           -  nitro           -  speedup       -  
+  ee      rr           -  nitro           -  speedup       -  
+  fcc     rr           -  nitro           -  speedup       -  
+  ccc     rr           -  nitro           -  speedup       -  
+  mca     rr           -  nitro           -  speedup       -  
+
+net_500_1.ant [C]  ERRORS {"c:libroadrunner": {"error": "timeout: killed after 600 s (phases after the last listed one did not finish)"}, "c:nitro": {}}
+  load    rr    66.75 ms  nitro    34.84 ms  speedup     1.9x  
+  tc      rr    68.14 ms  nitro     3.94 ms  speedup    17.3x  agree=yes maxrel=1.1e-05  vs rr2.11: NO  2.0e+01
+  rep100  rr      5.66 s  nitro   379.76 ms  speedup    14.9x  
+  ss      rr     19.14 s  nitro     2.32 ms  speedup  8262.9x  agree=yes maxrel=8.2e-06  vs rr2.11: yes 8.2e-06
+  jac     rr           -  nitro    699.7 µs  speedup       -  
+  ee      rr           -  nitro     1.58 ms  speedup       -  
+  fcc     rr           -  nitro    10.04 ms  speedup       -  
+  ccc     rr           -  nitro     8.20 ms  speedup       -  
+  mca     rr           -  nitro    20.31 ms  speedup       -  
+
+net_500_1.ant [Py]  ERRORS {"py:roadrunner": {"error": "timeout: killed after 600 s (phases after the last listed one did not finish)"}, "py:nitro": {"ss_error": "index 2133 is out of bounds for axis 0 with size 2133"}}
+  load    rr   130.25 ms  nitro   212.87 ms  speedup     0.6x  
+  tc      rr    59.17 ms  nitro     5.67 ms  speedup    10.4x  
+  rep100  rr      5.86 s  nitro   468.52 ms  speedup    12.5x  
+  ss      rr    126.13 s  nitro           -  speedup       -  
+  jac     rr           -  nitro           -  speedup       -  
+  ee      rr           -  nitro           -  speedup       -  
+  fcc     rr           -  nitro           -  speedup       -  
+  ccc     rr           -  nitro           -  speedup       -  
+  mca     rr           -  nitro           -  speedup       -  
+
+net_500_1.ant [Strict]  ERRORS {"py:roadrunner": {"error": "timeout: killed after 600 s (phases after the last listed one did not finish)"}, "py:strict": {"ss_error": "steadyState: Rust Newton found no steady state"}}
+  load    rr   130.25 ms  nitro   206.76 ms  speedup     0.6x  
+  tc      rr    59.17 ms  nitro     5.70 ms  speedup    10.4x  
+  rep100  rr      5.86 s  nitro   465.98 ms  speedup    12.6x  
+  ss      rr    126.13 s  nitro           -  speedup       -  
+  jac     rr           -  nitro           -  speedup       -  
+  ee      rr           -  nitro           -  speedup       -  
+  fcc     rr           -  nitro           -  speedup       -  
+  ccc     rr           -  nitro           -  speedup       -  
+  mca     rr           -  nitro           -  speedup       -  
+
+net_500_2.ant [C]  ERRORS {"c:libroadrunner": {"error": "timeout: killed after 600 s (phases after the last listed one did not finish)"}, "c:nitro": {}}
+  load    rr    76.24 ms  nitro    44.98 ms  speedup     1.7x  
+  tc      rr    76.43 ms  nitro     4.71 ms  speedup    16.2x  agree=yes maxrel=1.1e-05  vs rr2.11: NO  1.8e+01
+  rep100  rr      7.17 s  nitro   408.13 ms  speedup    17.6x  
+  ss      rr     22.65 s  nitro     2.94 ms  speedup  7693.0x  agree=yes maxrel=5.6e-07  vs rr2.11: yes 5.6e-07
+  jac     rr           -  nitro    680.0 µs  speedup       -  
+  ee      rr           -  nitro     1.60 ms  speedup       -  
+  fcc     rr           -  nitro    12.08 ms  speedup       -  
+  ccc     rr           -  nitro     9.23 ms  speedup       -  
+  mca     rr           -  nitro    28.28 ms  speedup       -  
+
+net_500_2.ant [Py]  ERRORS {"py:roadrunner": {"error": "timeout: killed after 600 s (phases after the last listed one did not finish)"}, "py:nitro": {"ss_error": "index 2157 is out of bounds for axis 0 with size 2157"}}
+  load    rr   173.05 ms  nitro   213.82 ms  speedup     0.8x  
+  tc      rr    69.61 ms  nitro     5.79 ms  speedup    12.0x  
+  rep100  rr      6.64 s  nitro   466.27 ms  speedup    14.2x  
+  ss      rr    124.54 s  nitro           -  speedup       -  
+  jac     rr           -  nitro           -  speedup       -  
+  ee      rr           -  nitro           -  speedup       -  
+  fcc     rr           -  nitro           -  speedup       -  
+  ccc     rr           -  nitro           -  speedup       -  
+  mca     rr           -  nitro           -  speedup       -  
+
+net_500_2.ant [Strict]  ERRORS {"py:roadrunner": {"error": "timeout: killed after 600 s (phases after the last listed one did not finish)"}, "py:strict": {"ss_error": "steadyState: Rust Newton found no steady state"}}
+  load    rr   173.05 ms  nitro   217.41 ms  speedup     0.8x  
+  tc      rr    69.61 ms  nitro     4.94 ms  speedup    14.1x  
+  rep100  rr      6.64 s  nitro   466.50 ms  speedup    14.2x  
+  ss      rr    124.54 s  nitro           -  speedup       -  
+  jac     rr           -  nitro           -  speedup       -  
+  ee      rr           -  nitro           -  speedup       -  
+  fcc     rr           -  nitro           -  speedup       -  
+  ccc     rr           -  nitro           -  speedup       -  
+  mca     rr           -  nitro           -  speedup       -  

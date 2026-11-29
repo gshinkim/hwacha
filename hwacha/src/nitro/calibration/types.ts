@@ -1,7 +1,7 @@
 /** Calibration problem and result shapes. Mirrors docs/CONTRACTS.md (calib.*). Shared by all calibration UI files. */
 export type Scale = "lin" | "log10";
 export type Objective = "sse" | "wlsq" | "gauss_nll";
-export type Method = "trf" | "lm" | "lbfgsb" | "nelder" | "de" | "dual_annealing" | "multistart" | "hybrid";
+export type Method = "trf" | "lm" | "lbfgsb" | "nelder" | "de" | "dual_annealing" | "multistart" | "hybrid" | "ultra";
 
 export interface ObservableData { expr: string; values: (number | null)[]; sd: (number | null)[] | null }
 export interface Experiment { id: string; conditions: Record<string, number>; time: number[]; observables: Record<string, ObservableData> }

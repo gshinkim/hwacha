@@ -168,3 +168,20 @@ errs, _ = C.validate_problem({"experiments": [exp("a", {"k1": 0.0}, sel=("S1",))
                               "objective": "sse", "method": "trf"}, te.loada(ANT))
 assert any("overwrite the condition" in e for e in errs), errs
 print("calibration OK")
+
+
+# ultra: global search always (DE + dual annealing + Sobol multistart + refinement), still honest about optimality
+_src = "A -> B; k1*A; B -> C; k2*B; k1 = 0.2; k2 = 0.6; A = 10; B = 0; C = 0"
+_t = [0, 1, 2, 4, 6, 10, 15]
+_truth = te.loada(_src.replace("k1 = 0.2", "k1 = 0.5").replace("k2 = 0.6", "k2 = 0.15")).simulate(times=_t)
+_prob = {"experiments": [{"id": "e", "conditions": {}, "time": _t,
+          "observables": {"B": {"expr": "B", "values": list(_truth["[B]"]), "sd": None}}}],
+         "parameters": [{"id": "k1", "value": 0.2, "lower": 1e-3, "upper": 10, "scale": "log10", "fit": True, "boundSource": "user"},
+                        {"id": "k2", "value": 0.6, "lower": 1e-3, "upper": 10, "scale": "log10", "fit": True, "boundSource": "user"}],
+         "objective": "sse", "method": "ultra", "options": {"starts": 8, "sampler": "sobol", "seed": 0, "maxiter": 300, "local": "trf"}}
+_r = C.run_fit(_prob, te.loada(_src))
+_est = {p["id"]: p["estimate"] for p in _r["parameters"]}
+# B alone cannot tell k1 from k2 (the curve is symmetric in them), so either ordering is a correct recovery
+assert sorted(round(v, 3) for v in _est.values()) == [0.15, 0.5], _est
+assert "ultra:" in _r["message"] and "global optimality not guaranteed" in _r["message"], _r["message"]
+print("ultra OK", _est)
