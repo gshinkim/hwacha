@@ -1,4 +1,4 @@
-# Hwacha <img width="150" height="100" alt="Crimson Triangle Sunburst Emblem" src="https://github.com/user-attachments/assets/315b9fe7-a5f5-4c71-9ff5-b3f74c57bc84" />
+# <img width="150" height="100" alt="Crimson Triangle Sunburst Emblem" src="https://github.com/user-attachments/assets/315b9fe7-a5f5-4c71-9ff5-b3f74c57bc84" /> Hwacha 
 
 
 Hwacha is a Mac app for building and testing models of biological systems: chemical reactions, gene circuits, metabolic pathways. You write the model in a few lines of text, press **Simulate**, and see how every molecule changes over time. Drag a slider and the plot answers immediately.
