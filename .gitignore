@@ -1,0 +1,7 @@
+reference/
+build/
+iridium-nitro/
+libroadrunner_nitro/
+__pycache__/
+*.pyc
+node_modules/
