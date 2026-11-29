@@ -3,6 +3,8 @@ import {
   migrateIridiumData,
   migrateMetadata,
   migrateResultsData,
+  migrateScriptsData,
+  migrateValidationData,
   type IridiumData,
   type Metadata,
   type ResultsData,
@@ -168,12 +170,14 @@ describe("iridium data", () => {
   ];
 
   const finalVersion: IridiumData = {
-    versionTag: 4,
+    versionTag: 5,
     currentGraphPreset: "Custom",
     graphSettings: defaultGraphSettings,
     variableSettings: {},
     timeCourseParameters: defaultTimeCourseParameters,
     parameterScanOptions: defaultParameterScanOptions,
+    independentVariable: null, // time, as before it was saved
+    palette: "Custom",
   };
 
   it("should migrate gracefully", () => {
@@ -404,5 +408,29 @@ describe("results data", () => {
     for (const data of olderVersions) {
       expect(migrateResultsData(data)).toEqual(finalVersion);
     }
+  });
+});
+
+describe("workspace slices", () => {
+  it("older validation and scripts keep everything and gain the new fields' defaults", () => {
+    const report = { tool: "structure", verdict: "pass" } as never;
+    expect(migrateValidationData({ versionTag: 1, reports: [report] })).toEqual({
+      versionTag: 3,
+      reports: [report],
+      csv: "",
+      unticked: [], // every tool ticked, as before ticks were saved
+    });
+    expect(
+      migrateValidationData({ versionTag: 2, reports: [], csv: "time,S1" }),
+    ).toEqual({ versionTag: 3, reports: [], csv: "time,S1", unticked: [] });
+    expect(migrateScriptsData({ versionTag: 1, draft: "print(1)" })).toEqual({
+      versionTag: 2,
+      draft: "print(1)",
+      fileName: "script.py",
+      proposal: null,
+    });
+    // a project saved before the slices existed
+    expect(migrateValidationData(undefined).csv).toBe("");
+    expect(migrateScriptsData(undefined).versionTag).toBe(2);
   });
 });

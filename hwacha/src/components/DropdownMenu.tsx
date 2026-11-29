@@ -40,6 +40,8 @@ export interface DropdownMenuItemProps {
   name: string;
   icon?: React.ReactNode;
   disabled?: boolean;
+  /** styles the item as a destructive action (error colour) */
+  destructive?: boolean;
   onSelect: (e: Event) => void;
 }
 
@@ -47,6 +49,7 @@ export const DropdownMenuItem = ({
   name,
   icon,
   disabled,
+  destructive,
   onSelect,
 }: DropdownMenuItemProps) => {
   return (
@@ -54,6 +57,7 @@ export const DropdownMenuItem = ({
       className={styles.item}
       onSelect={onSelect}
       disabled={disabled}
+      data-destructive={destructive || undefined}
     >
       {icon && <div className={styles.itemIcon}>{icon}</div>}
       {name}

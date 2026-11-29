@@ -1,11 +1,14 @@
 import { it, expect } from "vitest";
-import { useAtomValue } from "jotai";
+import { useEffect } from "react";
+import { useAtomValue, useSetAtom } from "jotai";
+import { datasetsAtom, type Dataset } from "@/globals/overlays";
+import { getToastHistory } from "@/testing-utils/mockToast";
 
 import { currentVeryRightPanelAtom } from "@/globals/layout";
 import { renderWithinWorkspace } from "@/testing-utils/render";
 import PlotQuickActionsPanel from "../results/PlotQuickActionsPanel";
 import userEvent from "@testing-library/user-event";
-import { screen } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
 
 it("should let you toggle plot settings", async () => {
   const ITS_OPEN_TEXT = "ITS OPEN!";
@@ -65,4 +68,38 @@ it("should let you toggle overlays", async () => {
   await userEvent.click(screen.getByText("Close Overlay Data"));
 
   expect(screen.getByText(ITS_CLOSE_TEXT)).toBeInTheDocument();
+});
+
+it("should undo Clear Experimental Data from the toast", async () => {
+  const dataset: Dataset = {
+    name: "exp1",
+    enabled: true,
+    independentVariableName: "time",
+    variables: {},
+    size: 1,
+    columns: [{ title: "time", values: [0] }],
+  };
+  const Seed = () => {
+    const set = useSetAtom(datasetsAtom);
+    useEffect(() => set([dataset]), [set]);
+    return null;
+  };
+  const Count = () => <p>datasets: {useAtomValue(datasetsAtom).length}</p>;
+
+  await renderWithinWorkspace(
+    <>
+      <Seed />
+      <Count />
+      <PlotQuickActionsPanel />
+    </>,
+  );
+  expect(await screen.findByText("datasets: 1")).toBeInTheDocument();
+
+  await userEvent.click(screen.getByText("Clear Experimental Data"));
+  expect(screen.getByText("datasets: 0")).toBeInTheDocument();
+
+  const toast = getToastHistory().at(-1);
+  expect(toast?.action?.label).toBe("Undo");
+  act(() => toast?.action?.onClick());
+  expect(screen.getByText("datasets: 1")).toBeInTheDocument();
 });

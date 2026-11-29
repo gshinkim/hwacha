@@ -94,6 +94,7 @@
 /* used for stuff like slider where you this is the secondary form of input */
 .secondary {
   flex-grow: 0.25;
+  min-width: 8ch; /* value plus the number spinner; narrower clipped e.g. "Decimal Places" */
   margin-inline-end: var(--spacing-4);
 
   .property-list[data-alignment="leftSmall"] > .property > & {

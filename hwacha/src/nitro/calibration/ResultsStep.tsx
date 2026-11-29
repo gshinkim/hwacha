@@ -9,16 +9,16 @@ import clsx from "clsx";
 import buttonStyles from "@/components/Button.module.css";
 import Dialog from "@/components/Dialog";
 import { useToast } from "@/components/Toast";
-import { editorContentAtom, updateEditorContentAtom } from "@/globals/model";
+import { editorContentAtom } from "@/globals/model";
 import { promptDownloadString } from "@/features/download";
-import { nitroCall, NITRO_URL } from "@/nitro/engine";
 
 import { datasetsAtom, runsAtom, selectedRunAtom } from "./state";
 import type { CalibrationRun, FitResult } from "./types";
 import Chart from "./results/Chart";
 import { useThemeColors } from "./results/theme";
 import { fitOption, residualOption, waterfallOption } from "./results/plots";
-import { assignmentDiff, fmt, trajectoriesCsv, waterfall } from "./results/logic";
+import { assignmentDiff, fmt, waterfall } from "./results/logic";
+import { applyRunAtom, exportRunAtom, type CalibrationExport } from "./commands";
 import styles from "./ResultsStep.module.css";
 
 const STATUS_TEXT: Record<FitResult["status"], string> = {
@@ -39,7 +39,8 @@ const ResultsStep = () => {
   const [selectedId, setSelectedId] = useAtom(selectedRunAtom);
   const datasets = useAtomValue(datasetsAtom);
   const editorContent = useAtomValue(editorContentAtom);
-  const updateEditorContent = useSetAtom(updateEditorContentAtom);
+  const applyRun = useSetAtom(applyRunAtom);
+  const exportRun = useSetAtom(exportRunAtom);
   const { toast } = useToast();
   const colors = useThemeColors();
   const [applyOpen, setApplyOpen] = useState(false);
@@ -58,26 +59,17 @@ const ResultsStep = () => {
   const illConditioned = r.conditionNumber === null || !Number.isFinite(r.conditionNumber) || r.conditionNumber > ILL_CONDITIONED;
   const nFit = run.problem.parameters.filter((p) => p.fit).length;
   const fileFor = (expId: string) => datasets.find((d) => d.id === expId)?.filename;
-  const stamp = `calibration_run${run.id}`;
 
-  const exportJson = () => {
-    const bundle = {
-      format: "hwacha-calibration/1",
-      exportedAt: new Date().toISOString(),
-      engine: { name: "tellurium_nitro (RoadRunner Nitro)", server: NITRO_URL },
-      editorModelAtExport: editorContent,
-      datasets: datasets.map((d) => ({ id: d.id, filename: d.filename, transforms: d.transforms, mapping: d.mapping, conditions: d.conditions })),
-      problem: run.problem,
-      result: r,
-    };
-    promptDownloadString(`${stamp}.json`, JSON.stringify(bundle, null, 2), "application/json");
+  const download = async (kind: CalibrationExport, type: string) => {
+    const { filename, text } = await exportRun(kind, run.id);
+    promptDownloadString(filename, text, type);
   };
+  const exportJson = () => void download("json", "application/json");
 
   const exportScript = async () => {
     setScriptBusy(true);
     try {
-      const { python } = await nitroCall<{ python: string }>("calib.script", { problem: run.problem }, { model: editorContent });
-      promptDownloadString(`${stamp}.py`, python, "text/x-python");
+      await download("script", "text/x-python");
     } catch (e) {
       toast({ type: "error", title: "Python script export failed", description: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -87,7 +79,7 @@ const ResultsStep = () => {
 
   const apply = async () => {
     setApplyOpen(false);
-    const res = await updateEditorContent({ content: r.antimony });
+    const { result: res } = await applyRun(run.id);
     if (res.type === "failure") toast({ type: "error", title: "Fitted model did not load", description: res.message });
     else if (res.type === "success") toast({ type: "success", title: "Fitted values applied", description: `Run #${run.id} estimates are now in the editor. Use the editor history to undo.` });
   };
@@ -127,7 +119,7 @@ const ResultsStep = () => {
             Apply to model…
           </button>
           <button className={buttonStyles.default} onClick={exportJson} title="Download problem, result and engine info as JSON">Export JSON</button>
-          <button className={buttonStyles.default} onClick={() => promptDownloadString(`${stamp}_trajectories.csv`, trajectoriesCsv(run), "text/csv")}
+          <button className={buttonStyles.default} onClick={() => void download("trajectories", "text/csv")}
             title="Download fitted trajectories and data as long-format CSV">Export CSV</button>
           <button className={buttonStyles.default} disabled={scriptBusy} onClick={() => void exportScript()}
             title="Download a standalone tellurium_nitro + scipy script that reproduces this fit">

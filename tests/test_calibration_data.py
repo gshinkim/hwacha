@@ -34,6 +34,13 @@ assert info["SD(S2)"]["role"] == "sd" and info["SD(S2)"]["of"] == "S2"
 assert info["[ATP] sem"]["role"] == "se" and info["[ATP] sem"]["of"] == "ATP", info["[ATP] sem"]
 assert any("1 missing" in n and "S1 (uM)" in n for n in r["notes"]), r["notes"]
 
+# a text cell in a numeric column comes back null (ParsedData rows are numbers or null), with a note
+r = parse_data(ctx, {"text": "time,B (mM)\n0,1\n1,abc\n2,3\n"})
+assert r["rows"] == [[0.0, 1.0], [1.0, None], [2.0, 3.0]], r["rows"]
+assert "Column 'B (mM)': 1 non-numeric value(s) (e.g. \"abc\") treated as missing." in r["notes"], r["notes"]
+info = {c["name"]: c for c in r["columnInfo"]}
+assert info["B (mM)"]["base"] == "B" and info["B (mM)"]["unit"] == "mM"
+
 # TSV + replicates
 r = parse_data(ctx, {"text": "t\tS1_rep1\tS1_rep2\n0\t1\t1.1\n1\t2\t2.2\n", "filename": "a.tsv"})
 assert r["timeColumn"] == "t" and [c.get("replicate") for c in r["columnInfo"]] == [None, 1, 2], r["columnInfo"]

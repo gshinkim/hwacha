@@ -19,10 +19,12 @@
   align-items: center;
   justify-content: center;
   flex-grow: 1;
+  padding: var(--spacing-panel);
+  text-align: center;
 }
 
 .nothing-label {
-  color: var(--color-layer1-fg);
+  color: var(--color-layer1-fg-dim);
   font-size: var(--font-size-big);
 }
 
@@ -97,6 +99,11 @@
   white-space: nowrap;
   min-height: var(--size-4);
   --button-spacing: var(--spacing-3);
+}
+
+/* gap above the one destructive action so it is not hit on the way to Export */
+.quick-destructive {
+  margin-top: var(--spacing-4);
 }
 
 /* table */

@@ -17,21 +17,10 @@ import {
 import { convertSbmlToAntimony } from "@/features/antimony";
 
 import { useToast } from "@/components/Toast";
-import { errorToDisplayString } from "@/features/formatUtils";
+import { errorToDisplayString, uniqueName } from "@/features/formatUtils";
 
-import { setModelAtom } from "./model";
-import { updateAllHistoryAtom } from "./history";
+import { independentVariableAtom } from "./settings";
 import {
-  projectGraphSettingsAtom,
-  updateCurrentPresetAtom,
-} from "./graphPresets";
-import {
-  independentVariableAtom,
-  parameterScanOptionsAtom,
-  timeCourseParametersAtom,
-} from "./settings";
-import {
-  currentBottomPanelAtom,
   currentLeftPanelAtom,
   currentRightPanelAtom,
   currentVeryRightPanelAtom,
@@ -42,8 +31,9 @@ import {
   simulateTimeCourseAtom,
   simulationResultAtom,
 } from "./simulation";
-import { saveFullProjectAtom } from "./saving";
-import { variableSliderStatesAtom } from "./slider";
+import { loadProjectDocumentAtom, saveFullProjectAtom } from "./saving";
+import { runningAtom } from "@/nitro/calibration/state";
+import { nitroCall } from "@/nitro/engine";
 import { useAtom } from "jotai";
 import { unwrap } from "jotai/utils";
 
@@ -141,27 +131,25 @@ export const projectListAtom: Atom<ProjectListState> = (() => {
 
 const _updateGlobalsFromProjectDataAtom = atom(
   null,
-  async (
-    _get,
-    set,
-    [id, { metadata, iridium, code, results }]: [ProjectId, ProjectData],
-  ) => {
-    set(timeCourseParametersAtom, iridium.timeCourseParameters);
-    set(parameterScanOptionsAtom, iridium.parameterScanOptions);
-    await set(setModelAtom, {
-      name: metadata.name,
-      content: code,
-      variableSettingss: iridium.variableSettings,
-    });
-    set(updateAllHistoryAtom, results.records);
-
-    void set(updateCurrentPresetAtom, iridium.currentGraphPreset);
-    set(projectGraphSettingsAtom, iridium.graphSettings);
-
-    set(metadataAtom, metadata);
+  async (_get, set, [id, data]: [ProjectId, ProjectData]) => {
+    try {
+      await set(loadProjectDocumentAtom, data);
+    } catch (e) {
+      // the database handle is already held; release it or every later open fails with "already open"
+      closeCurrentProjectRaw();
+      throw e;
+    }
     set(activeProjectFileAtom, id);
   },
 );
+
+/** Every way out of a project (close, new, open another) comes through here, so nothing is left unsaved. */
+const _releaseCurrentProjectAtom = atom(null, async (get, set) => {
+  if (get(activeProjectFileAtom) === null) return;
+  get(runningAtom)?.abort(); // a fit that finished later would land in the next project
+  await set(saveFullProjectAtom, true); // throws if it fails: the project stays open, and the user is told why
+  closeCurrentProjectRaw();
+});
 
 const _createNewProjectAtom = atom(
   null,
@@ -175,13 +163,10 @@ const _createNewProjectAtom = atom(
     },
   ) => {
     // Save and release the open project first, or its lock leaks and it can't be deleted until relaunch.
-    if (get(activeProjectFileAtom) !== null) {
-      await set(saveFullProjectAtom);
-      closeCurrentProjectRaw();
-    }
+    await set(_releaseCurrentProjectAtom);
     const [id, data] = params
       ? await newProjectRaw(params.name, params.code)
-      : await newProjectRaw();
+      : await newProjectRaw(uniqueName("Starter Project", [...(await listProjectsRaw()).values()].map((m) => m.name)));
 
     await set(_updateGlobalsFromProjectDataAtom, [id, data]);
 
@@ -197,7 +182,9 @@ const _createNewProjectAtom = atom(
   },
 );
 
-const _openProjectAtom = atom(null, async (get, set, id: ProjectId) => {
+export const _openProjectAtom = atom(null, async (get, set, id: ProjectId) => {
+  // a full close, so a failed open below leaves the start screen, not a project with no database handle
+  if (get(activeProjectFileAtom) !== null) await set(_closeCurrentProjectAtom);
   const data = await openProjectRaw(id);
 
   await set(_updateGlobalsFromProjectDataAtom, [id, data]);
@@ -215,23 +202,27 @@ const _openProjectAtom = atom(null, async (get, set, id: ProjectId) => {
   }
 });
 
-const _closeCurrentProjectAtom = atom(null, async (_get, set) => {
-  await set(saveFullProjectAtom);
-  closeCurrentProjectRaw();
+export const _closeCurrentProjectAtom = atom(null, async (_get, set) => {
+  await set(_releaseCurrentProjectAtom);
+  // view state only: the project's own state is all in the slices, which the next open overwrites
   set(cancelSimulationAtom);
-  set(variableSliderStatesAtom, {});
   set(independentVariableAtom, null);
   set(activeProjectFileAtom, null);
   set(currentLeftPanelAtom, null);
   set(currentRightPanelAtom, null);
   set(currentVeryRightPanelAtom, null);
-  set(currentBottomPanelAtom, null);
+  // the Sliders panel is left as it was: the start screen does not show it, and the next project opens with it
   set(simulationResultAtom, null);
 });
 
 const _deleteProjectAtom = atom(null, async (_get, set, id: ProjectId) => {
   await deleteProjectRaw(id);
   set(incrementDbChangeIdAtom);
+  // Its Scripts folder too (scripts and the files they wrote). The project itself is already gone, so an engine
+  // that is offline only leaves the folder behind; it does not fail the delete.
+  await nitroCall("script.deleteProject", { project: String(id) }).catch((e: unknown) =>
+    console.error(`Project ${id} deleted, but its script folder was not:`, e),
+  );
 });
 
 /**
@@ -315,8 +306,14 @@ export const useProjectActions = () => {
     }
   };
 
-  const closeCurrentProjectWrapper = async () => {
-    await closeCurrentProject();
+  /** @returns true if it closed; false if the save before it failed (saveErrorAtom shows why, the project stays open) */
+  const closeCurrentProjectWrapper = async (): Promise<boolean> => {
+    try {
+      await closeCurrentProject();
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   /** @returns true if it succeeds */
@@ -377,22 +374,36 @@ export const useProjectActions = () => {
       file.name.toLowerCase().endsWith(".xml");
     const reader = new FileReader();
     reader.readAsText(file);
-    reader.onload = async () => {
-      let content = reader.result as string;
-      if (isSbml) {
-        try {
-          content = await convertSbmlToAntimony(content);
-        } catch (e) {
-          // silently fail and use the content directly
-          console.error(e);
-        }
-      }
+    reader.onload = () =>
+      void createProjectFromModelText(
+        nameWithoutExtension,
+        reader.result as string,
+        isSbml,
+      );
+  };
 
-      void createNewProjectWrapper({
-        name: nameWithoutExtension,
-        code: content,
-      });
-    };
+  /**
+   * File \> Import File and the app bridge: a new project from Antimony or SBML text (SBML converted first).
+   * A failed conversion uses the text as is, unless `strict`, which throws instead (the bridge reports it).
+   * @returns true if the project was created
+   */
+  const createProjectFromModelText = async (
+    name: string,
+    content: string,
+    isSbml: boolean,
+    strict = false,
+  ): Promise<boolean> => {
+    let code = content;
+    if (isSbml) {
+      try {
+        code = await convertSbmlToAntimony(content);
+      } catch (e) {
+        if (strict) throw e;
+        // silently fail and use the content directly
+        console.error(e);
+      }
+    }
+    return createNewProjectWrapper({ name, code });
   };
 
   const promptProjectFromFile = () => {
@@ -420,6 +431,7 @@ export const useProjectActions = () => {
   return {
     createNewProject: createNewProjectWrapper,
     createNewProjectFromBiomodel: createNewProjectFromBiomodel,
+    createProjectFromModelText: createProjectFromModelText,
     openProject: openProjectWrapper,
     deleteProject: deleteProjectWrapper,
     promptProjectFromFile: promptProjectFromFile,

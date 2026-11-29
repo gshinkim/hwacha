@@ -40,7 +40,9 @@ const SearchSection = () => {
         onChange={setSearchTerm}
         placeholder="Model Name or Number"
       />
-      {isLoading ? null : error ? (
+      {isLoading ? (
+        <p className={styles.noResults}>Searching…</p>
+      ) : error ? (
         <p className={styles.noResults}>Error: {error}</p>
       ) : biomodels.length === 0 ? (
         <p className={styles.noResults}>No results</p>

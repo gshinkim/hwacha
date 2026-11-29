@@ -6,6 +6,7 @@ import TimeCoursePanel from "@/app/simulation/TimeCoursePanel";
 import StartPanel from "../StartPanel";
 import AppMenubar from "@/app/AppMenubar";
 import {
+  getMockProjects,
   removeMockProject,
   resetMockDatabaseDelay,
   resetMockProjects,
@@ -115,7 +116,7 @@ describe("creating a project", () => {
     expect(screen.queryByText("Simulate")).not.toBeInTheDocument();
 
     // eslint-disable-next-line
-    const myProjects = screen.getByText("My Projects").parentElement!;
+    const myProjects = screen.getByRole("heading", { name: "My Projects" }).parentElement!;
     await userEvent.click(within(myProjects).getByText("New Project"));
 
     await waitFor(() => {
@@ -138,7 +139,7 @@ describe("creating a project", () => {
     expect(within(menubar).queryByText("test")).not.toBeInTheDocument();
 
     // eslint-disable-next-line
-    const myProjects = screen.getByText("My Projects").parentElement!;
+    const myProjects = screen.getByRole("heading", { name: "My Projects" }).parentElement!;
     await userEvent.click(within(myProjects).getByText("New Project"));
 
     const defaultName = getNewProjectData().metadata.name;
@@ -174,7 +175,7 @@ describe("creating a project", () => {
     await userEvent.click(screen.getByText("test"));
 
     // eslint-disable-next-line
-    const myProjects = screen.getByText("My Projects").parentElement!;
+    const myProjects = screen.getByRole("heading", { name: "My Projects" }).parentElement!;
     await userEvent.click(within(myProjects).getByText("New Project"));
 
     await waitFor(
@@ -201,11 +202,39 @@ describe("deleting", () => {
     expect(screen.getByText("test")).toBeInTheDocument();
 
     await userEvent.click(screen.getByLabelText("More"));
-    await userEvent.click(screen.getByText("Delete"));
+    await userEvent.click(screen.getByText("Delete…"));
+
+    // the menu only asks; nothing is gone until the named confirm
+    const confirm = screen.getByRole("alertdialog");
+    expect(confirm).toHaveTextContent("Delete “test”?");
+
+    await userEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
 
     await waitFor(() => {
       expect(screen.queryByText("test")).not.toBeInTheDocument();
     });
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("should delete nothing when the confirm is cancelled", async () => {
+    await setMockProject("1", getProjectDataWithName("test"));
+
+    await renderWithinWorkspace(
+      <>
+        <TimeCoursePanel visible />
+        <StartPanel />
+      </>,
+      { shouldStubActiveFile: false },
+    );
+
+    await screen.findByText("test");
+    await userEvent.click(screen.getByLabelText("More"));
+    await userEvent.click(screen.getByText("Delete…"));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.getByText("test")).toBeInTheDocument();
+    expect((await getMockProjects()).has("1")).toBe(true);
   });
 
   it("should not do anything if opening a file", async () => {
@@ -230,7 +259,8 @@ describe("deleting", () => {
 
     await userEvent.click(screen.getAllByLabelText("More")[0]);
 
-    await userEvent.click(screen.getByText("Delete"));
+    await userEvent.click(screen.getByText("Delete…"));
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
 
     await waitFor(() => {
       expect(screen.getByText("test1")).toBeInTheDocument();

@@ -1,7 +1,9 @@
 /* eslint-disable react-refresh/only-export-components */
 
 import { createContext, useContext, useReducer, type Dispatch } from "react";
+import clsx from "clsx";
 import styles from "./Toast.module.css";
+import buttonStyles from "@/components/Button.module.css";
 import { Toast as RadixToast } from "radix-ui";
 
 import CrossIcon from "@/assets/icons/CrossIcon.svg?react";
@@ -17,6 +19,8 @@ export interface ToastInfo {
   title: string;
   description: string;
   type: ToastType;
+  /** optional single action, e.g. Undo; clicking it also dismisses the toast */
+  action?: { label: string; onClick: () => void };
 }
 
 export interface ToastContext {
@@ -112,7 +116,16 @@ export const ToastProvider = ({
               <RadixToast.Description className={styles.description}>
                 {info.description}
               </RadixToast.Description>
-              <RadixToast.Close className={styles.close}>
+              {info.action && (
+                <RadixToast.Action
+                  className={clsx(buttonStyles.default, styles.action)}
+                  altText={info.action.label}
+                  onClick={info.action.onClick}
+                >
+                  {info.action.label}
+                </RadixToast.Action>
+              )}
+              <RadixToast.Close className={styles.close} aria-label="Dismiss">
                 <CrossIcon className={styles.closeIcon} />
               </RadixToast.Close>
             </RadixToast.Root>

@@ -64,7 +64,11 @@ const ModelStatusItem = () => {
         <>
           <StatusBarItem className={styles.itemFail}>
             <CrossIcon width="1em" height="1em" />
-            Model Error
+            {/* say what is wrong, not just that something is; full text on hover */}
+            <span className={styles.failText} title={status.message}>
+              Model Error:{" "}
+              {status.message.replace(/^Exception: (Antimony: )?(Error in model string, )?/, "")}
+            </span>
           </StatusBarItem>
         </>
       );
@@ -212,6 +216,8 @@ const EngineStatusItem = () => {
     const next = nextEngineState(stateRef.current, ok);
     stateRef.current = next;
     setState(next);
+    // self-rescheduling poll: `check` is assigned by the time the timer fires
+    // eslint-disable-next-line react-hooks/immutability
     timer.current = setTimeout(check, POLL_MS[next]);
   }, [setState]);
 

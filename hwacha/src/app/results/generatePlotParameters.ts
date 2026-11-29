@@ -80,7 +80,8 @@ const mapCount = <T>(count: number, callback: (n: number) => T): T[] => {
 };
 
 const formatWithMaxDecimals = (n: number, maxDecimals: number): string => {
-  return (Math.floor(n * 10 ** maxDecimals) / 10 ** maxDecimals).toString();
+  // round, not floor: floor turned 4.995 into "4.99" and -1e-12 into "-0.01"
+  return (Math.round(n * 10 ** maxDecimals) / 10 ** maxDecimals + 0).toString();
 };
 
 const axisLabelFormatter = (value: number): string => {
@@ -325,6 +326,8 @@ export const generatePlotParameters = (
         type: "scroll",
         orient: "vertical",
         top: PADDING + LEGEND_INSET,
+        // a scan's dozens of series page inside the corner pickLegendCorner kept empty, not over the curves
+        height: "40%",
         ...(legendCorner === "left"
           ? { left: PADDING + Y_LABEL_ALLOWANCE + LEGEND_INSET }
           : { right: PADDING + LEGEND_INSET }),
@@ -337,6 +340,9 @@ export const generatePlotParameters = (
         borderWidth: legendSettings.borderThickness,
         borderRadius: 0,
         textStyle: { color: legendSettings.textColor, fontSize: 12 },
+        // the "1/8" page count was echarts' default dark grey, unreadable on the dark theme
+        pageTextStyle: { color: legendSettings.textColor },
+        pageIconColor: legendSettings.textColor,
         selectedMode: false,
       },
       tooltip: {

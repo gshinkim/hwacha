@@ -15,6 +15,13 @@ const AboutDialog = ({ onClose }: AboutDialogProps) => {
       onClose={onClose}
     >
       <div className={styles.about}>
+        <img
+          className={styles.emblem}
+          src={`${import.meta.env.BASE_URL}favicon.png`}
+          alt="Hwacha"
+          width={64}
+          height={64}
+        />
         <p className={styles.lead}>
           Desktop systems-biology modeling and simulation on the RoadRunner
           Nitro engine.

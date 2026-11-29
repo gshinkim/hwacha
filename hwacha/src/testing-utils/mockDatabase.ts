@@ -12,12 +12,18 @@ export const resetMockDatabaseDelay = () => {
   delay = 0;
 };
 
+let saveError: Error | null = null;
+/** Makes every save fail with `e` (a full disk, a broken database) until reset with null. */
+export const setMockSaveError = (e: Error | null) => (saveError = e);
+export const getMockSaveError = () => saveError;
+
 export const getMockDatabaseOpen = () => current;
 export const setMockDatabaseOpen = (open: string | undefined) =>
   (current = open);
 
 export const resetMockProjects = () => {
   current = undefined;
+  saveError = null;
   projects.clear();
 };
 

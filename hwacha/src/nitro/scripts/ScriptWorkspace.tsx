@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { atom, useAtom, useAtomValue, useSetAtom } from "jotai";
-import { atomWithStorage } from "jotai/utils";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import * as monaco from "monaco-editor";
 import IconButton from "@/components/IconButton";
 import buttonStyles from "@/components/Button.module.css";
@@ -8,25 +7,22 @@ import tabStyles from "@/components/TabbedPanel.module.css";
 import { useToast } from "@/components/Toast";
 import CrossIcon from "@/assets/icons/CrossIcon.svg?react";
 import { nitroCall } from "@/nitro/engine";
-import { editorContentAtom, updateEditorContentAtom } from "@/globals/model";
 import { editorFontSizeAtom } from "@/globals/appearance";
-import { simulationResultAtom } from "@/globals/simulation";
 import { currentRightPanelAtom } from "@/globals/layout";
 import { promptDownloadString } from "@/features/download";
 import { activeProjectFileAtom } from "@/globals/project";
 import FileList, { type FileEntry, type FilePreview } from "./FileList";
-import { appendCapped, EXAMPLES, toTimeCourse, type Line, type ScriptResult } from "./logic";
+import { EXAMPLES } from "./logic";
+import {
+  applyProposalAtom, codeAtom, consoleAtom, deleteScriptAtom, discardProposalAtom, fileNameAtom, filesChangedAtom, proposalAtom,
+  publishedAtom, runAtom, runScriptAtom, saveScriptAtom, stopScriptAtom,
+} from "./commands";
 import styles from "./ScriptWorkspace.module.css";
 
-// Module-level so a run, its output and the draft survive closing the workspace.
-const codeAtom = atomWithStorage("nitro.script.code", EXAMPLES[0].code);
-export const consoleAtom = atom<Line[]>([]);
-export const proposalAtom = atom<string | null>(null);
-export const publishedAtom = atom(false);
-const runAtom = atom<AbortController | null>(null);
-const fileNameAtom = atom("script.py");
+// The state lives in ./commands (shared with the app bridge); re-exported for globals/saving.ts and tests.
+export { codeAtom, consoleAtom, fileNameAtom, filesChangedAtom, proposalAtom, publishedAtom, runAtom } from "./commands";
 
-/** "analysis" -> "analysis.py"; strips path parts so a name can never leave the project folder. */
+/** "analysis" -\> "analysis.py"; strips path parts so a name can never leave the project folder. */
 const asPy = (name: string) => {
   const base = name.trim().split(/[\\/]/).pop()!.replace(/^\.+/, "") || "script";
   return base.endsWith(".py") ? base : `${base}.py`;
@@ -34,15 +30,18 @@ const asPy = (name: string) => {
 
 const ScriptWorkspace = ({ onClose }: { onClose: () => void }) => {
   const [code, setCode] = useAtom(codeAtom);
-  const [lines, setLines] = useAtom(consoleAtom);
-  const [proposal, setProposal] = useAtom(proposalAtom);
-  const [published, setPublished] = useAtom(publishedAtom);
-  const [running, setRunning] = useAtom(runAtom);
-  const model = useAtomValue(editorContentAtom);
+  const lines = useAtomValue(consoleAtom);
+  const proposal = useAtomValue(proposalAtom);
+  const published = useAtomValue(publishedAtom);
+  const running = useAtomValue(runAtom);
   const fontSize = useAtomValue(editorFontSizeAtom);
-  const setResult = useSetAtom(simulationResultAtom);
   const setRightPanel = useSetAtom(currentRightPanelAtom);
-  const updateEditorContent = useSetAtom(updateEditorContentAtom);
+  const runScript = useSetAtom(runScriptAtom);
+  const stopScript = useSetAtom(stopScriptAtom);
+  const saveScript = useSetAtom(saveScriptAtom);
+  const deleteScript = useSetAtom(deleteScriptAtom);
+  const applyProposal = useSetAtom(applyProposalAtom);
+  const discardProposal = useSetAtom(discardProposalAtom);
   const { toast } = useToast();
   const [fileName, setFileName] = useAtom(fileNameAtom);
   const project = String(useAtomValue(activeProjectFileAtom) ?? "default");
@@ -80,31 +79,47 @@ const ScriptWorkspace = ({ onClose }: { onClose: () => void }) => {
 
   const setEditorText = (text: string) => editorRef.current?.setValue(text);
 
-  const refresh = async () => {
-    try {
-      const r = await nitroCall<{ dir: string; files: FileEntry[] }>("script.files", { project });
-      setFiles(r.files);
-      setDir(r.dir);
-    } catch (e) {
-      toast({ type: "error", title: "Could not list project files", description: e instanceof Error ? e.message : String(e) });
-    }
+  const listFiles = () => nitroCall<{ dir: string; files: FileEntry[] }>("script.files", { project });
+  const showFiles = (r: { dir: string; files: FileEntry[] }) => {
+    setFiles(r.files);
+    setDir(r.dir);
   };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => void refresh(), [project]);
+  const showListError = (e: unknown) =>
+    toast({ type: "error", title: "Could not list project files", description: e instanceof Error ? e.message : String(e) });
+  /** the Refresh button: always reports */
+  const refresh = () => listFiles().then(showFiles, showListError);
+  const filesChanged = useAtomValue(filesChangedAtom);
+  // Automatic refresh: a listing that a newer one has replaced (project switched, files changed again, or
+  // StrictMode's dev-only remount) is dropped, result and error alike, so one failure shows one toast.
+  useEffect(() => {
+    let current = true;
+    listFiles().then(
+      (r) => current && showFiles(r),
+      (e) => current && showListError(e),
+    );
+    return () => {
+      current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project, filesChanged]);
 
   const saveToProject = async () => {
     const name = asPy(fileName);
     setFileName(name);
     try {
-      await nitroCall("script.save", { project, name, code: editorRef.current?.getValue() ?? code });
+      await saveScript({ name, code: editorRef.current?.getValue() ?? code }); // refreshes the list
       setSaved(true);
-      await refresh();
+      return true;
     } catch (e) {
       toast({ type: "error", title: "Not saved", description: e instanceof Error ? e.message : String(e) });
+      return false;
     }
   };
+  /** Before the editor text is replaced: unsaved edits are saved under their name first, never dropped. */
+  const keepEdits = async () => saved || (await saveToProject());
 
   const openFile = async (f: FileEntry) => {
+    if (f.kind === "script" && !(await keepEdits())) return;
     try {
       const r = await nitroCall<FilePreview>("script.read", { project, name: f.name });
       if (f.kind === "script" && r.text !== undefined) {
@@ -121,12 +136,12 @@ const ScriptWorkspace = ({ onClose }: { onClose: () => void }) => {
   };
 
   const deleteFile = async (f: FileEntry) => {
-    await nitroCall("script.delete", { project, name: f.name });
+    await deleteScript(f.name); // refreshes the list
     if (preview?.name === f.name) setPreview(null);
-    await refresh();
   };
 
-  const newScript = () => {
+  const newScript = async () => {
+    if (!(await keepEdits())) return;
     const taken = new Set(files.map((f) => f.name));
     let n = 1;
     while (taken.has(`script${n}.py`)) n++;
@@ -135,62 +150,24 @@ const ScriptWorkspace = ({ onClose }: { onClose: () => void }) => {
     setPreview(null);
   };
 
-  const append = (more: Line[]) => setLines((l) => appendCapped(l, more));
-
   const run = async () => {
-    const ctrl = new AbortController();
-    setRunning(ctrl);
-    setLines([]);
-    setProposal(null);
-    setPublished(false);
-    const t0 = performance.now();
-    // Output arrives one message per line; buffer it and flush a few times a second so React keeps up (as RunStep does).
-    let buffer: Line[] = [];
-    const flush = () => {
-      if (buffer.length) {
-        const b = buffer;
-        buffer = [];
-        append(b);
-      }
-    };
-    const timer = setInterval(flush, 200);
+    const name = asPy(fileName);
+    setFileName(name);
     try {
-      const name = asPy(fileName);
-      setFileName(name);
-      const r = await nitroCall<ScriptResult>("script.run", { code: editorRef.current?.getValue() ?? code, project, name }, {
-        model,
-        signal: ctrl.signal,
-        onProgress: (p) => buffer.push(p as Line),
-      });
-      flush();
-      setSaved(true);
-      void refresh(); // the run saved the script and may have written output files
-      const secs = ((performance.now() - t0) / 1000).toFixed(2);
-      const status = r.cancelled ? "Stopped" : `Exited with code ${r.exitCode}`;
-      append([{ stream: "info", text: `${status} after ${secs} s.\n` }]);
-      if (r.publish) {
-        setResult(toTimeCourse(r.publish));
-        setPublished(true);
-      }
-      if (r.model !== undefined) setProposal(r.model);
-    } catch (e) {
-      flush();
-      append([{ stream: "stderr", text: `${e instanceof Error ? e.message : String(e)}\n` }]);
-    } finally {
-      clearInterval(timer);
-      setRunning(null);
+      await runScript({ code: editorRef.current?.getValue() ?? code, name });
+      setSaved(true); // the run saved the script
+    } catch {
+      // the command already wrote the error to the console
     }
   };
 
   const apply = async () => {
-    if (proposal === null) return;
-    const r = await updateEditorContent({ content: proposal, skipDebounce: true });
-    if (r.type === "failure") toast({ type: "error", title: "Model not applied", description: "The proposed Antimony did not load." });
-    else setProposal(null);
+    const r = await applyProposal();
+    if (r?.type === "failure") toast({ type: "error", title: "Model not applied", description: "The proposed Antimony did not load." });
   };
 
   const load = async (file: File | undefined) => {
-    if (!file) return;
+    if (!file || !(await keepEdits())) return;
     setEditorText(await file.text());
     setFileName(asPy(file.name));
     setPreview(null);
@@ -204,11 +181,11 @@ const ScriptWorkspace = ({ onClose }: { onClose: () => void }) => {
           <select
             className={styles.select}
             aria-label="Examples"
-            title="Replace the script with an example"
+            title="Replace the script with an example (unsaved edits are saved first)"
             value=""
-            onChange={(e) => {
+            onChange={async (e) => {
               const ex = EXAMPLES.find((x) => x.name === e.target.value);
-              if (ex) setEditorText(ex.code);
+              if (ex && (await keepEdits())) setEditorText(ex.code);
             }}
           >
             <option value="" disabled>Examples…</option>
@@ -230,7 +207,7 @@ const ScriptWorkspace = ({ onClose }: { onClose: () => void }) => {
           <button className={buttonStyles.default} title={`Download a copy of ${asPy(fileName)}`}
             onClick={() => promptDownloadString(asPy(fileName), editorRef.current?.getValue() ?? code, "text/x-python")}>Download</button>
           {running ? (
-            <button className={buttonStyles.default} title="Kill the running script" onClick={() => running.abort()}>Stop</button>
+            <button className={buttonStyles.default} title="Kill the running script" onClick={() => stopScript()}>Stop</button>
           ) : (
             <button className={buttonStyles.primary} title="Run the script against the editor's current model" onClick={() => void run()}>Run</button>
           )}
@@ -253,7 +230,7 @@ const ScriptWorkspace = ({ onClose }: { onClose: () => void }) => {
           active={preview?.name ?? asPy(fileName)}
           onOpen={(f) => void openFile(f)}
           onDelete={(f) => void deleteFile(f)}
-          onNew={newScript}
+          onNew={() => void newScript()}
           onRefresh={() => void refresh()}
         />
         <div className={styles.main}>
@@ -283,7 +260,7 @@ const ScriptWorkspace = ({ onClose }: { onClose: () => void }) => {
             <>
               <span>Script proposed a model ({proposal.split("\n").length} lines).</span>
               <button className={buttonStyles.primary} title="Replace the editor's Antimony with the script's proposal" onClick={() => void apply()}>Apply</button>
-              <button className={buttonStyles.default} title="Discard the proposed model" onClick={() => setProposal(null)}>Discard</button>
+              <button className={buttonStyles.default} title="Discard the proposed model" onClick={() => discardProposal()}>Discard</button>
             </>
           )}
         </div>

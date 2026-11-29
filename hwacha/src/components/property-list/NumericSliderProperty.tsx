@@ -47,6 +47,7 @@ const NumericSliderProperty = ({
         max={max}
         step={step}
         onChange={onChange}
+        aria-label={name}
       />
     </div>
   );

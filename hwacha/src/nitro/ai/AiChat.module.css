@@ -4,6 +4,8 @@
   gap: var(--spacing-2);
   flex: 1;
   min-height: 0;
+  /* a short dock scrolls the chat instead of clipping the composer off the bottom */
+  overflow-y: auto;
   font-size: var(--font-size-medium);
   color: var(--color-layer1-fg);
 }
@@ -21,6 +23,13 @@
 
 .spacer {
   flex: 1;
+}
+
+/* empty-chat guidance: dim like .dim, but wraps */
+.hint {
+  margin: 0;
+  color: var(--color-button-fg-dim, var(--color-layer2-fg));
+  font-size: var(--font-size-small);
 }
 
 .dim {
@@ -51,7 +60,7 @@
   flex-direction: column;
   gap: var(--spacing-2);
   flex: 1;
-  min-height: 4rem;
+  min-height: 2rem; /* shrink first so the composer stays visible */
   overflow-y: auto;
   scrollbar-width: thin;
 }
@@ -254,10 +263,42 @@
   }
 }
 
+.settings {
+  font-size: var(--font-size-small);
+  overflow-wrap: anywhere;
+
+  & summary {
+    cursor: pointer;
+  }
+}
+
+.settings-body {
+  display: grid;
+  margin-top: var(--spacing-1);
+  gap: var(--spacing-2);
+  padding: var(--spacing-2);
+  border: 1px solid var(--color-layer2-border);
+  border-radius: var(--border-radius);
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.agent-definition {
+  white-space: pre-wrap;
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
 .input-row {
   display: flex;
   align-items: flex-end;
   gap: var(--spacing-1);
+  /* when .chat has to scroll, the composer stays on screen */
+  position: sticky;
+  bottom: 0;
+  background-color: var(--color-layer1-bg);
 }
 
 .input {

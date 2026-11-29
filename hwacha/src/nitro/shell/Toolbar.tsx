@@ -40,7 +40,7 @@ const Toolbar = () => {
 
   const panel = (p: LeftPanel, label: string, Icon: typeof TimeCourseIcon) =>
     available.includes(p) && (
-      <IconButton label={label} onClick={() => setLeft(left === p ? null : p)} data-state={left === p ? "active" : undefined}>
+      <IconButton label={label} onClick={() => setLeft(left === p ? null : p)} data-state={left === p ? "active" : undefined} aria-pressed={left === p}>
         <Icon width="22" height="22" />
       </IconButton>
     );
@@ -69,6 +69,7 @@ const Toolbar = () => {
         label={tab === "Scripts" ? "Hide Python scripts" : "Python scripts"}
         onClick={() => setTab(tab === "Scripts" ? "Model" : "Scripts")}
         data-state={tab === "Scripts" ? "active" : undefined}
+        aria-pressed={tab === "Scripts"}
       >
         <PythonIcon width="22" height="22" />
       </IconButton>
@@ -77,6 +78,7 @@ const Toolbar = () => {
         label={chatOpen ? "Hide AI assistant" : "Show AI assistant"}
         onClick={() => setChatOpen(!chatOpen)}
         data-state={chatOpen ? "active" : undefined}
+        aria-pressed={chatOpen}
       >
         <RobotIcon width="22" height="22" />
       </IconButton>

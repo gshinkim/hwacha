@@ -13,8 +13,9 @@
   gap: var(--spacing-3);
 
   & button[data-active="true"] {
+    /* same selected look as Data step list items; accent text on a button was 2.7:1 in Dark */
     border-color: var(--color-accent);
-    color: var(--color-accent);
+    background-color: color-mix(in srgb, var(--color-accent) 30%, var(--color-button-bg));
   }
 }
 
@@ -78,4 +79,15 @@
     padding: var(--spacing-3);
     & label { margin-top: var(--spacing-2); }
   }
+}
+
+/* disclosure chevron: same rule as the Steady State section chevrons (results.module.css), keyed on aria-expanded */
+.chevron {
+  color: var(--color-layer1-fg-dim);
+  margin-inline-end: var(--spacing-1);
+  transition: transform var(--timing-fast);
+}
+
+[aria-expanded="false"] > .chevron {
+  transform: rotate(-90deg);
 }

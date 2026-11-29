@@ -121,10 +121,16 @@ const AppContent = () => {
             <Allotment.Pane minSize={320} priority={LayoutPriority.High}>
               <Allotment vertical>
                 <Allotment.Pane priority={LayoutPriority.High}>
-                  {activeProjectFile === null ? <StartPanel /> : <ProjectTabs />}
+                  {activeProjectFile === null ? (
+                    <StartPanel />
+                  ) : (
+                    // keyed so editors that copy state on mount (scripts, pathway) remount per project
+                    <ProjectTabs key={activeProjectFile} />
+                  )}
                 </Allotment.Pane>
-                <Allotment.Pane visible={Boolean(currentBottomPanel)} preferredSize={170} minSize={90}>
-                  {currentBottomPanel === "Sliders" && (
+                {/* hidden on the start screen but not closed, so the next project opens with it as the user left it */}
+                <Allotment.Pane visible={Boolean(currentBottomPanel) && activeProjectFile !== null} preferredSize={170} minSize={90}>
+                  {currentBottomPanel === "Sliders" && activeProjectFile !== null && (
                     <SlidersPanel onClose={() => setCurrentBottomPanel(null)} />
                   )}
                 </Allotment.Pane>

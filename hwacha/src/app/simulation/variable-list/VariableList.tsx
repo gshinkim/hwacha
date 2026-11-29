@@ -67,9 +67,9 @@ const VariableList = ({
           className={styles.showSelect}
           value={category}
           onChange={setShownCategory}
-          options={Object.fromEntries([
+          options={Object.fromEntries<string>([
             ["All Variables", ALL],
-            ...groups.map(([g]) => [g, g]),
+            ...groups.map(([g]): [string, string] => [g, g]),
           ])}
         />
       </div>

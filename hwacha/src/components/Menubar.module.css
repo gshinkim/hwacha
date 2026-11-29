@@ -67,6 +67,12 @@ a.item {
   text-decoration: none;
 }
 
+.shortcut {
+  margin-inline-start: auto;
+  padding-inline-start: var(--spacing-5);
+  opacity: 0.7;
+}
+
 .item-indicator {
   position: absolute;
   left: var(--spacing-4);

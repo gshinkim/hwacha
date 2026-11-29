@@ -45,6 +45,7 @@ it("should not let you have a start time less than 0", async () => {
   const startTimeInput = screen.getByLabelText("Start Time");
   await typeIntoNumberInput(startTimeInput, -10);
   expect(startTimeInput).toHaveValue(DEFAULT_PARAMETERS.startTime);
+  expect(screen.getByRole("alert")).toHaveTextContent("Must be 0 or more");
 });
 
 it("should not let you have a end time less than 0", async () => {
@@ -61,6 +62,9 @@ it("should not let you have start time after end time", async () => {
   const startTimeInput = screen.getByLabelText("Start Time");
   await typeIntoNumberInput(startTimeInput, 100);
   expect(startTimeInput).toHaveValue(DEFAULT_PARAMETERS.startTime);
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Must be below End Time (5); kept 0",
+  );
 
   await typeIntoNumberInput(startTimeInput, DEFAULT_PARAMETERS.endTime);
   expect(startTimeInput).toHaveValue(DEFAULT_PARAMETERS.startTime);
@@ -99,4 +103,14 @@ it("should not let you have non-integer number of points", async () => {
   const numberPointsInput = screen.getByLabelText("Number of Points");
   await typeIntoNumberInput(numberPointsInput, 10.5);
   expect(numberPointsInput).toHaveValue(DEFAULT_PARAMETERS.numberOfPoints);
+  expect(screen.getByRole("alert")).toHaveTextContent("Must be a whole number");
+});
+
+it("should not let you have fewer than 2 points", async () => {
+  render(<ListContainer />);
+
+  const numberPointsInput = screen.getByLabelText("Number of Points");
+  await typeIntoNumberInput(numberPointsInput, 1);
+  expect(numberPointsInput).toHaveValue(DEFAULT_PARAMETERS.numberOfPoints);
+  expect(screen.getByRole("alert")).toHaveTextContent("Must be at least 2");
 });

@@ -169,12 +169,12 @@ const GraphSettingsControls = () => {
         />
       )}
 
-      <IconButton label="Add" onClick={addGraphPreset}>
+      <IconButton label="New preset" onClick={addGraphPreset}>
         <PlusIcon width="1em" height="1em" />
       </IconButton>
       <DropdownMenuRoot>
         <DropdownMenuTrigger>
-          <IconButton label="Options">
+          <IconButton label="Preset options">
             <ThreeDotsIcon width="1em" height="1em" />
           </IconButton>
         </DropdownMenuTrigger>

@@ -1,12 +1,12 @@
 import styles from "./PropertyList.module.css";
-import NumberBox from "../input/NumberBox";
+import NumberBox, { type NumberBoxProps } from "../input/NumberBox";
 
 export interface NumericPropertyProps {
   name: string;
   value: number;
   onChange: (newValue: number) => void;
-  /** checks for if the value the user is inputted is correct */
-  validator?: (value: number) => void;
+  /** true when the typed value is valid, otherwise false or the reason shown next to the field */
+  validator?: NumberBoxProps["validator"];
 }
 
 const NumericProperty = ({

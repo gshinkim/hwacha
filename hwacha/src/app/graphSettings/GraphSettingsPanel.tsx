@@ -129,7 +129,10 @@ const PlotSettingsPanel = ({ onClose }: PlotSettingsPanelProps) => {
                 name="X Minimum"
                 value={graphSettings.minX}
                 onChange={handleChangeFor("minX")}
-                validator={(newValue) => newValue < graphSettings.maxX}
+                validator={(newValue) =>
+                  newValue < graphSettings.maxX ||
+                  `Must be below X Maximum (${graphSettings.maxX})`
+                }
               />
             )}
             {!graphSettings.isAutoscaledX && (
@@ -137,7 +140,10 @@ const PlotSettingsPanel = ({ onClose }: PlotSettingsPanelProps) => {
                 name="X Maximum"
                 value={graphSettings.maxX}
                 onChange={handleChangeFor("maxX")}
-                validator={(newValue) => newValue > graphSettings.minX}
+                validator={(newValue) =>
+                  newValue > graphSettings.minX ||
+                  `Must be above X Minimum (${graphSettings.minX})`
+                }
               />
             )}
 
@@ -151,7 +157,10 @@ const PlotSettingsPanel = ({ onClose }: PlotSettingsPanelProps) => {
                 name="Y Minimum"
                 value={graphSettings.minY}
                 onChange={handleChangeFor("minY")}
-                validator={(newValue) => newValue < graphSettings.maxY}
+                validator={(newValue) =>
+                  newValue < graphSettings.maxY ||
+                  `Must be below Y Maximum (${graphSettings.maxY})`
+                }
               />
             )}
             {!graphSettings.isAutoscaledY && (
@@ -159,7 +168,10 @@ const PlotSettingsPanel = ({ onClose }: PlotSettingsPanelProps) => {
                 name="Y Maximum"
                 value={graphSettings.maxY}
                 onChange={handleChangeFor("maxY")}
-                validator={(newValue) => newValue > graphSettings.minY}
+                validator={(newValue) =>
+                  newValue > graphSettings.minY ||
+                  `Must be above Y Minimum (${graphSettings.minY})`
+                }
               />
             )}
           </PropertyList>
@@ -404,7 +416,7 @@ const PlotSettingsPanel = ({ onClose }: PlotSettingsPanelProps) => {
             />
             {graphSettings.legend.visible && (
               <BooleanProperty
-                name="Floating"
+                name="Movable"
                 value={graphSettings.legend.isFloating}
                 onChange={handleLegendChangeFor("isFloating")}
               />

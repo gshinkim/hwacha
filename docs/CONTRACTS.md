@@ -36,7 +36,7 @@ Problem (sent by UI, also the JSON export format):
 {"experiments":[{"id":"exp1","conditions":{"init([S1])":5},"time":[0,1,2],
    "observables":{"S1":{"expr":"S1","values":[..],"sd":[..]|null}}}],
  "parameters":[{"id":"k1","value":0.3,"lower":1e-3,"upper":10,"scale":"log10"|"lin","fit":true,"boundSource":"heuristic"|"user"}],
- "objective":"sse"|"wlsq"|"gauss_nll","method":"trf"|"lm"|"lbfgsb"|"nelder"|"de"|"dual_annealing"|"multistart"|"hybrid",
+ "objective":"sse"|"wlsq"|"gauss_nll","method":"trf"|"lm"|"lbfgsb"|"nelder"|"de"|"dual_annealing"|"multistart"|"hybrid"|"ultra",
  "options":{"starts":20,"sampler":"lhs"|"sobol"|"random","seed":0,"maxiter":null,"local":"trf"}}
 ```
 - `calib.parseData` {text, filename?, format?:"csv"|"tsv"|"json"} → {columns, rows, layout:"wide"|"long", timeColumn, notes[]}
@@ -69,9 +69,23 @@ Every `run` returns a Report:
 ### AI (`ai.*`, module `server/features/ai.py`)
 - `ai.providers` {} → {providers:[{id:"claude-code"|"codex"|"anthropic-key"|"openai-key"|"local",name,available,path?,detail}], default:id}
   Default = installed Claude Code CLI, else Codex CLI, else an API key provider if a key was given, else none.
-- `ai.chat` {provider, messages:[{role,content}], context:{antimony?, selection?, calibration?, validation?, pathway?}, apiKey?, model?}
-  → progress {delta:"text"} … → {text, proposals:[{kind:"antimony", content}], provider}
-  AI output never applies itself; proposals are shown with an Apply button. The CLI runs in a temp project dir with model.ant; no shell tools beyond what that CLI's own non-interactive mode allows, read-only by default.
+- `ai.skills` {} → {skills:[{name,description}], agent, layla:{ready,home,missing,install,script}}.
+  The agent text has its frontmatter removed. To install the optional local router, run `scripts/setup-layla.sh` manually. The engine never downloads weights.
+- `ai.router_test` {router:{provider:"layla"|"jev",key?}} → {ok:true,provider,ms,p:{[skill]:probability}} or {ok:false,provider?,error}.
+  Uses the fixed request “simulate this model for 100 seconds.” Jev has a 10 s timeout for this test.
+- `ai.chat` {provider, messages:[{role,content}], context:{antimony?,selection?,calibration?,validation?,pathway?}, apiKey?,model?,baseUrl?,conversationId?,session?,allowEdits?,router?:{enabled,provider:"layla"|"jev",key?,auto},maxEffort?,loadedSkills?:[name]}
+  → progress {router:{auto:[[name,probability]],hint:[[name,probability]],ms,error?}}, {phase:title}, {delta:text}
+  → {text,proposals:[{kind:"antimony",content,source?}],provider,skills:{auto,hint,ms,error?},session?,cancelled?}.
+
+The system prompt combines the model-scientist definition, Hwacha's modeling instructions, and Skill access instructions. Claude Code and Codex run in a temporary project directory with `model.ant` and `CONTEXT.md` and can read the bundled Skills. Anthropic and OpenAI-compatible HTTP providers receive the model and Hwacha context in their system prompt and can use only the Skill text supplied in the prompt. Hints and selected indexes are appended to the latest user prompt. A loaded index points to references and does not count as reading them.
+
+Routing defaults to off. Auto-load includes up to three indexes at probability 0.85 or higher. Other recommendations at 0.5 or higher are hints. Only a resumed CLI session uses `loadedSkills` to skip indexes already in that session. An unavailable or failing router leaves the provider prompt unchanged. Layla uses a warm worker with a 20 s deadline and restarts after a crash or timeout. Jev uses a 2 s timeout for normal routing.
+
+Jev receives the latest message (up to 2,000 characters), loaded Skill names, recent message roles, whether a model is present, the step number, and Skill descriptions as questions at `https://api.typesafe.ai/v1/systemone`. The editor model and earlier message bodies are excluded from the routing request. The Jev key stays in memory in the app and travels in `router.key` to the engine, then only in the Jev POST authorization header.
+
+Max Effort defaults to off. When enabled, fresh provider calls frame and plan the request, then check for precomputed results if numbers are needed. Validation failures can trigger diagnosis and up to two repairs. Interpretation and audit precede a final answer based on the workflow JSON. If the needed evidence is absent, the workflow can draft a script for the Scripts tab. The workflow itself runs no user code. Only the final answer streams reply text. Stop releases the turn even during routing or while waiting for the provider and skips any remaining stages. A router request already in flight can finish in the background.
+
+AI output never applies itself. The UI shows proposals with a diff and an Apply button.
 
 ### Scripts (`script.*`, module `server/features/scripts.py`)
 - `script.run` {code} → progress {stream:"stdout"|"stderr", text} → {exitCode, cancelled, publish?:{columns,rows}, model?:"antimony"}
@@ -99,12 +113,14 @@ Actions (args → result). Every action returns JSON; numbers come from the engi
 |---|---|---|
 | app.status | {} | {project:{id,name}\|null, projectTab, resultsTab, leftPanel, theme, engine:"connected"} |
 | projects.list | {} | {projects:[{id,name,updated}]} |
-| projects.create | {name?, antimony?, example?, biomodelsId?, simulate?:true} | {id,name} — opens it, like File > New |
+| projects.create | {name?, antimony?, sbml?, example?, biomodelsId?, simulate?:true} | {id,name} — opens it, like File > New (sbml: like Import File) |
 | projects.open | {id? , name?} | {id,name} |
 | projects.rename | {name} | {id,name} (active project) |
 | projects.delete | {id, confirm:true} | {deleted:id} — refuses without confirm:true |
+| projects.close | {} | {closed:{id,name}} — File > Close Project (saves first, deletes nothing) |
 | model.get | {} | {antimony} |
 | model.set | {antimony} | {ok, errors?} — replaces editor text (undoable in editor) |
+| model.undo | {redo?} | {antimony, ok, errors?} — Cmd+Z / Cmd+Shift+Z in the editor; error when nothing to undo. Every apply and Copy to model is undoable the same way |
 | examples.list / examples.load | {} / {name} | {examples:[names]} / {name} |
 | biomodels.search / biomodels.open | {query} / {id} | {results:[{id,name}]} / {id,name} (opens as new project) |
 | ui.show | {projectTab?:"Model"\|"Pathway"\|"Calibrate"\|"Validate"\|"Scripts", resultsTab?:"Plotting"\|"Text View"\|"3D"\|"Steady State", leftPanel?:"Time Course"\|"Steady State"\|"Parameter Scan"\|"History", sliders?:bool, chat?:bool, theme?:string} | app.status |
@@ -112,12 +128,17 @@ Actions (args → result). Every action returns JSON; numbers come from the engi
 | sim.steadyState | {} | {concentrations, eigenValues, fluxControl, concentrationControl, elasticities, jacobian} |
 | sim.scan | {parameter, start, end, points, log?, mode:"timeCourse"\|"steadyState", measure?} | {columns, rows} |
 | sliders.set | {values:{id:number}} | {values, plotted:true} — moves sliders, re-simulates |
-| sliders.copyToModel | {} | {antimony} |
+| sliders.reset | {ids?:[id]} | {values, plotted:true} — ids (default all) back to model values, re-simulates |
+| sliders.copyToModel | {} | {antimony, ok, errors?} — the Copy to model button; undoable |
 | calibrate.import | {csv, name?} | {experiment, mapping:[...]} — appears in Calibrate > Data |
-| calibrate.parameters | {parameters?:[{id,fit?,lower?,upper?,scale?}]} | {parameters} |
+| calibrate.data | {} / {id, mapping?:{column:target\|null}, conditions?:{key:number\|null}, exclude?:[row], missing?:"keepGaps"\|"dropMissingRows", undo?:true, rename?} / {id, remove:true, confirm:true} | {experiments:[{id,filename,timePoints,mapping,conditions,transforms}], removed?} — list / edit (all or nothing) / remove (Remove experiment; refuses without confirm:true) |
+| calibrate.parameters | {parameters?:[{id,fit?,value?,lower?,upper?,scale?}], reset?:bool} | {parameters} — reset = Reset to suggested |
 | calibrate.run | {preset?:"Quick"\|"Balanced"\|"Thorough"\|"Ultra", method?, objective?} | FitResult (contract above, minus trajectories) — shown in Calibrate > Results |
 | calibrate.apply | {run?} | {antimony} — same as Apply to model (AI was asked by the user) |
+| calibrate.export | {kind:"json"\|"trajectories"\|"script", run?} | {filename, text} — the Results step's Export JSON / trajectories CSV / Python script |
 | validate.run | {tools?:[ids], csv?} | {reports:[Report]} — shown in Validate tab |
-| pathway.graph / pathway.edit / pathway.apply | {} / {ops} / {} | graph / {diff, validation} pending in Pathway tab / {antimony} |
-| scripts.list / scripts.save / scripts.run / scripts.read | {} / {name,code} / {name?,code?} / {name} | files / saved / {exitCode, output (≤ 20k chars), published?} / {text\|image} |
+| pathway.graph / pathway.edit / pathway.apply / pathway.discard | {} / {ops} / {} / {} | graph / {diff, validation} pending in Pathway tab / {antimony} / {discarded:true} |
+| scripts.list / scripts.save / scripts.run / scripts.read | {} / {name,code} / {name?,code?} / {name} | files / saved / {exitCode, output (≤ 20k chars), published?, proposedAntimony?} / {text\|image} |
+| scripts.delete | {name, confirm:true} | {deleted:name} — the file list's Delete; refuses without confirm:true or for a name not in the folder |
+| scripts.proposal | {decision:"apply"\|"discard"} | {antimony} / {discarded:true} — the Scripts tab's Apply / Discard; error when no proposal |
 | export | {kind:"sbml"\|"antimony"\|"python"\|"sedml"\|"omex"\|"csv"} | {filename, text\|base64} |

@@ -5,24 +5,16 @@ Reuses the ChronoCell package unchanged from $HWACHA_DAVIDSON/chronocell/package
 to SBML by the Nitro RoadRunner and read by ChronoCell's own SBML reader; ChronoCell then
 solves with its native SciPy backend (its documented, tested path).
 """
-import os
-
+import contextlib
+import json
 import math
+import os
+import select
+import subprocess
 import sys
 import time
 
-_CC = os.path.join(os.path.expanduser(os.environ.get("HWACHA_DAVIDSON", "~/Desktop/davidson")), "chronocell", "packages")
-for _p in ("core", "optimization", "simulation"):
-    if f"{_CC}/{_p}/src" not in sys.path:
-        sys.path.insert(0, f"{_CC}/{_p}/src")
-
-try:
-    from chronocell_core import Measurement, MeasurementSet
-    from chronocell_core.sbml import read_sbml_text
-    from chronocell_optimization.analysis import AnalysisConfig, analyze
-    _IMPORT_ERROR = None
-except Exception as e:  # report, never fake a verdict
-    _IMPORT_ERROR = f"{type(e).__name__}: {e}"
+IMPORT_TIMEOUT = 10.0
 
 TOOL = {
     "id": "chronocell",
@@ -71,17 +63,117 @@ def _error(msg, t0):
     return _report("error", msg, [{"severity": "error", "message": msg, "where": None, "evidence": {}}], t0)
 
 
+def _cancelled(t0):
+    return {**_report("inconclusive", "Cancelled before analysis started.", [], t0), "cancelled": True}
+
+
+def _import_reply(stdout, ctx, deadline):
+    reply = bytearray()
+    while not ctx.cancelled:
+        remaining = deadline - time.perf_counter()
+        if remaining <= 0:
+            break
+        if select.select([stdout], [], [], min(remaining, 0.1))[0]:
+            chunk = os.read(stdout.fileno(), 4096)
+            reply.extend(chunk)
+            if not chunk or b"\n" in chunk:
+                return bytes(reply)
+    return None
+
+
 def run(ctx, payload):
     t0 = time.perf_counter()
-    if _IMPORT_ERROR:
-        return _error(f"ChronoCell package could not be imported from {_CC}: {_IMPORT_ERROR}", t0)
+    if ctx.cancelled:
+        return _cancelled(t0)
+    cc = os.path.join(os.path.expanduser(os.environ.get("HWACHA_DAVIDSON", "~/Desktop/davidson")),
+                      "chronocell", "packages")
+    # Capture the model before waiting on the worker. Other requests can change the session model.
+    data = payload.get("data")
+    model_error = None
+    if data:
+        try:
+            sbml = ctx.model().getSBML()
+        except Exception as e:
+            model_error = f"ChronoCell could not read the model: {type(e).__name__}: {e}"
+
+    # Import in a child: a permission prompt can block inside the OS, where thread cancellation can't reach it.
+    deadline = time.perf_counter() + IMPORT_TIMEOUT
+    try:
+        proc = subprocess.Popen([sys.executable, "-I", "-B", __file__, cc], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE)
+    except OSError as e:
+        return _error(f"Could not start ChronoCell for {cc}: {e}", t0)
+    with proc.stdin, proc.stdout:
+        try:
+            reply = _import_reply(proc.stdout, ctx, deadline)
+            if ctx.cancelled:
+                return _cancelled(t0)
+            if reply is None:
+                return _error(f"ChronoCell timed out reading {cc}. macOS may be asking for permission to read it.", t0)
+            if reply != b"+\n":
+                why = reply.decode("utf-8", errors="replace").strip() or "worker closed its output during import"
+                return _error(f"ChronoCell package could not be imported from {cc}: {why}", t0)
+            if not data:
+                return _error("No measurements given: data must be [{species, time, value, sd}].", t0)
+            if model_error is not None:
+                return _error(model_error, t0)
+            proc.stdin.write((json.dumps([sbml, payload, t0]) + "\n").encode("utf-8"))
+            proc.stdin.flush()
+            # The second marker comes after input validation, immediately before analysis.
+            first = proc.stdout.read(1)
+            if first == b"+":
+                if ctx.cancelled:
+                    return _cancelled(t0)
+                proc.stdin.write(b"+")
+                proc.stdin.flush()
+                first = b""
+            result = first + proc.stdout.read()
+            proc.wait()
+            if proc.returncode:
+                return _error(f"ChronoCell worker exited with code {proc.returncode}.", t0)
+            return json.loads(result)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                try:
+                    proc.wait(timeout=0.5)
+                except subprocess.TimeoutExpired:
+                    # Even an OS-stalled process must not delay returning the error.
+                    pass
+
+
+def _worker(cc):
+    output = sys.stdout
+    with contextlib.redirect_stdout(sys.stderr):
+        original_path = sys.path
+        sys.path = original_path + [os.path.join(cc, pkg, "src") for pkg in ("core", "optimization", "simulation")]
+        try:
+            from chronocell_core import Measurement, MeasurementSet
+            from chronocell_core.sbml import read_sbml_text
+            from chronocell_optimization.analysis import AnalysisConfig, analyze
+        except Exception as e:
+            print(f"{type(e).__name__}: {e}", file=output, flush=True)
+            return
+        finally:
+            sys.path = original_path
+        print("+", file=output, flush=True)
+        sbml, payload, t0 = json.loads(sys.stdin.readline())
+
+        def analyze_if_ready(spec, measurements, cfg):
+            print("+", end="", file=output, flush=True)
+            if sys.stdin.read(1) == "+":
+                return analyze(spec, measurements, cfg)
+            raise EOFError("ChronoCell worker lost its request")
+
+        report = _analyze(sbml, payload, t0, Measurement, MeasurementSet, read_sbml_text, AnalysisConfig, analyze_if_ready)
+    json.dump(report, output, allow_nan=False)
+
+
+def _analyze(sbml, payload, t0, Measurement, MeasurementSet, read_sbml_text, AnalysisConfig, analyze):
     rows = payload.get("data") or []
-    if not rows:
-        return _error("No measurements given: data must be [{species, time, value, sd}].", t0)
     opts = payload.get("options") or {}
 
     try:
-        sbml = ctx.model().getSBML()
         spec = read_sbml_text(sbml)
     except Exception as e:
         return _error(f"ChronoCell could not read the model: {type(e).__name__}: {e}", t0)
@@ -101,11 +193,11 @@ def run(ctx, payload):
     except Exception as e:
         return _error(f"Bad measurement: {e}", t0)
 
-    if ctx.cancelled:
-        return {**_report("inconclusive", "Cancelled before analysis started.", [], t0), "cancelled": True}
-
-    cfg = AnalysisConfig(reference_time=opts.get("referenceTime"), starts=int(opts.get("starts", 4)),
-                         seed=int(opts.get("seed", 0)))
+    try:
+        cfg = AnalysisConfig(reference_time=opts.get("referenceTime"), starts=int(opts.get("starts", 4)),
+                             seed=int(opts.get("seed", 0)))
+    except (AttributeError, TypeError, ValueError, OverflowError) as e:
+        return _error(f"Bad ChronoCell options: {e}", t0)
     try:
         rep = _clean(analyze(spec, mset, cfg).as_dict())
     except Exception as e:
@@ -148,3 +240,7 @@ def run(ctx, payload):
 
 
 HANDLERS = {"val.chronocell.run": run}
+
+
+if __name__ == "__main__":
+    _worker(sys.argv[1])

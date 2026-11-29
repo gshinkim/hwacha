@@ -49,10 +49,13 @@ export const MenubarItem = ({
   name,
   onSelect,
   disabled,
+  shortcut,
 }: {
   name: string;
   onSelect: () => void;
   disabled?: boolean;
+  /** display-only hint, e.g. "⌘↵"; the key binding itself lives elsewhere */
+  shortcut?: string;
 }) => {
   return (
     <RadixMenubar.Item
@@ -61,6 +64,7 @@ export const MenubarItem = ({
       disabled={disabled}
     >
       {name}
+      {shortcut && <span className={styles.shortcut}>{shortcut}</span>}
     </RadixMenubar.Item>
   );
 };

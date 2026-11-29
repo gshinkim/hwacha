@@ -1,4 +1,10 @@
 import { it, expect, afterEach } from "vitest";
+import { useEffect } from "react";
+import { useAtomValue, useSetAtom } from "jotai";
+import { editorActionsDispatcherAtom } from "@/globals/editorActions";
+import { editorContentAtom, updateEditorContentAtom } from "@/globals/model";
+import { act } from "@testing-library/react";
+import { getToastHistory, resetToastHistory } from "@/testing-utils/mockToast";
 import { screen, waitFor } from "@testing-library/react";
 
 import { renderWithinWorkspace } from "@/testing-utils/render";
@@ -107,4 +113,42 @@ it("should update independent variable if preset says so", async () => {
       examplePresets[LORENZ_NAME].independentVariable,
     );
   });
+});
+
+/** Stands in for the Monaco editor: an undo stack behind setText/undo, like the real dispatcher. */
+const past: string[] = [];
+const fakeEditor = {
+  setText: () => past.push("x = 1"),
+  undo: () => past.pop() ?? null,
+  select: () => undefined,
+};
+const UndoableEditor = () => {
+  const content = useAtomValue(editorContentAtom);
+  const setDispatcher = useSetAtom(editorActionsDispatcherAtom);
+  const update = useSetAtom(updateEditorContentAtom);
+  useEffect(() => {
+    setDispatcher(fakeEditor);
+    void update({ content: "x = 1", skipDebounce: true });
+  }, [setDispatcher, update]);
+  return <output data-testid="model">{content}</output>;
+};
+
+it("loading an example over a model is one undo away, and the toast says so", async () => {
+  resetToastHistory();
+  await renderWithinWorkspace(
+    <div>
+      <UndoableEditor />
+      <ExamplesPanel visible />
+    </div>,
+  );
+  await waitFor(() => expect(screen.getByTestId("model")).toHaveTextContent("x = 1"));
+
+  await userEvent.click(screen.getByRole("button", { name: exampleFormattedNames[BISTABLE_MODEL_NAME] }));
+  await waitFor(() => expect(screen.getByTestId("model")).toHaveTextContent("Simple bistable model"));
+  // match by title: an earlier test's example load can still finish and toast during this one
+  const toast = getToastHistory().find((t) => t.title === `Loaded ${exampleFormattedNames[BISTABLE_MODEL_NAME]}`);
+  expect(toast?.description).toMatch(/It replaced this project's model/);
+
+  act(() => toast!.action!.onClick());
+  await waitFor(() => expect(screen.getByTestId("model")).toHaveTextContent("x = 1"));
 });

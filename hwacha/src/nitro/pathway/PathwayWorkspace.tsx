@@ -4,34 +4,47 @@
  * and "Apply to model" writes it with updateEditorContentAtom. A docked AI chat turns proposals into pending diffs too.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { atom, useAtom, useAtomValue, useSetAtom } from "jotai";
+import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import buttonStyles from "@/components/Button.module.css";
 import IconButton from "@/components/IconButton";
 import CrossIcon from "@/assets/icons/CrossIcon.svg?react";
 import PlusIcon from "@/assets/icons/PlusIcon.svg?react";
-import { editorContentAtom, updateEditorContentAtom } from "@/globals/model";
+import { editorContentAtom } from "@/globals/model";
+import { activeProjectFileAtom } from "@/globals/project";
+import { projectChatAtom, savePathwayChatAtom, type ChatMessage } from "@/globals/chat";
 import { currentRightPanelAtom } from "@/globals/layout";
 import { nitroCall } from "@/nitro/engine";
 import AiChat from "@/nitro/ai/AiChat";
 import Board, { type View } from "./Board";
 import Inspector from "./Inspector";
 import styles from "./PathwayWorkspace.module.css";
-import { fitView, lineDiff, nextId, placeNodes, type EditResult, type Op, type PathwayGraph, type Pos, type Report } from "./logic";
+import { fitView, lineDiff, nextId, placeNodes, type Op, type PathwayGraph, type Pos, type Report } from "./logic";
+
+import { applyPathwayAtom, discardPathwayAtom, pathwayBaseAtom, pathwayPendingAtom, stagePathwayEditAtom } from "./commands";
 
 type Tool = "select" | "species" | "reaction";
-export type Pending = { antimony: string; validation: Report | null; source: "edit" | "ai" };
-/** The unapplied edit; an atom so the app bridge (src/nitro/bridge) can put an AI edit here for the user to see. */
-export const pathwayPendingAtom = atom<Pending | null>(null);
+// The pending edit lives in ./commands (shared with the app bridge); re-exported for globals/saving.ts and tests.
+export { pathwayPendingAtom, type Pending } from "./commands";
 
 const VERDICT_CLASS: Record<string, string> = { pass: styles.pass, fail: styles.fail, error: styles.fail, inconclusive: styles.warn };
 
 const PathwayWorkspace = ({ onClose }: { onClose: () => void }) => {
   const editor = useAtomValue(editorContentAtom);
-  const updateEditor = useSetAtom(updateEditorContentAtom);
   const setRightPanel = useSetAtom(currentRightPanelAtom);
+  const stageEdit = useSetAtom(stagePathwayEditAtom);
+  const applyPending = useSetAtom(applyPathwayAtom);
+  const discardPending = useSetAtom(discardPathwayAtom);
 
   const [pending, setPending] = useAtom(pathwayPendingAtom);
-  const base = pending?.antimony ?? editor;
+  const base = useAtomValue(pathwayBaseAtom);
+  // The chat below is saved with the project (globals/chat.ts); read once, as AiChat only takes it on mount.
+  const store = useStore();
+  const [chatAtOpen] = useState(() => ({ owner: store.get(activeProjectFileAtom), messages: store.get(projectChatAtom).pathway }));
+  const savePathwayChat = useSetAtom(savePathwayChatAtom);
+  const onChatChange = useCallback(
+    (messages: ChatMessage[]) => savePathwayChat({ owner: chatAtOpen.owner, messages }),
+    [savePathwayChat, chatAtOpen],
+  );
   const [graph, setGraph] = useState<PathwayGraph | null>(null);
   const [graphError, setGraphError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -80,14 +93,13 @@ const PathwayWorkspace = ({ onClose }: { onClose: () => void }) => {
     setBusy(true);
     setError(null);
     try {
-      const r = await nitroCall<EditResult>("pathway.edit", { antimony: base, ops }, { model: base });
-      setPending({ antimony: r.antimony, validation: r.validation ?? null, source: "edit" });
+      await stageEdit({ ops });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
-  }, [base]);
+  }, [stageEdit]);
 
   const propose = (antimony: string) => {
     setPending({ antimony, validation: null, source: "ai" });
@@ -98,15 +110,14 @@ const PathwayWorkspace = ({ onClose }: { onClose: () => void }) => {
     if (!pending) return;
     setBusy(true);
     try {
-      const r = await updateEditor({ content: pending.antimony });
-      setPending(null);
-      if (r.type === "failure") setError("Applied, but the editor reports the model failed to load. See the editor's error.");
+      const r = await applyPending();
+      if (r?.type === "failure") setError("Applied, but the editor reports the model failed to load. See the editor's error.");
     } finally {
       setBusy(false);
     }
   };
 
-  const discard = () => { setPending(null); setDrag(new Map()); setError(null); };
+  const discard = () => { discardPending(); setDrag(new Map()); setError(null); };
 
   const ids = graph?.nodes.map((n) => n.id) ?? [];
   const compartment = graph?.nodes.find((n) => n.kind !== "reaction" && n.compartment)?.compartment ?? undefined;
@@ -224,6 +235,8 @@ const PathwayWorkspace = ({ onClose }: { onClose: () => void }) => {
               compact
               context={{ antimony: base, pathway: { selection: selected } }}
               onProposal={propose}
+              initialMessages={chatAtOpen.messages}
+              onMessagesChange={onChatChange}
             />
           </div>
         </div>

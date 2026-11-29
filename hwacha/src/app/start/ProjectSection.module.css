@@ -18,6 +18,11 @@
   height: var(--size-4);
 }
 
+.heading {
+  font-size: inherit;
+  margin: 0;
+}
+
 .model-actions {
   display: flex;
   flex-direction: row;

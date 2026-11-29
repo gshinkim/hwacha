@@ -12,12 +12,10 @@ import {
   type ProjectId,
   type Metadata,
   type UnknownMetadata,
-  type UnknownResultsData,
-  type UnknownIridiumData,
+  type UnknownProjectData,
   type ProjectData,
   migrateMetadata,
-  migrateIridiumData,
-  migrateResultsData,
+  migrateProjectData,
   getNewProjectId,
   getNewProjectData,
 } from "./savedData";
@@ -28,6 +26,8 @@ const METADATA_STORE = "metadata";
 const IRIDIUM_STORE = "iridium";
 const RESULTS_STORE = "results";
 const CODE_STORE = "code";
+/** One object store per key of ProjectData, keyed by project id. */
+const PROJECT_STORES = Object.keys(getNewProjectData()) as (keyof ProjectData)[];
 
 const MIGRATED_FLAG = "migratedFromOpfs";
 
@@ -50,6 +50,23 @@ const schemaMigrations: ((
     db.createObjectStore(IRIDIUM_STORE);
     db.createObjectStore(RESULTS_STORE);
     db.createObjectStore(CODE_STORE);
+  },
+  // version 2: workspace slices (features/migrations/workspace/v1.ts)
+  (db, _tx) => {
+    for (const store of [
+      "calibration",
+      "validation",
+      "pathway",
+      "overlays",
+      "sliders",
+      "scripts",
+    ]) {
+      db.createObjectStore(store);
+    }
+  },
+  // version 3: the AI chat (features/migrations/workspace/chat_v1.ts)
+  (db, _tx) => {
+    db.createObjectStore("chat");
   },
 ];
 
@@ -140,33 +157,33 @@ export const openProjectRaw = (id: ProjectId): Promise<ProjectData> =>
         // someone else had it, abort
         reject(new Error("Project open in another tab."));
       } else {
-        const tx = db.transaction(
-          [METADATA_STORE, IRIDIUM_STORE, RESULTS_STORE, CODE_STORE],
-          "readonly",
-        );
+        // A throw in here would only reject the lock request, leaving the open hanging; reject the open instead
+        // (returning releases the lock).
+        let data: ProjectData;
+        try {
+          const tx = db.transaction(PROJECT_STORES, "readonly");
+          const stored: Record<string, unknown> = {};
+          for (const store of PROJECT_STORES) {
+            stored[store] = await tx.objectStore(store).get(id);
+          }
+          await tx.done;
 
-        const metadataStore = tx.objectStore(METADATA_STORE);
-        const iridiumStore = tx.objectStore(IRIDIUM_STORE);
-        const resultsStore = tx.objectStore(RESULTS_STORE);
-        const codeStore = tx.objectStore(CODE_STORE);
-
-        const metadata = (await metadataStore.get(id)) as UnknownMetadata;
-        const iridium = (await iridiumStore.get(id)) as UnknownIridiumData;
-        const results = (await resultsStore.get(id)) as UnknownResultsData;
-        const code = (await codeStore.get(id)) as string;
-
-        await tx.done;
-
-        if (!metadata || !iridium || !results || code === undefined) {
-          throw new Error("Project has been deleted.");
+          const raw = stored as unknown as UnknownProjectData;
+          if (
+            !raw.metadata ||
+            !raw.iridium ||
+            !raw.results ||
+            raw.code === undefined
+          ) {
+            throw new Error("Project has been deleted.");
+          }
+          data = migrateProjectData(raw);
+        } catch (e) {
+          reject(e as Error);
+          return;
         }
 
-        resolve({
-          metadata: migrateMetadata(metadata),
-          iridium: migrateIridiumData(iridium),
-          results: migrateResultsData(results),
-          code: code,
-        });
+        resolve(data);
 
         return new Promise<void>((resolveLock) => {
           projectHandle = {
@@ -210,21 +227,16 @@ export const newProjectRaw = async (
         // someone else had it, abort
         reject(new Error("Project already exists."));
       } else {
-        const tx = db.transaction(
-          [METADATA_STORE, IRIDIUM_STORE, RESULTS_STORE, CODE_STORE],
-          "readwrite",
-        );
-        const metadataStore = tx.objectStore(METADATA_STORE);
-        const iridiumStore = tx.objectStore(IRIDIUM_STORE);
-        const resultsStore = tx.objectStore(RESULTS_STORE);
-        const codeStore = tx.objectStore(CODE_STORE);
-
-        await metadataStore.add(data.metadata, id);
-        await iridiumStore.add(data.iridium, id);
-        await resultsStore.add(data.results, id);
-        await codeStore.add(data.code, id);
-
-        await tx.done;
+        try {
+          const tx = db.transaction(PROJECT_STORES, "readwrite");
+          for (const store of PROJECT_STORES) {
+            await tx.objectStore(store).add(data[store], id);
+          }
+          await tx.done;
+        } catch (e) {
+          reject(e as Error);
+          return;
+        }
 
         resolve([id, data]);
 
@@ -241,33 +253,22 @@ export const newProjectRaw = async (
     });
   });
 
+/** Writes `data` to project `id`, which must be the open project (a stale write for a closed one is refused). */
 export const saveProjectRaw = async (
   data: Partial<ProjectData>,
+  id: ProjectId,
 ): Promise<void> => {
-  if (!projectHandle) throw new Error("No project open.");
+  if (projectHandle?.id !== id) throw new Error("Project is not open.");
 
   const db = checkMainDb();
 
-  const writing: Record<string, unknown> = {};
-  if (data.metadata) {
-    writing[METADATA_STORE] = data.metadata;
-  }
-
-  if (data.iridium) {
-    writing[IRIDIUM_STORE] = data.iridium;
-  }
-
-  if (data.results) {
-    writing[RESULTS_STORE] = data.results;
-  }
-
-  if (data.code !== undefined) {
-    writing[CODE_STORE] = data.code;
-  }
-
-  const tx = db.transaction(Array.from(Object.keys(writing)), "readwrite");
-  for (const [storeName, value] of Object.entries(writing)) {
-    await tx.objectStore(storeName).put(value, projectHandle.id);
+  const writing = Object.entries(data).filter(([, v]) => v !== undefined);
+  const tx = db.transaction(
+    writing.map(([store]) => store),
+    "readwrite",
+  );
+  for (const [storeName, value] of writing) {
+    await tx.objectStore(storeName).put(value, id);
   }
 
   await tx.done;
@@ -285,20 +286,10 @@ export const deleteProjectRaw = async (id: ProjectId): Promise<void> => {
       // someone else had it, abort
       throw new Error("Project open in another tab.");
     } else {
-      const tx = db.transaction(
-        [METADATA_STORE, IRIDIUM_STORE, RESULTS_STORE, CODE_STORE],
-        "readwrite",
-      );
-      const metadataStore = tx.objectStore(METADATA_STORE);
-      const iridiumStore = tx.objectStore(IRIDIUM_STORE);
-      const resultsStore = tx.objectStore(RESULTS_STORE);
-      const codeStore = tx.objectStore(CODE_STORE);
-
-      await metadataStore.delete(id);
-      await iridiumStore.delete(id);
-      await resultsStore.delete(id);
-      await codeStore.delete(id);
-
+      const tx = db.transaction(PROJECT_STORES, "readwrite");
+      for (const store of PROJECT_STORES) {
+        await tx.objectStore(store).delete(id);
+      }
       await tx.done;
     }
   });

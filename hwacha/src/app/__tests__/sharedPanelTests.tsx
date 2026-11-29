@@ -154,20 +154,9 @@ export const itShouldShowNoActiveProjectPanel = (
   it("should show no active project panel", async () => {
     await renderWithinWorkspace(render(), { shouldStubActiveFile: false });
 
-    const button = screen.getByRole("button");
-
-    expect(button).toHaveTextContent("New Project");
-  });
-
-  it("should let you create a project", async () => {
-    await renderWithinWorkspace(render(), { shouldStubActiveFile: false });
-
-    const button = screen.getByRole("button");
-
-    expect(button).toHaveTextContent("New Project");
-
-    await userEvent.click(button);
-
-    expect(button).not.toBeInTheDocument();
+    expect(screen.getByText("No project open.")).toBeInTheDocument();
+    // the start screen's My Projects owns New Project; side panels point at it
+    expect(screen.getByText(/My Projects/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /New Project/ })).not.toBeInTheDocument();
   });
 };

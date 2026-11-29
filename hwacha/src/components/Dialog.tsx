@@ -49,6 +49,7 @@ const Dialog = ({
 
             <RadixDialog.Close
               className={clsx(buttonStyles.ghost, styles.close)}
+              aria-label="Close"
             >
               <CrossIcon />
             </RadixDialog.Close>

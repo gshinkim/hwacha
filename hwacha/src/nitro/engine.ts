@@ -23,7 +23,7 @@ let bridgeHandler: ((push: BridgePush) => void) | null = null;
 let retryMs = 1000;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** Fire-and-forget frame (bridge.hello/reply/progress); the server's {ok:true} answer has no pending entry and is dropped. */
+/** Fire-and-forget frame (bridge.hello/reply/progress); the server's `{ok:true}` answer has no pending entry and is dropped. */
 const sendRaw = (type: string, payload: unknown) => {
   try { socket?.send(JSON.stringify({ type, id: nextId++, payload })); } catch { /* socket gone; reconnect re-registers */ }
 };
@@ -84,12 +84,15 @@ const open = (): Promise<WebSocket> => {
       const raw = String(ev.data);
       let msg: { id: number; data?: unknown; progress?: unknown; errorMessage?: string; bridge?: number };
       try {
-        msg = JSON.parse(raw);
+        msg = JSON.parse(raw) as typeof msg;
       } catch {
         // Unreadable frame: fail its call (server writes "id" first), or every call if the id is lost too.
         const id = Number(/^\{"id":\s*(-?\d+)/.exec(raw)?.[1]);
         const err = new Error("Nitro engine sent an unreadable response.");
-        for (const [k, p] of pending) if (Number.isNaN(id) || k === id) (pending.delete(k), p.reject(err));
+        for (const [k, p] of pending) if (Number.isNaN(id) || k === id) {
+          pending.delete(k);
+          p.reject(err);
+        }
         return;
       }
       if (typeof msg.bridge === "number") return bridgeHandler?.(msg as unknown as BridgePush);

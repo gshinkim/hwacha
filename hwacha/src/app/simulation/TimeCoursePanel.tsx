@@ -118,7 +118,10 @@ export const TimeCoursePanel = ({ visible }: TimeCoursePanelProps) => {
                   stochastic: { ...stochastic, seed },
                 })
               }
-              validator={(v) => Number.isInteger(v) && v >= 0}
+              validator={(v) =>
+                (Number.isInteger(v) && v >= 0) ||
+                "Must be a whole number, 0 or more"
+              }
             />
             <NumericProperty
               name="Replicates (mean ± sd)"
@@ -129,7 +132,10 @@ export const TimeCoursePanel = ({ visible }: TimeCoursePanelProps) => {
                   stochastic: { ...stochastic, replicates },
                 })
               }
-              validator={(v) => Number.isInteger(v) && v >= 1 && v <= 1000}
+              validator={(v) =>
+                (Number.isInteger(v) && v >= 1 && v <= 1000) ||
+                "Must be a whole number, 1 to 1000"
+              }
             />
           </PropertyList>
         </GroupBox>

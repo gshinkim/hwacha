@@ -1,6 +1,6 @@
 /** Parameters step: which parameters to fit, start values, bounds and scale. Suggestions come from calib.suggestParameters. */
 import { useEffect, useState } from "react";
-import { useAtom, useAtomValue } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import clsx from "clsx";
 import { nitroCall } from "@/nitro/engine";
 import { editorContentAtom } from "@/globals/model";
@@ -10,6 +10,7 @@ import Select from "@/components/input/Select";
 import buttonStyles from "@/components/Button.module.css";
 import styles from "./ParamsStep.module.css";
 import { problemAtom } from "./state";
+import { suggestParametersAtom } from "./commands";
 import type { FitParameter } from "./types";
 
 /** Local, instant checks for one row. The server's calib.validate is the authority; these only flag typos early. */
@@ -33,6 +34,7 @@ interface Validation { ok: boolean; errors: string[]; warnings: string[] }
 const ParamsStep = () => {
   const [problem, setProblem] = useAtom(problemAtom);
   const model = useAtomValue(editorContentAtom);
+  const suggestParameters = useSetAtom(suggestParametersAtom);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [validation, setValidation] = useState<Validation | null>(null);
@@ -42,8 +44,7 @@ const ParamsStep = () => {
     setLoading(true);
     setError(null);
     try {
-      const r = await nitroCall<{ parameters: FitParameter[] }>("calib.suggestParameters", {}, { model });
-      setProblem((p) => ({ ...p, parameters: r.parameters }));
+      await suggestParameters();
     } catch (e) {
       setError(`Could not get parameter suggestions: ${(e as Error).message}`);
     } finally {

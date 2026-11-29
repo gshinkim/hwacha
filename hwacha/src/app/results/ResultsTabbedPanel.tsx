@@ -24,19 +24,26 @@ import DownloadPlot3DButton from "./downloadButtons/DownloadPlot3DButton";
 import DownloadSteadyState3DButton from "./downloadButtons/DownloadSteadyState3DButton";
 
 import { simulationResultAtom } from "@/globals/simulation";
+import { hasActiveProjectAtom } from "@/globals/project";
 import { rightTabAtom } from "@/nitro/shell/state";
 
 const icon = (Icon: React.ComponentType<{ width: string; height: string }>) => (
   <Icon width="16" height="16" />
 );
 
-const Empty = ({ what }: { what: string }) => (
-  <div className={styles.nothingBody}>
-    <p className={styles.nothingLabel}>
-      No {what} yet. Press Simulate (⌘↵) or Steady State in the toolbar.
-    </p>
-  </div>
-);
+const Empty = ({ what }: { what: string }) => {
+  // Simulate does nothing without a project, so don't point at it then
+  const hasActiveProject = useAtomValue(hasActiveProjectAtom);
+  return (
+    <div className={styles.nothingBody}>
+      <p className={styles.nothingLabel}>
+        {hasActiveProject
+          ? `No ${what} yet. Press Simulate (⌘↵) or Steady State in the toolbar, or Run in Parameter Scan.`
+          : "Open or create a project to see results."}
+      </p>
+    </div>
+  );
+};
 
 const ResultTabbedPanel = () => {
   const simulationResult = useAtomValue(simulationResultAtom);

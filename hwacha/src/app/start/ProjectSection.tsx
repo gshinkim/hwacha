@@ -43,8 +43,8 @@ const ProjectSection = () => {
   return (
     <div className={styles.section}>
       <FileInput />
-      <h3 className={styles.title}>
-        My Projects
+      <div className={styles.title}>
+        <h3 className={styles.heading}>My Projects</h3>
         <div className={styles.modelActions}>
           <button
             className={buttonStyles.default}
@@ -62,7 +62,7 @@ const ProjectSection = () => {
             New Project
           </button>
         </div>
-      </h3>
+      </div>
       <div className={styles.modelList}>
         {projectList.state === "loading" ? null : projectList.state ===
           "hasError" ? (

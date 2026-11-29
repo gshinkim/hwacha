@@ -155,9 +155,20 @@ const Board = ({ graph, pos, view, setView, selection, armed, placing, onDrag, o
           const p = pos.get(n.id);
           if (!p) return null;
           const isSel = sel.has(n.id);
+          // keyboard: Tab to a node, Enter/Space selects it (Shift adds to the selection), like a click
+          const keys = {
+            tabIndex: 0,
+            role: "button",
+            "aria-pressed": isSel,
+            onKeyDown: (e: React.KeyboardEvent) => {
+              if (e.key !== "Enter" && e.key !== " ") return;
+              e.preventDefault();
+              onNodeClick(n.id, e.shiftKey);
+            },
+          };
           const cls = [styles.node, dim(n.id, n.kind === "reaction") && styles.dim, armed === n.id && styles.armed].filter(Boolean).join(" ");
           return n.kind === "reaction" ? (
-            <g key={n.id} className={cls} data-id={n.id} transform={`translate(${p.x} ${p.y})`}>
+            <g key={n.id} className={cls} data-id={n.id} transform={`translate(${p.x} ${p.y})`} aria-label={`Reaction ${n.id}`} {...keys}>
               <title>{`Reaction ${n.id}`}</title>
               {isSel && <rect className={styles.selRing} x={-13} y={-13} width={26} height={26} rx={1} />}
               <rect className={styles.rxBox} x={-4.5} y={-4.5} width={9} height={9} rx={1} />
@@ -165,7 +176,7 @@ const Board = ({ graph, pos, view, setView, selection, armed, placing, onDrag, o
               <text className={styles.rxLabel} y={-13}>{n.label || n.id}</text>
             </g>
           ) : (
-            <g key={n.id} className={cls} data-id={n.id} transform={`translate(${p.x} ${p.y})`}>
+            <g key={n.id} className={cls} data-id={n.id} transform={`translate(${p.x} ${p.y})`} aria-label={`Species ${n.id}`} {...keys}>
               <title>{`${n.kind === "boundary" ? "Boundary species" : "Species"} ${n.id}${n.compartment ? ` in ${n.compartment}` : ""}`}</title>
               {isSel && <circle className={styles.selRing} r={20} />}
               <circle className={styles.spCircle} r={R_SP} strokeDasharray={n.kind === "boundary" ? "3 2.5" : undefined} />

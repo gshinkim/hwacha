@@ -7,7 +7,7 @@ let uiPort: UInt16 = 47138, enginePort: UInt16 = 47137
 // Hwacha's own Python: tellurium-nitro + RoadRunner Nitro and no libroadrunner (scripts/setup-engine.sh).
 let python = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Application Support/Hwacha/python/bin/python3").path
-let uiURL = URL(string: "http://127.0.0.1:\(uiPort)/WebIridium/")!
+let uiURL = URL(string: "http://127.0.0.1:\(uiPort)/hwacha/")!
 let logURL = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Logs/IridiumNitro.log")
 
@@ -30,16 +30,42 @@ func htmlEscape(_ s: String) -> String {
     s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate {
+/// Longest a quit waits for the page to save. A save is one IndexedDB transaction (tens of ms even with calibration
+/// runs); this only bounds a hung or crashed page, and matches the engine-shutdown wait in applicationWillTerminate.
+let flushTimeout: TimeInterval = 2
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate,
+                         WKDownloadDelegate {
     var window: NSWindow!
     var web: WKWebView!
     var server: Process?
     var startedAt = Date()
+    var flushing = false, flushed = false
+    var bridgeActivity: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ n: Notification) {
         buildMenu()
         let cfg = WKWebViewConfiguration()
-        cfg.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        if #unavailable(macOS 13.3) {
+            // Preserve the inspector on early macOS 13 when the legacy WebKit setter is available.
+            if cfg.preferences.responds(to: NSSelectorFromString("_setDeveloperExtrasEnabled:")) {
+                cfg.preferences.setValue(true, forKey: "developerExtrasEnabled")
+            }
+        }
+        if #available(macOS 14.0, *) {
+            // Allow inactive WebContent to run. WebKit still manages hidden-page timers and rendering.
+            cfg.preferences.inactiveSchedulingPolicy = .none
+        } else {
+            // Best-effort WebKit SPI for macOS 13, which has no public inactiveSchedulingPolicy.
+            let setter = NSSelectorFromString("_setPageVisibilityBasedProcessSuppressionEnabled:")
+            let preferences = cfg.preferences
+            if preferences.responds(to: setter), let implementation = preferences.method(for: setter) {
+                typealias Setter = @convention(c) (AnyObject, Selector, ObjCBool) -> Void
+                unsafeBitCast(implementation, to: Setter.self)(preferences, setter, false)
+            }
+        }
+        bridgeActivity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                               reason: "Serve Hwacha MCP app requests")
         web = WKWebView(frame: .zero, configuration: cfg)
         web.uiDelegate = self
         web.navigationDelegate = self
@@ -48,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.title = "Hwacha"
+        window.delegate = self
         window.contentView = web
         window.center()
         window.setFrameAutosaveName("IridiumNitroMain")
@@ -107,6 +134,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
 
     func applicationWillTerminate(_ n: Notification) {
+        defer {
+            if let bridgeActivity { ProcessInfo.processInfo.endActivity(bridgeActivity) }
+        }
         guard let p = server else { return }
         server = nil
         p.terminate()
@@ -116,6 +146,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
+
+    // MARK: save before quitting
+    // The web view is torn down without pagehide/beforeunload on quit, so autosaves still inside their 1 s debounce
+    // would be lost. Every exit (Cmd-Q, Quit menu, logout, red button, Cmd-W) comes through applicationShouldTerminate:
+    // ask the page to write everything (window.hwachaFlush, hwacha/src/app/useAutoSave.ts), wait for it, then quit.
+    func windowShouldClose(_ w: NSWindow) -> Bool {
+        NSApp.terminate(nil)  // closing the only window quits anyway; this way the page saves first
+        return false
+    }
+
+    func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
+        if flushed { return .terminateNow }
+        if flushing { return .terminateCancel }  // a second Cmd-Q while saving; the first one still quits
+        flushing = true
+        var replied = false
+        let finish = { [weak self] in
+            guard !replied else { return }
+            replied = true
+            self?.flushed = true
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        // No page, a status page, or no project open: hwachaFlush is missing or resolves at once. An error means the
+        // page is gone, so there is nothing left to save. Either way, quit.
+        web.callAsyncJavaScript("await window.hwachaFlush?.(); return true", arguments: [:], in: nil,
+                                in: .page) { _ in finish() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + flushTimeout) { finish() }
+        return .terminateLater
+    }
 
     // MARK: menus (Edit menu makes copy/paste work inside WKWebView)
     func buildMenu() {

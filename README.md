@@ -1,276 +1,175 @@
 # Hwacha <img width="150" height="100" alt="Crimson Triangle Sunburst Emblem" src="https://github.com/user-attachments/assets/315b9fe7-a5f5-4c71-9ff5-b3f74c57bc84" />
 
+Hwacha is a Mac app for building and testing mathematical models of biological systems, such as chemical reactions, gene circuits and metabolic pathways. It is for scientists and students who want to write a model, see how it behaves, compare it with lab data and check whether it can be trusted.
 
-Hwacha is a Mac app for building and testing models of biological systems: chemical reactions, gene circuits, metabolic pathways. You write the model in a few lines of text, press **Simulate**, and see how every molecule changes over time. Drag a slider and the plot answers immediately.
+If you opened this page from **Help > Help** in the app, this is the app's help page. Start with [Your first five minutes](#your-first-five-minutes).
 
-It is a new version of [Iridium](https://github.com/sys-bio/IridiumSimulator) from the Sauro Lab at the University of Washington, running on [RoadRunner Nitro](https://github.com/gshinkimchi/libroadrunner_nitro), a faster simulation engine. It keeps Iridium's layout and adds tools for fitting models to lab data, checking that a model is trustworthy, editing the pathway as a picture, running Python, and asking an AI assistant for help.
+## What you can do with it
 
-The name comes from the hwacha (화차), a Joseon-era cart that fired a hundred rocket-arrows at once. Hwacha does the same with simulations: fitting a model to data means running it hundreds of times, and Nitro is built to do that quickly.
+- **Write a model as text.** You describe molecules and the reactions between them in Antimony, a short text language for reaction models. You can also import SBML, the standard file format for sharing such models.
+- **Simulate it.** Press **Simulate** to see how the amounts change over time. You can also ask where the system settles if you wait long enough (its steady state).
+- **Explore with sliders.** Drag a slider to change a rate or a starting amount and watch the plot update.
+- **Fit the model to lab data.** Calibration adjusts the model's unknown numbers until its curves match your measurements as closely as possible.
+- **Check the model.** **Validate** runs checks that look for mistakes such as molecules that can never be made or values that contradict each other.
+- **See the pathway as a picture.** **Pathway** draws the network and lets you edit it there.
+- **Run Python scripts** on the current model.
+- **Ask an AI assistant** for help inside the app.
+- **Let an outside AI tool drive the app.** Tools such as Claude Code can operate the open window through MCP (Model Context Protocol, a standard way for AI tools to use other programs).
 
-## What you need
+Hwacha follows [Iridium](https://github.com/sys-bio/IridiumSimulator) from the Sauro Lab at the University of Washington, and its interface is a fork of WebIridium. It runs on [RoadRunner Nitro](https://github.com/gshinkimchi/libroadrunner_nitro), a simulation engine written in Rust.
 
-- A Mac with Apple Silicon (M1 or later) and macOS 13 or newer.
-- [Homebrew](https://brew.sh), which installs the other tools.
-- About 15 minutes for the first setup.
+## Get it running on a Mac
 
-## Install
+You need a Mac with Apple Silicon (M1 or later), macOS 13 or newer, and [Homebrew](https://brew.sh), which installs the other tools. Open the **Terminal** app and paste these blocks one at a time.
 
-Open the **Terminal** app and paste these lines one block at a time.
-
-1. Install Python, Node and Rust (Rust builds the Nitro engine):
+1. Install Python, Node and Rust (Rust builds the engine), plus Apple's command-line tools:
 
    ```sh
    brew install python node rust
-   xcode-select --install   # Apple's command-line tools; skip if already installed
+   xcode-select --install   # skip if already installed
    ```
 
-2. Download Tellurium Nitro (it includes the source of the Nitro engine):
+2. Download Tellurium Nitro and Hwacha side by side, then set up the engine. You only do this once. The simulation engine itself is built (with Rust) from the `libroadrunner_nitro` folder inside Hwacha; the `tellurium-nitro` download supplies only its Python layer.
 
    ```sh
    git clone https://github.com/gshinkimchi/tellurium-nitro.git
-   ```
-
-3. Download Hwacha and build the app:
-
-   ```sh
    git clone https://github.com/gshinkimchi/hwacha.git
    cd hwacha
-   scripts/setup-engine.sh ../tellurium-nitro   # Hwacha's own Python: Nitro engine only, no libroadrunner (1-3 min)
+   scripts/setup-engine.sh ../tellurium-nitro   # Hwacha's own Python, Nitro engine only (1-3 min)
+   ```
+
+3. Build the app and open it:
+
+   ```sh
    (cd hwacha && npm ci)
    scripts/package-mac.sh
    open build/Hwacha.app
    ```
 
-   The first time, macOS may say the app is from an unidentified developer. Right-click **Hwacha.app**, choose **Open**, then **Open** again.
+   The app is `build/Hwacha.app`, with the crimson triangle-and-rays icon. The first time, macOS may say it is from an unidentified developer. Right-click **Hwacha.app**, choose **Open**, then **Open** again.
 
-To update later: `git pull`, then run `scripts/package-mac.sh` again. After updating tellurium-nitro, run `scripts/setup-engine.sh` again too.
+To update later, run `git pull`, then `scripts/package-mac.sh` again. If the engine source (`libroadrunner_nitro`) or tellurium-nitro changed, run `scripts/setup-engine.sh ../tellurium-nitro` again too.
 
-Hwacha runs every simulation on RoadRunner Nitro. `setup-engine.sh` puts its Python in `~/Library/Application Support/Hwacha/python` and leaves libroadrunner out on purpose, so nothing can quietly fall back to it.
+## Your first five minutes
 
-## A five-minute tour
-
-Hwacha opens with a small model already in the editor:
+On first launch, Hwacha creates a project called "Starter Project" with this small model. On later launches, it opens the project you changed most recently.
 
 ```
 A -> B; k1*A
 B -> C; k2*B
 k1 = 0.35; k2 = 0.2
+B = 0; C = 0
 A = 10
 ```
 
-This says: molecule A turns into B at a speed of `k1` times the amount of A, and B turns into C at a speed of `k2` times the amount of B. We start with 10 units of A.
+It says: molecule A turns into B at a speed of `k1` times the amount of A, and B turns into C at a speed of `k2` times the amount of B. We start with 10 units of A and none of B or C.
 
 1. Press **Simulate** on the left (or ⌘↵). The plot on the right shows A falling, B rising then falling, and C rising.
-2. Below the editor are **sliders** for `k1` and `k2`. Drag one and watch the curves move.
-3. Pick something bigger from **Example Models** at the bottom of the window, or type a name like `glycolysis` into **Search BioModels** at the top right to download a published model.
-4. Press the **Steady State** button in the toolbar, then **Compute**, to see where the system settles and which reactions control it. The **3D** tab draws those control coefficients as bars.
+2. Below the editor are sliders for `k1` and `k2`. Drag one and watch the curves move. **Copy to model** writes the slider values into the model text.
+3. Choose a bigger model from **Example Models:** at the bottom of the window. Choosing one replaces the open project's model and simulates it; the message that appears has an **Undo** button, and ⌘Z in the editor also brings your model back. You can also type in **Search BioModels** at the top right to find a published model and open it as a new project.
+4. Press **Steady State** in the toolbar, then **Compute**, to see where the system settles and which reactions control it.
 
-Hover over any button to see what it does.
+You do not need to save. Hwacha saves the project about a second after each change, and again when you close or switch projects, reload, hide the window or quit. This covers the model, settings, sliders, calibration data and fits, validation data and reports, the script draft and changes made by an AI through MCP. If a save fails, a message says "Project could not be saved", and a project that cannot be saved stays open instead of closing.
 
-## The window
+## Where to read more
+
+- [docs/SPEC.md](docs/SPEC.md): the full guide to every feature, in plain language.
+- [docs/RUN.md](docs/RUN.md): building, running, logs and launch options.
+- [docs/CALIBRATION.md](docs/CALIBRATION.md): fitting models to data.
+- [docs/MCP.md](docs/MCP.md): connecting an AI tool such as Claude Code or Codex.
+- [docs/CONTRACTS.md](docs/CONTRACTS.md): the messages between the interface and the engine.
+- **Help > Antimony Reference** in the app: the model language.
+
+---
+
+## Feature reference
+
+### The window
 
 | Area | What is there |
 |---|---|
-| Toolbar (top) | New, Open, Save. Time course, Steady state, Parameter scan, Run. Pathway, Calibrate, Validate, Scripts. Sliders, History, AI assistant. BioModels search. |
+| Toolbar (top) | New model, import a model file, download Antimony, analysis panels, Scripts, History, AI assistant and the **Search BioModels** box. |
 | Left | Settings for the current analysis: time range, number of points, which molecules to plot. |
 | Centre | Your project's tabs: the model file, **Pathway**, **Calibrate**, **Validate**, **Scripts**. Sliders and the AI chat sit underneath. |
 | Right | Results: **Plotting**, **Text View** (the numbers), **3D**, and **Steady State** tables. |
-| Bottom | Example Models, engine status (green dot = Nitro is running), theme (light, dark or follow the system). |
+| Bottom | Example Models, engine status (green dot = Nitro is running), theme selector. |
 
-## Features
+### Projects
+
+Write Antimony in **Model**, use a built-in example, or choose **File → Import File** for Antimony or SBML. Closing the active project returns you to the project list. Deleting a project asks for confirmation.
+
+New projects are named "Starter Project", "Starter Project 2" and so on; a project an AI tool creates from model text without a name is called "Untitled", "Untitled 2" and so on. Loading an example replaces the open project's model as one undoable edit: press **Undo** in the message that appears, or ⌘Z in the model editor.
+
+A project keeps the model, simulation and plot settings (including the X-axis variable and palette), run history, sliders, plot overlay datasets, calibration data and every fit run, validation reports with the Validation Data box and which checks are ticked, a staged pathway edit, the script draft with its file name and any pending proposal, and the AI chat (its conversations and the Pathway tab's chat). It does not keep which tabs were open or which Calibrate step you were on. A project shows only its own chats. The chat history that all projects shared before this is left in the window's storage and shows only when no project is open. Changes are saved about a second after they happen, and pending edits are saved when you close or switch a project, reload, or hide the window. If a save fails, a message says "Project could not be saved" (or "Project not closed: it could not be saved"), and the project stays open. A normal Mac quit waits for the save, with a timeout if the page is unresponsive. In a live app check, a project rename and model edit made 164 ms before quitting were both present after relaunch.
 
 ### Simulate
-- **Time course**: how every species changes over time. Choose any mix of species, reaction rates, rates of change and parameters to plot.
-- **Stochastic (Gillespie)**: random, molecule-by-molecule simulation for small copy numbers. Turn it on in the Time Course panel.
-- **Steady state**: where the system settles, with eigenvalues (is it stable?), the Jacobian, and metabolic control analysis (which reaction controls which flux and concentration).
-- **Parameter scan**: sweep one value over a range and see how the result changes, as a fan of curves or a dose-response curve.
-- **Sliders**: every parameter gets one. The range adjusts itself around the current value.
-- **3D plots**: time courses as 3D lines, control coefficients as 3D bars.
-- **Plot controls**: autoscale, axis limits, legend, overlay your own CSV data, export as PNG or SVG.
+
+- **Time course** shows concentrations, fluxes, rates of change or parameter values over a chosen time grid. **Stochastic** uses Gillespie simulation (random individual reaction events) with a seed and optional replicates. Multiple replicates show the mean and standard deviation.
+- **Steady state** reports concentrations, eigenvalues, Jacobian, elasticities and metabolic control coefficients. The **3D** tab draws the control coefficients as bars.
+- **Parameter scan** varies one model value on a linear or log grid. View time-course families or steady-state responses.
+- **Sliders** let you try parameter and initial values before using **Copy to model**. **History** restores the model text and result of a past run.
+- **Results** includes 2D plots, tables, 3D trajectories and 3D control-coefficient bars. Adjust axes and the legend or overlay measurements from CSV. Clearing all plot overlays offers **Undo**.
+
+RoadRunner Nitro is the default simulator and runs calibration. View settings also offer the inherited COPASI and libsbmlsim simulators.
 
 ### Pathway editor
-Draws the model as a network: circles are molecules, small squares are reactions. Click a node to rename it, change its starting amount or rate law, or attach a database identifier (ChEBI, UniProt, GO; Hwacha searches the databases for you). Add or delete species and reactions. Every edit is checked first (does it still compile and simulate?) and shown as a list of changes; nothing touches your model until you press **Apply**. The pathway has its own AI chat that knows which nodes you selected.
+
+Open **Pathway** for a network view of species, reactions and their links. Add or remove species and reactions, rename species, edit initial values and rate laws, and look up ChEBI, UniProt or GO annotations. Edits are staged with a diff and checks that include a short simulation. Choose **Apply to model** or **Discard**. The pathway chat can use the selected nodes as context.
 
 ### Calibrate (fit the model to lab data)
-1. **Data**: load a CSV, TSV, Excel or JSON file, or paste a table. Hwacha guesses which column is time and which columns match which molecules, and shows how sure it is. Original data is never changed; any clean-up step is listed and can be undone.
-2. **Parameters**: choose which values to fit and their allowed ranges. Suggested ranges are marked as guesses.
-3. **Run**: Quick, Balanced or Thorough, or choose the method yourself (local, multistart, global, hybrid). A live chart shows progress; **Cancel** stops it.
-4. **Results**: fitted curves over your data, residuals, parameter estimates with 95% confidence intervals (only when the data actually pins them down), and fit statistics (RMSE, AIC, BIC). **Apply to model** shows the changes before writing them. Export the whole fit as JSON, CSV or a Python script that reproduces it.
 
-Hwacha never claims it found the best possible fit; it reports what it found and how sure it can be.
+1. **Data** imports CSV, TSV, TXT, JSON or XLSX, or accepts a pasted table. Map columns to time and observables, set experiment conditions and review confidence on suggested mappings. Data transforms can be undone and the original table is retained.
+2. **Parameters** selects values to fit, bounds and a linear or log scale. Suggested bounds are marked as heuristic.
+3. **Run** offers Quick, Balanced, Thorough and Ultra presets or direct control over the method and objective. Watch the fit progress or cancel it.
+4. **Results** shows fits over the observations, residuals, parameter estimates, local 95% confidence intervals when available, RMSE, AIC and BIC. Review estimates before **Apply to model**, or export JSON, a trajectories CSV or a reproduction script.
 
-### Validate (is the model trustworthy?)
-Each check answers one question and says **pass**, **fail** or **inconclusive**, along with its limits.
+See [CALIBRATION.md](docs/CALIBRATION.md) for methods and presets. Measured speeds are under [For developers](#calibration-speed).
 
-| Check | Question it answers |
+### Validate
+
+Run all or selected checks in **Validate**. Each result gives a verdict, findings and limits. Paste a wide CSV or TSV for checks that need data.
+
+| Check | What it checks |
 |---|---|
-| BioProof | Which totals (like A + B + C) can never change? Proven exactly, not just observed. |
-| BioReceipt | Do any of the model's numbers and rules contradict each other? Which ones? |
-| ChronoCell | Can measurements taken at different times describe one real state of the system? |
-| ModelMRI | When the model and data disagree, is it noise or a pattern? |
-| BioBit (experimental) | Which measurements are redundant for predicting another one? |
-| Rate law check | Is each reaction's formula a correctly written known rate law (Michaelis-Menten, Hill, ...)? |
-| Structural checks | Dead species, unused parameters, negative values, stiffness. |
+| BioProof | Linear conservation laws of the reaction network using exact rational arithmetic. |
+| BioReceipt | Contradictions among values, linear rules and stated assertions. |
+| ChronoCell | Whether staggered measurements are compatible with a reachable state under the supported model assumptions. |
+| ModelMRI | Patterns in residuals between the current model and observations. |
+| BioBit (proposed) | Redundancy of measurements for predicting a target under its forecasting assumptions. |
+| Rate law check | Whether reaction formulas match known kinetic forms and pass their checks. |
+| Structural checks | Dead species and reactions, unused parameters, negative values and a stiffness heuristic. |
 
-ChronoCell, BioProof, BioReceipt, ModelMRI and BioBit come from separate research projects. Read each check's listed limitations before relying on it.
+ChronoCell and the BioProof CLI are optional external tools under `HWACHA_DAVIDSON` (default `~/Desktop/davidson`). ChronoCell is loaded only when its check runs, and macOS still asks for permission if that folder is protected.
 
 ### Scripts
-Write Python that runs against the current model. `rr` is the model, `te` is Tellurium Nitro, `np` is NumPy. `publish(result)` plots a result in the Results pane and `apply_model(text)` proposes a new model. Scripts run on your computer with your permissions, so only run code you trust.
+
+Open **Scripts** to write, import, save and run Python. The runner supplies `rr` (the current model), `te` (Tellurium Nitro) and `np` (NumPy). Publish a result to the Results pane with `publish(result)`, or stage a model proposal with `apply_model(text)`. The project file list can open scripts, preview outputs and delete files after confirmation. Python runs with your user permissions.
 
 ### AI assistant (inside the app)
-The chat under the editor uses **Claude Code** or **Codex** if either is installed on your Mac, and Hwacha finds it automatically. You can also use an Anthropic or OpenAI API key, or a local model (Ollama, LM Studio). Before the first message, Hwacha asks permission to send your model to that service. The assistant can explain, suggest and propose changes. Every proposal shows the change first and waits for **Apply**. It is told never to invent numbers; real numbers come from the simulator.
 
-Move the chat beside the results with the dock button in its header, or hide it with ✕.
+The chat uses installed Claude Code or Codex, an Anthropic or OpenAI-compatible API, or a detected local model server. It asks for consent on the first send to each provider in the session. What it sends is your message, the earlier messages of the conversation and, unless you untick **Include current model as context**, the model text. The Pathway tab's chat also sends the names of the selected nodes. Calibration data, fit results and validation reports are not sent. ⌘↵ in the message box sends the message and does not start a simulation. Open or hide the chat with the toolbar's robot button or **View > Chat**. Model proposals have a reviewable diff and require **Apply to model**. Use the dock button to move the chat beside Results.
 
-### Recording experiments in the model
-As in Iridium, **Export → Record experiment** writes the current simulation settings into the model file as a comment (`@simulate`), so the experiment travels with the model.
+Optional **Max Effort**, off by default, uses multiple provider calls to plan, check evidence and audit a reply. It can draft a script for missing computations. Run the script yourself in **Scripts** to get the results.
 
-### Export
-SBML, Antimony, a Python/Tellurium script, SED-ML, a COMBINE archive (.omex), CSV, and plots as PNG or SVG.
+Hwacha adapts the SB Modeling Agent's model-scientist definition and three skills: `tellurium`, `pathway-modeling` and `mca`. Chat settings offer two optional skill router providers, described under [Skill router](#skill-router).
 
-## Let an AI use Hwacha for you (MCP)
+### Recording experiments and export
 
-MCP (Model Context Protocol) is a standard way for an AI assistant to use an app's tools. Hwacha comes with an MCP server, so Claude Code or Codex can work inside Hwacha the way you would: create a project, type a model, press Simulate, move sliders, fit data, and run the checks.
+**Export → Record experiment (@sim)** appends the start time, end time and point count as an `@simulate` comment. Use Cmd-Z in the model editor to undo any **Apply to model** or **Copy to model** edit.
 
-You ask in plain words. The assistant picks the tools. When Hwacha.app is open, everything happens in its window, so you can watch it work and take over at any time.
+Export Antimony, SBML, Python/Tellurium, SED-ML or a COMBINE archive (.omex). Download table results as CSV, 2D plots as PNG, SVG or PDF, and 3D plots as PNG or PDF.
 
-### Set it up
+## For AI tools (MCP)
 
-On the Mac where Hwacha was built, this is already done: both Claude Code and Codex have a server called `hwacha`.
+Hwacha's MCP server exposes 39 `app_*` tools for the open window. Use them to manage projects, edit and undo or redo model text, load examples or BioModels entries, simulate, set or reset sliders, fit and validate models, stage or discard pathway edits, run scripts, and export. The tools can also edit or remove calibration experiments, export a fit, delete a script or output, apply or discard a script proposal, and close a project. Project deletion, script or output deletion and calibration experiment removal require `confirm: true`. Changes made this way are saved like changes made by hand.
 
-On another Mac, install Hwacha first. Then run these two lines once in Terminal. Replace `<path-to-hwacha>` with the folder you cloned Hwacha into.
+Headless tools use their own model and engine session for batch simulation, fitting, validation, pathway proposals and exports. Their file operations are limited to the configured root. The visible Scripts workspace can run Python with your user permissions.
 
-```sh
-claude mcp add --scope user hwacha -- "$HOME/Library/Application Support/Hwacha/python/bin/python3" <path-to-hwacha>/server/mcp_server.py --root "$HOME/Library/Application Support/Hwacha/projects"
-codex mcp add hwacha -- "$HOME/Library/Application Support/Hwacha/python/bin/python3" <path-to-hwacha>/server/mcp_server.py --root "$HOME/Library/Application Support/Hwacha/projects"
-```
+One MCP reply is capped at about 4 MB. If a result is too large, ask for fewer selections or fewer points.
 
-You only need the line for the assistant you use. Check it with `claude mcp list` (it should say **Connected**) or `codex mcp list`. Then open **Hwacha.app** and start a new Claude Code or Codex session.
+On this Apple Silicon Mac running macOS 26, with the screen locked throughout, the live end-to-end MCP test passed 33 of 33 steps, a removal-and-restore check passed 33 of 33, and an undo check passed 11 of 11. Before the Mac shell's WebKit scheduling change, `app_status` timed out every time under screen lock. The macOS 13 fallback, minimised windows, windows hidden with Cmd-H and energy use remain unverified.
 
-### What the AI can do
-
-Tools whose names start with `app_` work in the open Hwacha window. The results appear on screen, exactly as if you had clicked. The requests in the right-hand column are examples of what you could type to Claude or Codex. You do not need to name the tool.
-
-**Projects**
-| Tool | What it does | You could ask |
-|---|---|---|
-| `app_status` | Says which project, tab and panel are open. | "What's open in Hwacha right now?" |
-| `app_projects_list` | Lists your saved projects. | "Show me my Hwacha projects." |
-| `app_projects_create` | Makes a new project and opens it, like File > New. It can start blank, from model text, from an example or from a BioModels id. | "Make a new project called Glycolysis test with a three-step pathway." |
-| `app_projects_open` | Opens a project by name or id. | "Open my Lac operon project." |
-| `app_projects_rename` | Renames the open project. | "Rename this project to Draft 2." |
-| `app_projects_delete` | Deletes a project for good. It is refused unless the request confirms it. | "Delete the E2E test project, yes I'm sure." |
-
-**Model**
-| Tool | What it does | You could ask |
-|---|---|---|
-| `app_model_get` | Reads the model text in the editor. | "Explain what this model does." |
-| `app_model_set` | Replaces the model text, as if you typed it, and reports any errors. You can undo it in the editor. | "Add a degradation reaction for B with rate 0.1." |
-
-**Examples and BioModels**
-| Tool | What it does | You could ask |
-|---|---|---|
-| `app_examples_list` | Lists the built-in example models. | "Which example models does Hwacha have?" |
-| `app_examples_load` | Loads an example into the editor, like Examples > name. | "Load the Lorenz attractor example." |
-| `app_biomodels_search` | Searches the BioModels database. | "Find published glycolysis models on BioModels." |
-| `app_biomodels_open` | Downloads a BioModels model and opens it as a new project. | "Open BIOMD0000000012 as a new project." |
-
-**Simulate**
-| Tool | What it does | You could ask |
-|---|---|---|
-| `app_sim_time_course` | Runs a time course and plots it. It can also run stochastic simulations with replicates. | "Simulate from 0 to 50 with 500 points." |
-
-**Sliders**
-| Tool | What it does | You could ask |
-|---|---|---|
-| `app_sliders_set` | Moves sliders and re-simulates, like dragging them. | "Set k2 to 0.5 and show me the plot." |
-| `app_sliders_copy_to_model` | Writes the current slider values into the model text. | "Keep these slider values in the model." |
-
-**Steady state and control**
-| Tool | What it does | You could ask |
-|---|---|---|
-| `app_sim_steady_state` | Finds the steady state and shows it in the Steady State tab, with eigenvalues, Jacobian, elasticities and control coefficients. | "Is this system stable, and which reaction controls the flux?" |
-
-**Parameter scan**
-| Tool | What it does | You could ask |
-|---|---|---|
-| `app_sim_scan` | Sweeps one parameter in the Parameter Scan panel and plots the result, as time courses or steady states. | "Scan k1 from 0.01 to 10 on a log scale and plot the steady state of B." |
-
-**Calibrate (fit the model to data)**
-| Tool | What it does | You could ask |
-|---|---|---|
-| `app_calibrate_import` | Loads a data table into Calibrate > Data and suggests which column matches which species. The assistant passes the table as text, so it reads the file first. | "Use the data in run3.csv for calibration." |
-| `app_calibrate_parameters` | Shows or changes which parameters are fitted, with their ranges and scale. | "Fit only k1 and k2, between 0.001 and 10." |
-| `app_calibrate_run` | Runs a fit (Quick, Balanced, Thorough or Ultra, or a named method) and shows estimates, confidence intervals, cost and AIC/BIC in Calibrate > Results. | "Fit the model with Balanced and tell me how sure we can be." |
-| `app_calibrate_apply` | Writes the fitted values into the model, the same as pressing Apply. | "Apply that fit to the model." |
-
-**Validate**
-| Tool | What it does | You could ask |
-|---|---|---|
-| `app_validate_run` | Runs the checks in the Validate tab (BioProof, BioReceipt, ChronoCell, ModelMRI, BioBit, rate laws, structure), or only the ones you name. | "Check this model for contradictions and dead reactions." |
-
-**Pathway**
-| Tool | What it does | You could ask |
-|---|---|---|
-| `app_pathway_graph` | Reads the network shown in the Pathway tab: species, reactions and links. | "Which species have no reaction producing them?" |
-| `app_pathway_edit` | Stages edits as a reviewable change in the Pathway tab. Nothing changes yet. | "Add an inhibitor of J1 and show me the change." |
-| `app_pathway_apply` | Applies the staged change to the model, like pressing Apply. | "Looks good, apply it." |
-
-**Scripts**
-| Tool | What it does | You could ask |
-|---|---|---|
-| `app_scripts_list` | Lists the project's Python scripts and the files they made. | "What scripts does this project have?" |
-| `app_scripts_save` | Saves a Python script in the Scripts tab. | "Write a script that scans k1 and saves a CSV." |
-| `app_scripts_run` | Runs a saved script, or new code, in the Scripts tab. You see the code and its output. | "Run that script." |
-| `app_scripts_read` | Reads a script, or an image a script produced. | "Show me the plot the script saved." |
-
-**Export**
-| Tool | What it does | You could ask |
-|---|---|---|
-| `app_export` | Exports the open project as SBML, Antimony, a Python script, SED-ML, a COMBINE archive (.omex) or CSV results. | "Export this model as SBML." |
-
-**Window**
-| Tool | What it does | You could ask |
-|---|---|---|
-| `app_ui_show` | Switches project tabs, results tabs and left panels, shows or hides the sliders and the chat, and changes the theme. | "Show me the 3D view in dark mode." |
-
-**Without the app open (headless tools)**
-
-These tools run the same engine in the background. They work when Hwacha.app is closed, and their results do not appear in the window. They hold their own model, separate from the window. Use them for batch work, or when you only want numbers. Files they read or write must be in the projects folder.
-
-| Tool | What it does | You could ask |
-|---|---|---|
-| `load_model`, `get_model` | Loads a model from text or from an Antimony or SBML file in the projects folder, or reads back the loaded one. | "Without opening Hwacha, load model.xml from my projects folder." |
-| `inspect_model`, `model_info` | Lists species, reactions, parameters and the stoichiometry matrix. | "How many reactions does this model have?" |
-| `simulate` | Runs a time course and returns the numbers. | "Simulate it to t=100 and tell me the peak of B." |
-| `steady_state`, `mca` | Finds the steady state, or only the control coefficients and elasticities. | "Give me the flux control coefficients." |
-| `parameter_scan` | Sweeps one parameter, as steady states or time courses. | "How does steady-state C change as k2 goes from 0.1 to 1?" |
-| `import_dataset`, `calib_parse_data`, `calib_suggest_mapping` | Reads a CSV, TSV, JSON or Excel file and suggests how its columns match the model. | "Read data.xlsx and tell me which columns match the model." |
-| `calib_suggest_parameters` | Suggests which parameters to fit and starting ranges. | "Which parameters should I fit?" |
-| `validate_calibration_problem`, `calib_validate` | Checks a fitting setup for mistakes before running it. | "Is this fit set up correctly?" |
-| `run_local_fit`, `run_multistart_fit`, `run_global_fit`, `run_hybrid_fit`, `calib_fit` | Fits parameters with a local, multistart, global or hybrid method. | "Run a multistart fit with 20 starts in the background." |
-| `get_fit_results` | Returns the results of an earlier fit from the same session. | "Show the results of the last fit." |
-| `propose_parameter_update` | Writes the model text with new parameter values and shows the difference. It saves a file only when asked. | "Show me the model with the fitted values, but don't save it." |
-| `export_calibration_problem`, `calib_script` | Saves the fitting setup as JSON, or as a Python script that reproduces the fit. | "Save this fit as a script I can rerun." |
-| `val_tools`, `val_run_all` | Lists the validation checks, or runs them all. | "Run every validation check." |
-| `val_bioproof_run`, `val_bioreceipt_run`, `val_chronocell_run`, `val_modelmri_run`, `val_biobit_run`, `val_ratelaws_run`, `val_structure_run` | Runs one validation check. | "Only check the rate laws." |
-| `pathway_graph`, `pathway_edit`, `pathway_validate_edit` | Reads the network, or proposes and checks an edit. The edit comes back as a proposal and is never applied. | "Propose adding a feedback loop from C to J1." |
-| `pathway_search_annotation`, `pathway_suggest_annotations` | Looks up ChEBI, UniProt or GO terms for species. | "Suggest ChEBI annotations for my species." |
-| `export_sbml`, `export_python`, `export_sedml`, `export_omex`, `export_metadata_parse` | Exports SBML, Python, SED-ML or a COMBINE archive, or reads export metadata. | "Make a COMBINE archive of this model." |
-| `core_ping` | Checks that the engine answers. | "Is the Hwacha engine working?" |
-
-[docs/MCP.md](docs/MCP.md) lists every tool with its inputs.
-
-### Limits and safety
-- The `app_` tools need Hwacha.app to be open. If it is closed, the assistant is told to ask you to open it. The headless tools work without it.
-- If Hwacha is open in more than one window (for example the app and a browser tab from `scripts/dev.sh`), the assistant works in the window you clicked into last.
-- The assistant can read and write files only inside `~/Library/Application Support/Hwacha/projects`. It has no tool to run shell commands. It can run Python through the Scripts tab (`app_scripts_run`), and that Python runs with your user permissions, the same as a script you run yourself. You see the code and its output in the Scripts tab. If you don't want the assistant running code, don't ask it to run scripts, or turn off `app_scripts_run` in your MCP client's tool settings.
-- Deleting a project needs an explicit confirmation in the request. Without it, the server refuses before the app is reached.
-- Every number the tools return comes from the simulation engine. If the assistant quotes a number, ask which tool produced it.
-- A fit that converges has met the optimizer's criteria. That does not prove it found the best possible answer (the global optimum), and Hwacha never claims it did.
-- Long fits can run past the default two-minute wait. Ask for a longer wait with Thorough or Ultra.
-- Your model text goes to the AI provider you use (Anthropic for Claude, OpenAI for Codex), like any message to them.
-- To check the whole path for real, open Hwacha.app, click into its window, and run `python3 tests/e2e_mcp_app.py`. It creates two test projects, uses every feature like a person would, and deletes them again.
+See [MCP setup and tool reference](docs/MCP.md) for Claude Code and Codex setup, the headless tools and cancellation, and the [product requirements document](docs/PRD.html) for the complete app-tool catalogue.
 
 ## For developers
 
@@ -280,20 +179,56 @@ These tools run the same engine in the background. They work when Hwacha.app is 
 | `server/` | The Python engine server (WebSocket on `127.0.0.1:47137`) and feature modules in `server/features/`. |
 | `server/mcp_server.py` | MCP server. |
 | `packaging/macos/` | The native Mac window (Swift + WKWebView). |
-| `scripts/` | `package-mac.sh` builds the app, `dev.sh` runs it with live reload. |
-| `tests/` | `python3 tests/test_<name>.py` for each module. |
-| `docs/` | [RUN.md](docs/RUN.md), [CALIBRATION.md](docs/CALIBRATION.md), [MCP.md](docs/MCP.md), [CONTRACTS.md](docs/CONTRACTS.md) (how the UI and server talk). |
+| `scripts/` | `setup-engine.sh` makes Hwacha's Python environment, `package-mac.sh` builds the app, `dev.sh` runs it with live reload. |
+| `tests/` | 20 Python test files. Run `python3 tests/test_<name>.py` for each module. |
+| `docs/` | [RUN.md](docs/RUN.md), [CALIBRATION.md](docs/CALIBRATION.md), [MCP.md](docs/MCP.md), [CONTRACTS.md](docs/CONTRACTS.md), [BENCHMARKS.md](docs/BENCHMARKS.md), [PRD.html](docs/PRD.html). |
+
+`setup-engine.sh [path/to/tellurium-nitro]` (default `~/Desktop/tellurium-nitro`) builds RoadRunner Nitro from this repository's `libroadrunner_nitro/` with cargo and installs only Tellurium Nitro's Python layer from the tellurium-nitro checkout, all in Hwacha's own Python environment and without libroadrunner. The packaged app serves its interface at http://127.0.0.1:47138/hwacha/ and runs the engine on `ws://127.0.0.1:47137`. See [RUN.md](docs/RUN.md) for the macOS 13 build-target check, the log location and launch options.
 
 ```sh
-scripts/dev.sh                                  # engine + UI with hot reload at http://localhost:5173
+scripts/dev.sh                                  # engine + UI with hot reload at http://localhost:5173/hwacha
 cd hwacha && npx tsc -b --noEmit && npx vitest run
 for t in tests/test_*.py; do python3 "$t"; done
 ```
 
+The recorded Python run passed all 19 files it covered under `tests/`. The TypeScript check passed, and Vitest passed 217 tests with 9 skipped across 60 passing files and 1 skipped file. The current frontend tree contains 61 Vitest files.
+
+### Engine speed
+
+A server-side fix cut steady state on a 500-species model from 520 ms to 424 ms, and a time course of 1000 points by 501 columns from 25 ms to 7 ms. Engine comparisons with libRoadRunner are in [BENCHMARKS.md](docs/BENCHMARKS.md).
+
+### Calibration speed
+
+Calibration batches candidate simulations in Rust when the model and selections support it. These are recorded wall times from one run per case on the same machine and in the same session, using synthetic, noise-free data and `tests/bench_calibration.py`.
+
+| Model | Differential evolution | Multistart | Ultra |
+|---|---:|---:|---:|
+| 250 species | 48.0 s → 7.2 s | 4.5 s → 0.61 s | 64.6 s → 14.2 s |
+| 500 species | 120.5 s → 17.6 s | 14.7 s → 1.66 s | 159.1 s → 33.8 s |
+
+A single trust-region reflective fit ran at 0.93–0.96× the previous speed, and two-species multistart went from 21 ms to 28 ms. These runs do not establish a general speedup or global optimality.
+
+Across three problems, the old and new calibration code gave identical estimates, costs and evaluation counts for `trf`, `lm`, `lbfgsb`, `nelder`, `dual_annealing` and `multistart`. For `de` and `hybrid`, the relative difference in estimates ranged from 7e-15 to 1.2e-3 because the population is now updated once per generation. `ultra` matched on two problems and reached the same cost with more evaluations on the third.
+
+### Skill router
+
+**Layla** is a local fine-tuned model. Install it separately with `scripts/setup-layla.sh` (about 1.8 GB on disk for the checked installation). **Jev** is hosted, requires a credential and is off by default. When used, Jev receives up to 2,000 characters of the latest message, loaded skill names, recent message roles, whether a model is present, the step number and skill descriptions. Editor model text and earlier message bodies are excluded from the routing request. Text pasted into the latest message is part of that message.
+
+Through Hwacha's router, Layla matched the exact skill set on 20 of 59 labelled cases at a 0.5 threshold. The cases ship with the reference app in `backend/router-eval/cases.jsonl` and were written to evaluate Jev. Overall precision was 0.58 and recall was 0.86. Precision and recall were 0.39 and 1.00 for `mca`, 0.70 and 1.00 for `tellurium`, and 1.00 and 0.47 for `pathway-modeling`. Results were the same on CPU and GPU and regardless of question order, with question text identical to the reference app's. The reference app's README reports 0.971 exact-set accuracy for the same checkpoint on a different 173-case held-out set. That set is absent from the repository, so the reported result could not be reproduced here.
+
+Layla recommended `mca` on 49 of the 59 requests and `tellurium` on 47, including plain requests such as exporting SBML. With routing enabled, extra skill text is added on most turns as hints or, with auto-load enabled, skill indexes. Relevant help is rarely missing, except that `pathway-modeling` is under-recommended. On successful routing calls Hwacha separately forces that recommendation for requests it recognizes as model-building or editing. Median prediction time was 98 ms. The first call took about 2 s.
+
+## Known limitations
+
+- The Mac bundle is ad-hoc signed. A crash or force quit can lose roughly the last second of edits before autosave.
+- MCP app tools need a running Hwacha page. On macOS 14 or later the shell sets WebKit's `inactiveSchedulingPolicy` to `.none` so inactive web content can run. On macOS 13 it tries to disable visibility-based process suppression through a private WebKit setter when available. WebKit still manages hidden-page timers and rendering. If a call times out, unlock the Mac if needed and bring Hwacha to the front. Long calls may also need more than the default 120 seconds.
+- The ChronoCell start-up hang is fixed in code. The old engine imported the optional package at start-up from a privacy-protected Desktop folder by default. With the ad-hoc signed app, each rebuild could trigger a new permission prompt. The import blocked the engine from listening until someone answered, which required unlocking the screen. The package now loads only when the validation tool runs, when macOS permission to read a protected folder is still required.
+- In the [engine benchmarks](docs/BENCHMARKS.md), libRoadRunner timed out during matrix calculations. The large C API steady-state differences are solver- and model-specific. The benchmarked Python turbo path failed on the largest steady states before Hwacha's boundary-species workaround, strict mode reported no steady state on those models, and the 250-species steady states and time courses showed unresolved discrepancies against libroadrunner 2.11. Python model loading was slower with Nitro even though C API loading was faster.
+
 ## Credits and licence
 
 - **Iridium** and **WebIridium** by the Sauro Lab, University of Washington. Upstream work was supported by NIH/NIBIB grant P41EB023912. Hwacha is an independent fork and is not endorsed by the upstream authors or funders.
-- **RoadRunner Nitro** and **Tellurium Nitro** engine.
+- **RoadRunner Nitro** and **Tellurium Nitro** by [gshinkim](https://github.com/gshinkim).
 - **libRoadRunner**, **Antimony** and **Tellurium** from sys-bio.
 
-**Licence status:** desktop Iridium is MIT. WebIridium, which the `hwacha/` interface is built on, has **no licence file** upstream, so its code is all rights reserved by its authors until they add one. Keep this repository private, and ask the Sauro Lab for a licence (or written permission) before sharing or publishing Hwacha. The new code in `server/`, `packaging/`, `scripts/`, `tests/` and `hwacha/src/nitro/` is the author's own.
+**Licence status:** desktop Iridium is MIT. The repository records no published licence for the WebIridium interface. Keep this repository private and obtain a licence or written permission before sharing or publishing Hwacha.

@@ -3,7 +3,7 @@
  * Replies stream as ai.chat progress deltas. Proposed models are cards with a diff; nothing applies itself.
  * Used by the Chat panel and embedded (compact) by other workspaces.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { atom, useAtom, useSetAtom } from "jotai";
 import clsx from "clsx";
 import ReactMarkdown from "react-markdown";
@@ -13,8 +13,11 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 
 import { nitroCall } from "@/nitro/engine";
-import { updateEditorContentAtom } from "@/globals/model";
-import { AVAILABLE_MODELS, claudeApiKeyAtom, openAiApiKeyAtom, type ChatMessage } from "@/globals/chat";
+import { setModelTextAtom } from "@/nitro/workspaces/modelText";
+import {
+  AVAILABLE_MODELS, assistantSettingsAtom, claudeApiKeyAtom, jevApiKeyAtom, openAiApiKeyAtom,
+  type AssistantSettings, type ChatMessage,
+} from "@/globals/chat";
 import { getVerboseError } from "@/features/chat/errorUtils";
 import Select from "@/components/input/Select";
 import IconButton from "@/components/IconButton";
@@ -29,11 +32,14 @@ import {
   lineDiff,
   pickDefault,
   resolveProviders,
+  type AssistantRuntime,
   type ChatResult,
   type Proposal,
   type Provider,
   type ProviderId,
   type ProvidersResult,
+  type RouterResult,
+  type RouterTestResult,
 } from "./logic";
 import styles from "./AiChat.module.css";
 
@@ -55,7 +61,8 @@ export interface AiChatProps {
   onMessagesChange?: (messages: ChatMessage[]) => void;
 }
 
-type Message = ChatMessage & { thinking?: boolean; proposals?: Proposal[]; stopped?: boolean };
+/** `pending`: the reply still streaming; it is saved as stopped (globals/chat.ts) if the chat goes away first. */
+type Message = ChatMessage & { thinking?: boolean; phase?: string; pending?: boolean };
 
 /** Providers the user allowed to receive model text this session (in memory only, shared by every AiChat). */
 const consentedAtom = atom<ProviderId[]>([]);
@@ -178,6 +185,7 @@ const KeyEntry = ({ label, onSave }: { label: string; onSave: (key: string) => v
     >
       <input
         type="password"
+        autoComplete="off"
         className={styles.textInput}
         placeholder={label}
         aria-label={label}
@@ -199,6 +207,139 @@ const modelChoices = (p: Provider | undefined): string[] => {
   return []; // CLIs use their own configured model
 };
 
+const routerConfig = (settings: AssistantSettings, key: string | null) => ({
+  enabled: settings.enabled && (settings.provider === "layla" || !!key),
+  provider: settings.provider,
+  auto: settings.auto,
+  key: settings.provider === "jev" && settings.enabled ? key ?? undefined : undefined,
+});
+
+const turnSkills = (router: RouterResult): ChatMessage["skills"] => ({
+  loaded: router.auto.map(([name]) => name),
+  hinted: router.hint.map(([name]) => name),
+});
+
+const AssistantControls = () => {
+  const [settings, setSettings] = useAtom(assistantSettingsAtom);
+  const [key, setKey] = useAtom(jevApiKeyAtom);
+  const [runtime, setRuntime] = useState<AssistantRuntime>();
+  const [runtimeError, setRuntimeError] = useState<string>();
+  const [testResult, setTestResult] = useState<RouterTestResult>();
+  const [testing, setTesting] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const bodyId = useId();
+  const router = routerConfig(settings, key);
+  const jev = settings.provider === "jev";
+
+  const loadRuntime = () => {
+    setRuntimeError(undefined);
+    void nitroCall<AssistantRuntime>("ai.skills", {}).then(setRuntime).catch((error: unknown) => {
+      setRuntimeError(getVerboseError(error));
+    });
+  };
+
+  const testRouter = async () => {
+    setTesting(true);
+    setTestResult(undefined);
+    try {
+      setTestResult(await nitroCall<RouterTestResult>("ai.router_test", { router }));
+    } catch {
+      setTestResult({ ok: false, error: "The engine did not complete the router test." });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  return (
+    <div className={styles.settings}>
+      <button className={buttonStyles.default} aria-expanded={expanded} aria-controls={bodyId} onClick={() => {
+        setExpanded(!expanded);
+        if (!expanded) loadRuntime();
+      }}>Assistant settings</button>
+      <div className={styles.settingsBody} id={bodyId} hidden={!expanded}>
+        <label className={styles.contextToggle}>
+          <input type="checkbox" checked={router.enabled} disabled={testing || (jev && !key)}
+            onChange={(event) => setSettings({ ...settings, enabled: event.target.checked })} />
+          Recommend Skills
+        </label>
+        <div className={styles.row}>
+          <Select name="Skill router" aria-label="Skill router" value={settings.provider} disabled={testing}
+            options={{ Layla: "layla", Jev: "jev" }} className={styles.select}
+            onChange={(provider) => {
+              setTestResult(undefined);
+              setSettings({ ...settings, provider: provider as AssistantSettings["provider"], enabled: false });
+            }} />
+          <button className={buttonStyles.default} disabled={testing || (jev && !router.enabled)}
+            onClick={() => void testRouter()}>
+            {testing ? "Testing…" : "Test"}
+          </button>
+        </div>
+        {jev && (
+          <>
+            <div>
+              Jev at api.typesafe.ai receives up to 2,000 characters of your latest message, loaded Skill names,
+              recent step roles, whether a model is present, the step number, and Skill descriptions as questions.
+            </div>
+            {key ? (
+              <button className={buttonStyles.default} disabled={testing} onClick={() => {
+                setKey(null);
+                setTestResult(undefined);
+                setSettings({ ...settings, enabled: false });
+              }}>Remove Jev key</button>
+            ) : <KeyEntry label="Jev API key" onSave={(value) => {
+              setSettings({ ...settings, enabled: false });
+              setKey(value);
+            }} />}
+          </>
+        )}
+        {testResult && (
+          <div role="status" className={testResult.ok ? undefined : styles.error}>
+            {testResult.ok ? (
+              <>Router responded in {testResult.ms} ms. {Object.entries(testResult.p)
+                .sort(([, a], [, b]) => b - a)
+                .map(([name, p]) => `${name} ${p.toFixed(2)}`).join(", ")}</>
+            ) : testResult.error}
+          </div>
+        )}
+        <label className={styles.contextToggle}>
+          <input type="checkbox" checked={settings.auto}
+            onChange={(event) => setSettings({ ...settings, auto: event.target.checked })} />
+          Auto-load confident Skills
+        </label>
+        <label className={styles.contextToggle}>
+          <input type="checkbox" checked={settings.maxEffort}
+            onChange={(event) => setSettings({ ...settings, maxEffort: event.target.checked })} />
+          Max Effort
+        </label>
+        <div>Max Effort uses several provider calls and can take longer.</div>
+        {runtimeError && <div className={styles.error} role="status">{runtimeError}</div>}
+        {!runtime && !runtimeError && <div role="status">Checking the assistant runtime…</div>}
+        {runtime && (
+          <>
+            <div>Layla {runtime.layla.ready ? "is ready." : "needs setup."}</div>
+            {!runtime.layla.ready && (
+              <div>
+                Run <code>{runtime.layla.script}</code> to install the missing files.
+                <ul>{runtime.layla.missing.map((path) => <li key={path}><code>{path}</code></li>)}</ul>
+              </div>
+            )}
+            <details>
+              <summary>Installed Skills ({runtime.skills.length})</summary>
+              <ul>{runtime.skills.map(({ name, description }) => (
+                <li key={name}><strong>{name}</strong>{description && <div>{description}</div>}</li>
+              ))}</ul>
+            </details>
+            <details>
+              <summary>Agent definition</summary>
+              <div className={styles.agentDefinition}>{runtime.agent}</div>
+            </details>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
+
 const AiChat = ({ context, onProposal, compact = false, initialMessages, onMessagesChange }: AiChatProps) => {
   const [messages, setMessagesState] = useState<Message[]>(initialMessages ?? []);
   const [input, setInput] = useState("");
@@ -214,21 +355,24 @@ const AiChat = ({ context, onProposal, compact = false, initialMessages, onMessa
 
   const [anthropicKey, setAnthropicKey] = useAtom(claudeApiKeyAtom);
   const [openAiKey, setOpenAiKey] = useAtom(openAiApiKeyAtom);
-  const updateEditorContent = useSetAtom(updateEditorContentAtom);
+  const [assistantSettings] = useAtom(assistantSettingsAtom);
+  const [jevKey] = useAtom(jevApiKeyAtom);
+  const setModelText = useSetAtom(setModelTextAtom);
 
   const abortRef = useRef<AbortController | null>(null);
-  const sessionRef = useRef<{ provider: ProviderId; session: string } | null>(null);
+  const sessionRef = useRef<{ provider: ProviderId; session: string; loadedSkills: string[] } | null>(null);
   const conversationId = useRef(`chat${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`);
   const messagesRef = useRef<HTMLDivElement | null>(null);
 
-  const setMessages = useCallback(
-    (next: Message[]) => {
-      setMessagesState(next);
-      const done = next.filter((m) => !m.thinking && m.text);
-      if (done.length) onMessagesChange?.(done.map(({ id, role, text, isError }) => ({ id, role, text, isError })));
-    },
-    [onMessagesChange],
-  );
+  const setMessages = setMessagesState;
+  // Every change is saved as it happens, streamed text included, so closing the chat or the project mid-reply
+  // keeps what has arrived. The restored messages themselves are not written back.
+  const restored = useRef(messages);
+  useEffect(() => {
+    if (messages !== restored.current) onMessagesChange?.(messages);
+  }, [messages, onMessagesChange]);
+  // Closing the chat (panel hidden, New Chat, another project) stops its reply; the part that arrived is saved.
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   const loadProviders = useCallback(() => {
     setProvidersError(null);
@@ -282,7 +426,7 @@ const AiChat = ({ context, onProposal, compact = false, initialMessages, onMessa
     const history = [...messages.filter((m) => !m.isError && m.text), user];
     const base = [...messages, user];
     let acc = "";
-    setMessages([...base, { id: pendingId, role: "llm", text: "", thinking: true }]);
+    setMessages([...base, { id: pendingId, role: "llm", text: "", thinking: true, pending: true }]);
     setInput("");
     setBusy(true);
 
@@ -292,7 +436,8 @@ const AiChat = ({ context, onProposal, compact = false, initialMessages, onMessa
       setMessagesState((ms) => ms.map((m) => (m.id === pendingId ? { ...m, ...fields } : m)));
 
     const antimony = includeModel ? (context.antimony ?? "") : "";
-    const resume = sessionRef.current?.provider === provider.id ? sessionRef.current.session : undefined;
+    const resume = !assistantSettings.maxEffort && sessionRef.current?.provider === provider.id
+      ? sessionRef.current : null;
     const local = provider.id === "local" ? provider.servers?.[0] : undefined;
     let final: Partial<Message>;
     try {
@@ -308,22 +453,37 @@ const AiChat = ({ context, onProposal, compact = false, initialMessages, onMessa
           model: model || undefined,
           baseUrl: local?.endpoint,
           conversationId: conversationId.current,
-          session: resume,
+          session: resume?.session,
+          loadedSkills: resume?.loadedSkills ?? [],
+          router: routerConfig(assistantSettings, jevKey),
+          maxEffort: assistantSettings.maxEffort,
         },
         {
           signal: ctrl.signal,
+          timeoutMs: assistantSettings.maxEffort ? 195_000 : undefined,
           onProgress: (p) => {
-            const d = (p as { delta?: string }).delta;
-            if (d) patch({ text: (acc += d), thinking: false });
+            const { delta, phase, router } = p as { delta?: string; phase?: string; router?: RouterResult };
+            if (router) patch({ skills: turnSkills(router) });
+            if (phase) patch({ phase });
+            if (delta) patch({ text: (acc += delta), thinking: false });
           },
         },
       );
-      if (res.session) sessionRef.current = { provider: provider.id, session: res.session };
+      const skills = res.skills && turnSkills(res.skills);
+      if (res.session && !res.cancelled) {
+        const alreadyLoaded = resume?.session === res.session ? resume.loadedSkills : [];
+        sessionRef.current = {
+          provider: provider.id,
+          session: res.session,
+          loadedSkills: [...new Set([...alreadyLoaded, ...(skills?.loaded ?? [])])],
+        };
+      }
       final = {
         text: res.text || (res.cancelled ? "" : "(no response)"),
         proposals: res.proposals,
         stopped: res.cancelled,
         thinking: false,
+        skills,
       };
     } catch (e) {
       final = { text: getVerboseError(e), isError: true, thinking: false, proposals: undefined };
@@ -335,7 +495,7 @@ const AiChat = ({ context, onProposal, compact = false, initialMessages, onMessa
   };
 
   const apply = (content: string) =>
-    onProposal ? onProposal(content) : void updateEditorContent({ content, skipDebounce: true });
+    onProposal ? onProposal(content) : void setModelText(content);
 
   return (
     <div className={clsx(styles.chat, compact && styles.compact)}>
@@ -376,19 +536,31 @@ const AiChat = ({ context, onProposal, compact = false, initialMessages, onMessa
         <KeyEntry label="Anthropic API key" onSave={setAnthropicKey} />
       )}
       {providerId === "openai-key" && !openAiKey && <KeyEntry label="OpenAI API key" onSave={setOpenAiKey} />}
+      <AssistantControls />
 
-      <div className={styles.messages} ref={messagesRef}>
+      <div className={styles.messages} ref={messagesRef} role="log" aria-label="Chat messages">
+        {messages.length === 0 && (
+          <p className={styles.hint}>
+            Ask about the model, a result, or for a change (e.g. “add degradation of B”). Model changes come back as a
+            proposal with a diff; nothing changes until you press Apply to model.
+          </p>
+        )}
         {messages.map((m) => (
           <div key={m.id} className={clsx(styles.message, m.role === "user" ? styles.user : styles.llm)}>
             <div data-testid="chat-message" className={clsx(styles.bubble, m.isError && styles.errorBubble)}>
               {m.thinking ? (
-                <PulseLoader size="6px" spacing="4px" />
+                <div role="status" aria-label="Assistant is working">
+                  <PulseLoader size="6px" spacing="4px" />
+                </div>
               ) : m.role === "llm" && !m.isError ? (
                 <Markdown text={m.text} />
               ) : (
                 <div className={styles.plain}>{m.text}</div>
               )}
               {m.stopped && <div className={styles.dim}>Stopped.</div>}
+              {m.phase && <div role="status">Max Effort · {m.phase}</div>}
+              {!!m.skills?.loaded.length && <div>Skills loaded · {m.skills.loaded.join(", ")}</div>}
+              {!!m.skills?.hinted.length && <div>Skills hinted · {m.skills.hinted.join(", ")}</div>}
             </div>
             {m.proposals?.map((p, i) => (
               <ProposalCard key={i} proposal={p} current={context.antimony ?? ""} onApply={apply} />
@@ -433,7 +605,9 @@ const AiChat = ({ context, onProposal, compact = false, initialMessages, onMessa
           rows={compact ? 2 : 3}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void send();
+            if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey)) return;
+            e.preventDefault(); // ⌘↵ here sends; it must not also fire the window-wide Run shortcut
+            void send();
           }}
           disabled={busy}
         />

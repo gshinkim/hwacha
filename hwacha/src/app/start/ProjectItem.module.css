@@ -57,6 +57,27 @@
   font-size: var(--font-size-big);
 }
 
+.confirm {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-3);
+  padding: var(--spacing-4);
+  border-color: var(--color-error);
+}
+
+.confirm-text {
+  flex: 1 1 12em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-card-fg);
+  font-size: var(--font-size-medium);
+}
+
+.danger {
+  color: var(--color-error);
+  border-color: var(--color-error);
+}
+
 .details {
   flex-grow: 1;
   min-width: 0; /* makes the ellipsis work... I don't know why */
@@ -73,11 +94,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   overflow: hidden;
+  flex-shrink: 0; /* in a narrow column the wrapped dates squeezed the name to 0px */
 }
 
 .date {
   color: var(--color-card-fg-dim);
   font-size: var(--font-size-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
 }
 
 .more-container {
@@ -95,7 +120,7 @@
   justify-content: center;
   cursor: pointer;
   border: none;
-  padding: var(--spacing-2) 0;
+  padding: var(--spacing-2); /* 32px square target, was 24px wide */
   color: var(--color-ghost-button-fg);
   background-color: var(--color-ghost-button-bg);
   border-radius: var(--border-radius);

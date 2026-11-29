@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { BridgeError, arg, capRows, deleteArgs, dispatch } from "./actions";
+import { BridgeError, ENUMS, EXPORT_EXT, arg, capRows, deleteArgs, dispatch } from "./actions";
+import { WORKSPACES } from "@/nitro/workspaces/registry";
+import { PRESETS } from "@/nitro/calibration/RunStep";
 
 describe("bridge dispatch", () => {
   const handlers = {
-    echo: async (a: Record<string, unknown>) => ({ got: a }),
-    boom: async () => {
-      throw new BridgeError("nope");
-    },
-    empty: async () => undefined,
+    echo: (a: Record<string, unknown>) => Promise.resolve({ got: a }),
+    boom: () => Promise.reject(new BridgeError("nope")),
+    empty: () => Promise.resolve(undefined),
   };
 
   it("runs a known action and wraps its result", async () => {
@@ -44,6 +44,10 @@ describe("bridge args", () => {
     expect(() => deleteArgs({ id: "p1", confirm: "true" })).toThrow(/confirm:true/);
     expect(() => deleteArgs({ confirm: true })).toThrow(/Missing argument "id"/);
     expect(deleteArgs({ id: "p1", confirm: true })).toBe("p1");
+    // the same gate for scripts.delete / calibrate.data remove, keyed by their own argument
+    expect(() => deleteArgs({ name: "a.py" }, "name", "this file")).toThrow(/confirm:true to delete this file/);
+    expect(() => deleteArgs({ confirm: true }, "name", "this file")).toThrow(/Missing argument "name"/);
+    expect(deleteArgs({ name: "a.py", confirm: true }, "name", "this file")).toBe("a.py");
   });
 
   it("caps rows evenly and says so", () => {
@@ -54,5 +58,13 @@ describe("bridge args", () => {
     expect(c.rows.at(-1)).toBe(5000);
     expect(c.downsampled).toMatch(/5001 rows downsampled to 2000/);
     expect(capRows([1, 2])).toEqual({ rows: [1, 2] });
+  });
+});
+
+describe("catalogue enums match what the window has", () => {
+  it("project tabs, presets and export kinds", () => {
+    expect(ENUMS.projectTabs).toEqual(["Model", ...WORKSPACES.map((w) => w.tab)]);
+    expect(ENUMS.presets).toEqual(Object.keys(PRESETS));
+    expect(ENUMS.exportKinds.sort()).toEqual(Object.keys(EXPORT_EXT).sort());
   });
 });

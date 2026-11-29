@@ -90,6 +90,14 @@
 
 .node {
   cursor: pointer;
+
+  &:focus {
+    outline: none;
+  }
+  &:focus-visible {
+    outline: var(--outline-focused);
+    outline-offset: 2px;
+  }
 }
 
 .dim {

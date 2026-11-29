@@ -1,5 +1,5 @@
 """ai.* checks with fake CLIs on PATH and a local fake SSE server. No real paid API is called.
-Run: python3 tests/test_ai.py"""
+Run: python3 tests/test_ai.py [--no-loopback]"""
 import http.server
 import json
 import os
@@ -8,7 +8,10 @@ import sys
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 from features import ai  # noqa: E402
@@ -85,7 +88,7 @@ def test_claude_stream():
                       "context": {"calibration": {"cost": 1.5}}})
     assert r["provider"] == "claude-code" and r["session"] == "sess-9", r
     assert r["text"].startswith("Here is a model:") and "Here is a modelHere" not in r["text"]
-    assert [e["delta"] for e in ctx.events][:2] == ["Here ", "is "]
+    assert [e["delta"] for e in ctx.events if "delta" in e][:2] == ["Here ", "is "]
     assert len(r["proposals"]) == 1 and "k1 = 0.3" in r["proposals"][0]["content"]
     d = Path(tempfile.gettempdir()) / "hwacha-ai" / "t1"
     args = json.loads((d / "args.json").read_text())
@@ -174,6 +177,220 @@ def test_anthropic_sse_and_openai_local():
     srv.shutdown()
 
 
+def test_router_turns():
+    os.environ["FAKE_MODE"] = "ok"
+    credential = os.urandom(16).hex()
+    payload = {
+        "router": {"enabled": True, "provider": "jev", "key": credential, "auto": True},
+        "messages": [{"role": "user", "content": "first question"}, {"role": "assistant", "content": "prior reply"},
+                     {"role": "user", "content": "analyse flux control"}],
+        "session": "previous-session", "loadedSkills": ["pathway-modeling"],
+    }
+    seen_states = []
+
+    def post(_url, data, headers, _timeout):
+        body = json.loads(data)
+        assert headers["authorization"] == "Bearer " + credential
+        assert credential not in data.decode() and ANT not in data.decode()
+        seen_states.append(body["state"])
+        return 200, json.dumps({"answers": {
+            name: {"noul": .9 if name == "mca" else .6} for name in body["questions"]}})
+
+    class SSE(list):
+        def close(self):
+            pass
+
+    def fake_anthropic(request, timeout):
+        nonlocal api_body
+        api_body = json.loads(request.data)
+        return SSE(['data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"answer"}}'])
+
+    api_body = None
+    with patch.object(ai.skill_router, "_post", post), patch.object(ai.urllib.request, "urlopen", fake_anthropic):
+        cli, codex, api = Ctx(), Ctx(), Ctx()
+        result_cli = ai.chat(cli, {**payload, "provider": "claude-code", "conversationId": "test-router-claude"})
+        result_codex = ai.chat(codex, {**payload, "provider": "codex", "conversationId": "test-router-codex"})
+        result_api = ai.chat(api, {**payload, "provider": "anthropic-key", "apiKey": os.urandom(16).hex()})
+
+    assert [state["loaded"] for state in seen_states] == [["pathway-modeling"], ["pathway-modeling"], []]
+    assert seen_states[0]["recent"] == ["user", "assistant"]
+    for ctx, result in [(cli, result_cli), (codex, result_codex), (api, result_api)]:
+        assert ctx.events[0] == {"router": result["skills"]}
+        assert result["skills"]["auto"] == [["mca", .9]]
+        assert credential not in json.dumps([ctx.events, result])
+    workdir = Path(tempfile.gettempdir()) / "hwacha-ai"
+    args = json.loads((workdir / "test-router-claude/args.json").read_text())
+    codex_args = json.loads((workdir / "test-router-codex/args.json").read_text())
+    assert args[args.index("--add-dir") + 1] == str(ai.skill_router.SKILLS)
+    assert args[args.index("--resume") + 1] == "previous-session"
+    assert codex_args[:-1] == ["exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only",
+                               "resume", "previous-session"]
+    index = (ai.skill_router.SKILLS / "mca/SKILL.md").read_text()
+    for system, prompt in [(args[args.index("--append-system-prompt") + 1], args[args.index("-p") + 1]),
+                           tuple(codex_args[-1].rsplit("\n\n---\n\n", 1)),
+                           (api_body["system"], api_body["messages"][-1]["content"])]:
+        assert system.startswith("# Model scientist") and "A loaded index is not a used Skill" in system
+        assert index in prompt and "analyse flux control" in prompt and "tellurium (0.60)" in prompt
+        assert credential not in system + prompt
+    assert credential not in json.dumps([args, codex_args, api_body])
+    assert api_body["messages"][0]["content"] == "first question"
+    assert "You cannot open files" in api_body["system"]
+    runtime = ai.HANDLERS["ai.skills"](Ctx(), {})
+    assert runtime["agent"].startswith("# Model scientist")
+    assert {s["name"] for s in runtime["skills"]} == {"mca", "pathway-modeling", "tellurium"}
+
+
+def test_max_effort():
+    payload = {"provider": "claude-code", "session": "previous", "conversationId": "original", "allowEdits": True,
+               "messages": [{"role": "user", "content": "explain the controls"}]}
+    ordinary = Ctx()
+    with patch.object(ai, "_provider_call", return_value=({"session": "ordinary"}, None)) as provider:
+        assert ai.chat(ordinary, payload)["session"] == "ordinary"
+        assert provider.call_count == 1 and provider.call_args.args[1]["session"] == "previous"
+        assert not any("phase" in e for e in ordinary.events)
+
+    def run(replies, status, *, evidence=None, cancel_at=None):
+        ctx, phases = Ctx(), []
+        queue = list(replies)
+        key = os.urandom(16).hex()
+
+        def provider(_ctx, p, _kind, emit, _skill_text):
+            assert "session" not in p
+            text = ai._api_history(p, "")[-1]["content"]
+            assert "explain the controls" in text and key not in json.dumps(p)
+            if queue:
+                phase, reply = queue.pop(0)
+                assert f"Max Effort stage: {phase}" in text and "fields and types" in text
+                assert "allowEdits" not in p
+                assert "conversationId" not in p
+                phases.append(phase)
+                if reply is None:
+                    raise ai.NoAssistantReply("no stage reply")
+                emit("Draft with fenced JSON\n```json\n" + (reply if isinstance(reply, str) else json.dumps(reply)) + "\n```")
+                if cancel_at == phase:
+                    ctx.cancelled = True
+            else:
+                assert p["allowEdits"] is True
+                assert p["conversationId"] == "original"
+                assert json.loads(text.rsplit("\n\n", 1)[-1])["status"] == status
+                phases.append("Final answer")
+                emit("final answer")
+            return {"session": "fresh"}, None
+
+        with patch.object(ai, "_provider_call", side_effect=provider), patch.object(ai.skill_router, "_post", return_value=(401, "")):
+            result = ai.chat(ctx, {**payload, "maxEffort": True,
+                                   "router": {"provider": "jev", "enabled": True, "key": key},
+                                   "context": {"validation": evidence} if evidence is not None else {}})
+        assert key not in json.dumps([ctx.events, result])
+        assert not queue and [e["phase"] for e in ctx.events if "phase" in e] == phases
+        assert [e["delta"] for e in ctx.events if "delta" in e] == ([] if cancel_at else ["final answer"])
+        assert bool(result.get("cancelled")) == bool(cancel_at)
+        assert result["text"] == ("" if cancel_at else "final answer")
+
+    concept = [("MCA frame", {"needs_numbers": False}), ("Tellurium plan", {}), ("MCA interpret", {})]
+    run([*concept, ("Tellurium audit", {"ok": True})], "FRAMED")
+    run([*concept, ("Tellurium audit", {"ok": "true"})], "AUDIT_FAILED")
+    run([*concept, ("Tellurium audit", None)], "AUDIT_FAILED")
+    run([*concept, ("Tellurium audit", '[{"ok":true}]')], "AUDIT_FAILED")
+    run([*concept, ("Tellurium audit", "[" * 2000 + "]" * 2000)], "AUDIT_FAILED")
+    run([("MCA frame", {"missing_from_user": ["target flux"]})], "UNDERSPECIFIED")
+    run([("MCA frame", {}), ("Tellurium plan", {}),
+         ("Execute", {"ran": True, "results": "invented", "script": "print(rr.steadyState())"}),
+         ("Diagnose", {})], "UNVALIDATED")
+    run([("MCA frame", {}), ("Tellurium plan", {}),
+         ("Execute", {"ran": True, "results": '"coefficient": 0.6'}),
+         ("Diagnose", {})], "UNVALIDATED", evidence={"coefficient": 0.5})
+    execute = ("Execute", {"ran": True, "results": '"coefficient": 0.5'})
+    run([("MCA frame", {}), ("Tellurium plan", {}), execute, ("Diagnose", {})],
+        "UNVALIDATED", evidence={"coefficient": 0.59})
+    failed = ("MCA validate", {"verdict": "fail"})
+    repair = ("Diagnose", {"repairable": True, "fix": "recheck baseline"})
+    run([("MCA frame", {}), ("Tellurium plan", {}), execute, failed, repair, execute, failed, repair, execute,
+         ("MCA validate", {"verdict": "pass"}), ("MCA interpret", {}), ("Tellurium audit", {"ok": True})],
+        "VALIDATED", evidence={"coefficient": 0.5})
+    run([("MCA frame", {})], None, cancel_at="MCA frame")
+
+
+def test_cancel_during_blocking_calls():
+    payload = {"provider": "anthropic-key", "apiKey": os.urandom(16).hex(),
+               "messages": [{"role": "user", "content": "question"}], "maxEffort": True}
+    for phase in ("jev", "layla", "stage"):
+        ctx, entered, release, ended = Ctx(), threading.Event(), threading.Event(), threading.Event()
+
+        def block(*_args, **_kwargs):
+            entered.set()
+            try:
+                assert release.wait(5)
+                return {}
+            finally:
+                ended.set()
+
+        cfg = {"provider": phase, "enabled": True, "key": os.urandom(16).hex()}
+        with patch.object(ai.skill_router, "_post", block), patch.object(ai.skill_router, "layla", block), \
+                patch.object(ai.urllib.request, "urlopen", side_effect=block if phase == "stage" else AssertionError), \
+                ThreadPoolExecutor() as pool:
+            task = pool.submit(ai.chat, ctx, {**payload, "router": cfg})
+            try:
+                assert entered.wait(2)
+                ctx.cancelled = True
+                result = task.result(timeout=1)
+                assert result["cancelled"] and not result["text"]
+                phases = [e["phase"] for e in ctx.events if "phase" in e]
+                assert phases == (["MCA frame"] if phase == "stage" else [])
+            finally:
+                release.set()
+                assert ended.wait(2)
+
+
+def test_workflow_instruction_survives_history_limit():
+    message = {"role": "user", "content": "U" * ai.CONTEXT_LIMIT}
+    instruction = "\n\nWorkflow result:\n" + json.dumps({"status": "UNVALIDATED", "detail": "J" * ai.CONTEXT_LIMIT})
+    history = ai._api_history({"messages": [message], "_instruction": instruction}, "")
+    assert history[-1]["content"] == message["content"] + instruction
+
+
+def test_fresh_cli_workdir_cleanup():
+    for fail in (False, True):
+        def run(_cmd, cwd, _parse, _ctx, _emit):
+            nonlocal directory
+            directory = Path(cwd)
+            assert (directory / "model.ant").read_text() == ANT
+            if fail:
+                raise ai.NoAssistantReply("empty reply")
+            return {}
+
+        directory = None
+        with patch.object(ai, "run_cli", side_effect=run):
+            try:
+                ai.chat_cli(Ctx(), {"messages": [{"role": "user", "content": "question"}]}, "claude-code", None)
+            except ai.NoAssistantReply:
+                assert fail
+        assert directory is not None and not directory.exists()
+
+
+def test_openai_compatible_turns():
+    class Stream(list):
+        def close(self):
+            pass
+
+    def create(**kwargs):
+        messages = kwargs["messages"]
+        assert messages[0]["role"] == "system" and messages[0]["content"].startswith("# Model scientist")
+        assert "You cannot open files" in messages[0]["content"] and ANT.strip() in messages[0]["content"]
+        assert messages[-1]["content"].startswith("question\n\n[router]")
+        assert (ai.skill_router.SKILLS / "tellurium/SKILL.md").read_text() in messages[-1]["content"]
+        return Stream([SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="response"))])])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    with patch("openai.OpenAI", return_value=client), patch.object(ai.skill_router, "layla", return_value={"tellurium": .9}):
+        for kind in ("openai-key", "local"):
+            result = ai.chat(Ctx(), {"provider": kind, "model": "stub", "baseUrl": "http://127.0.0.1:1/v1",
+                                    "apiKey": os.urandom(16).hex() if kind == "openai-key" else None,
+                                    "messages": [{"role": "user", "content": "question"}],
+                                    "router": {"provider": "layla", "enabled": True, "auto": True}})
+            assert result["text"] == "response" and result["skills"]["auto"] == [["tellurium", .9]]
+
+
 if __name__ == "__main__":
     bindir = install_fakes()
     test_proposals()
@@ -183,5 +400,15 @@ if __name__ == "__main__":
     test_claude_error()
     test_cancel()
     test_codex()
-    test_anthropic_sse_and_openai_local()
+    test_router_turns()
+    test_max_effort()
+    test_cancel_during_blocking_calls()
+    test_workflow_instruction_survives_history_limit()
+    test_fresh_cli_workdir_cleanup()
+    test_openai_compatible_turns()
+    print("test_ai: CLI, mocked API, routing, and Max Effort checks passed", flush=True)
+    if "--no-loopback" in sys.argv:
+        print("test_ai: skipped the loopback transport check (--no-loopback)")
+    else:
+        test_anthropic_sse_and_openai_local()
     print("test_ai: all passed")

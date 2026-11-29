@@ -9,7 +9,6 @@ import buttonStyles from "@/components/Button.module.css";
 
 import {
   exampleFormattedNames,
-  examplePresets,
   examples,
 } from "@/features/examples";
 
@@ -18,13 +17,9 @@ import PlayIcon from "@/assets/icons/PlayIcon.svg?react";
 import PanelTitle from "../components/PanelTitle";
 import PulseLoader from "@/components/PulseLoader";
 
-import { setModelAtom } from "@/globals/model";
+import { loadExampleAtom } from "./exampleCommands";
+import { undoModelTextAtom } from "@/nitro/workspaces/modelText";
 import { useToast } from "@/components/Toast";
-import { simulateTimeCourseAtom } from "@/globals/simulation";
-import {
-  independentVariableAtom,
-  timeCourseParametersAtom,
-} from "@/globals/settings";
 
 const ExampleButton = ({
   name,
@@ -63,10 +58,8 @@ export interface ExamplesPanelProps {
 
 /** Load an example into the editor, apply its preset and simulate (shared with the Example Models bar). */
 export const useRunExample = () => {
-  const setModel = useSetAtom(setModelAtom);
-  const simulateTimeCourse = useSetAtom(simulateTimeCourseAtom);
-  const setTimeCourseParameters = useSetAtom(timeCourseParametersAtom);
-  const setIndependentVariable = useSetAtom(independentVariableAtom);
+  const loadExample = useSetAtom(loadExampleAtom);
+  const undoModelText = useSetAtom(undoModelTextAtom);
 
   const { toast } = useToast();
   const [runningExample, setRunningExample] = useState<string | null>(null);
@@ -74,12 +67,9 @@ export const useRunExample = () => {
   const handleRun = async (example: string) => {
     setRunningExample(example);
 
-    const wasModelSetSuccessful = await setModel({
-      name: exampleFormattedNames[example],
-      content: examples[example],
-    });
+    const r = await loadExample(example);
 
-    if (!wasModelSetSuccessful) {
+    if (!r.loaded) {
       toast({
         type: "error",
         title: "Example Failed to Load",
@@ -95,16 +85,14 @@ export const useRunExample = () => {
         }
       });
     } else {
-      // apply preset
-      const preset = examplePresets[example];
-      if (preset) {
-        setTimeCourseParameters(preset.parameters);
-        if (preset.independentVariable) {
-          setIndependentVariable(preset.independentVariable);
-        }
-      }
-
-      const timeCourseResult = await simulateTimeCourse();
+      if (r.replaced)
+        toast({
+          type: "info",
+          title: `Loaded ${exampleFormattedNames[example]}`,
+          description: "It replaced this project's model. Undo here, or ⌘Z in the model editor, brings your model back.",
+          action: { label: "Undo", onClick: () => void undoModelText() },
+        });
+      const timeCourseResult = r.simulation!;
       if (timeCourseResult.type === "success") {
         setRunningExample(null);
       } else if (timeCourseResult.type === "failure") {

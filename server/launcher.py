@@ -1,6 +1,6 @@
 """Hwacha launcher: one process serving the built UI and the engine.
 
-  http://127.0.0.1:47138/WebIridium/  -> hwacha/dist (static, SPA fallback)
+  http://127.0.0.1:47138/hwacha/      -> hwacha/dist (static, SPA fallback)
   ws://127.0.0.1:47137               -> nitro_server.main()
 
 Usage: python3 server/launcher.py [--dist DIR] [--http-port 47138]
@@ -12,14 +12,16 @@ import asyncio
 import functools
 import mimetypes
 import os
+import socket
 import sys
 import threading
 import time
+from datetime import datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-BASE = "/WebIridium"  # vite.config.ts `base`
+BASE = "/hwacha"  # vite.config.ts `base`
 
 for ext, mime in {".wasm": "application/wasm", ".mjs": "text/javascript", ".js": "text/javascript",
                   ".ant": "text/plain", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml"}.items():
@@ -61,10 +63,20 @@ def make_http(dist, port):
 
 
 def _watch_parent(ppid):
-    while True:
-        if os.getppid() != ppid:
-            os._exit(0)
+    # The launcher may have been reparented to launchd before it could read its parent PID.
+    while ppid != 1 and os.getppid() == ppid:
         time.sleep(1)
+    os._exit(0)
+
+
+def _startup_log(message):
+    print(f"{datetime.now().astimezone().isoformat(timespec='milliseconds')} launcher: {message}", flush=True)
+
+
+def _engine_port_status(port):
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex(("127.0.0.1", port))
 
 
 def main():
@@ -76,19 +88,23 @@ def main():
     dist = os.path.abspath(a.dist)
     if not os.path.isfile(os.path.join(dist, "index.html")):
         sys.exit(f"launcher: no built UI at {dist} (run: cd hwacha && npx vite build)")
+    if a.watch_parent:
+        threading.Thread(target=_watch_parent, args=(os.getppid(),), daemon=True).start()
     httpd = make_http(dist, a.http_port)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     print(f"Hwacha UI on http://127.0.0.1:{a.http_port}{BASE}/ (from {dist})", flush=True)
-    if a.watch_parent:
-        threading.Thread(target=_watch_parent, args=(os.getppid(),), daemon=True).start()
-    import socket
-    with socket.socket() as s:
-        engine_running = s.connect_ex(("127.0.0.1", 47137)) == 0
     try:
-        if engine_running:  # e.g. scripts/dev.sh already started one; reuse it
-            print("engine already listening on ws://127.0.0.1:47137; serving UI only", flush=True)
-            threading.Event().wait()
+        port = int(os.environ.get("HWACHA_PORT", 47137))  # same override as nitro_server
+        _startup_log(f"checking engine port {port} (pid {os.getpid()}, parent {os.getppid()})")
+        status = _engine_port_status(port)
+        if status == 0:  # e.g. scripts/dev.sh already started one; reuse it while it listens
+            _startup_log(f"engine already listening on ws://127.0.0.1:{port}, serving UI only")
+            while status == 0:
+                time.sleep(1)
+                status = _engine_port_status(port)
+        _startup_log(f"engine port {port} probe returned {status} ({os.strerror(status)}), importing nitro_server")
         import nitro_server  # heavy import (tellurium_nitro) after the UI is already up
+        _startup_log(f"nitro_server imported, starting engine on port {port}")
         asyncio.run(nitro_server.main())
     except KeyboardInterrupt:
         pass

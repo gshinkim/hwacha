@@ -11,12 +11,15 @@ export const fitOption = (c: ThemeColors, run: CalibrationRun, exp: Experiment):
   const traj = run.result.trajectories[exp.id] ?? {};
   const t = traj.time ?? [];
   const series: object[] = [];
+  const exprs = Object.values(exp.observables).map((d) => d.expr);
   Object.entries(exp.observables).forEach(([obs, d], i) => {
     const color = getDefaultColorForIndex(i);
     const fit = traj[obs];
-    if (fit) series.push({ name: obs, type: "line", showSymbol: false, color, lineStyle: { width: 1.5 }, data: fit.map((v, k): Pt => [t[k], v]) });
+    // legend shows what was fitted ("A"), not the sanitised column id ("A__mM_"), unless two columns share it
+    const name = exprs.indexOf(d.expr) === exprs.lastIndexOf(d.expr) ? d.expr : obs;
+    if (fit) series.push({ name, type: "line", showSymbol: false, color, lineStyle: { width: 1.5 }, data: fit.map((v, k): Pt => [t[k], v]) });
     series.push({
-      name: obs, type: "scatter", symbolSize: 5, color,
+      name, type: "scatter", symbolSize: 5, color,
       data: d.values.map((v, k): Pt => [exp.time[k], v]).filter((p) => p[1] !== null),
     });
     if (d.sd) {
@@ -26,7 +29,7 @@ export const fitOption = (c: ThemeColors, run: CalibrationRun, exp: Experiment):
         if (v === null || sd === null || !(sd > 0)) return;
         bars.push([exp.time[k], v - sd], [exp.time[k], v + sd], [exp.time[k], null]);
       });
-      if (bars.length) series.push({ name: obs, type: "line", showSymbol: false, silent: true, color, lineStyle: { width: 1, opacity: 0.7 }, connectNulls: false, data: bars });
+      if (bars.length) series.push({ name, type: "line", showSymbol: false, silent: true, color, lineStyle: { width: 1, opacity: 0.7 }, connectNulls: false, data: bars });
     }
   });
   return { ...baseOption(c, "time", "value"), series };

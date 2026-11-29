@@ -3,18 +3,20 @@
  * set per-experiment initial-value overrides, and record every transform. Writes problemAtom.experiments.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { atom, useAtomValue, useSetAtom } from "jotai";
+import { useAtomValue, useSetAtom } from "jotai";
 import clsx from "clsx";
 import { nitroCall } from "@/nitro/engine";
 import { editorContentAtom } from "@/globals/model";
-import { datasetsAtom, problemAtom, type DatasetEntry } from "./state";
-import type { MappingSuggestion, ParsedData } from "./types";
+import { datasetsAtom, type DatasetEntry } from "./state";
+import {
+  excludeRowAtom, importDatasetAtom, removeDatasetAtom, renameDatasetAtom, setConditionAtom, setMappingAtom, setMissingPolicyAtom,
+  undoTransformAtom, validExperimentId,
+} from "./commands";
+import type { MappingSuggestion } from "./types";
 import {
   T,
-  buildExperiment,
   conditionKey,
   countMissing,
-  excludeRowTransform,
   formatOf,
   isRowExcluded,
   missingPolicy,
@@ -25,13 +27,6 @@ import {
 import styles from "./DataStep.module.css";
 
 interface ModelInfo { floating: string[]; boundary: string[]; parameters: string[]; reactions: string[] }
-
-/** Every dataset change also rebuilds problemAtom.experiments, so the two never drift. */
-const commitDatasetsAtom = atom(null, (get, set, update: (prev: DatasetEntry[]) => DatasetEntry[]) => {
-  const next = update(get(datasetsAtom));
-  set(datasetsAtom, next);
-  set(problemAtom, { ...get(problemAtom), experiments: next.map(buildExperiment) });
-});
 
 const PAGE = 200;
 const CUSTOM = "__custom__";
@@ -49,19 +44,15 @@ const readFile = (file: File, asBase64: boolean) =>
     else r.readAsText(file);
   });
 
-const nextId = (list: DatasetEntry[]) => {
-  let n = list.length + 1;
-  while (list.some((d) => d.id === `exp${n}`)) n++;
-  return `exp${n}`;
-};
-
 const fmt = (v: number | null) =>
-  v === null || Number.isNaN(v) ? "" : Math.abs(v) >= 1e5 || (v !== 0 && Math.abs(v) < 1e-3) ? v.toExponential(3) : String(+v.toPrecision(6));
+  typeof v !== "number" || Number.isNaN(v) ? String(v ?? "") : Math.abs(v) >= 1e5 || (v !== 0 && Math.abs(v) < 1e-3) ? v.toExponential(3) : String(+v.toPrecision(6));
 
 const DataStep = () => {
   const model = useAtomValue(editorContentAtom);
   const datasets = useAtomValue(datasetsAtom);
-  const commit = useSetAtom(commitDatasetsAtom);
+  const importDataset = useSetAtom(importDatasetAtom);
+  const renameDataset = useSetAtom(renameDatasetAtom);
+  const removeDataset = useSetAtom(removeDatasetAtom);
   const [selected, setSelected] = useState<string | null>(null);
   const [info, setInfo] = useState<ModelInfo | null>(null);
   const [infoError, setInfoError] = useState<string | null>(null);
@@ -90,26 +81,8 @@ const DataStep = () => {
   const current = datasets.find((d) => d.id === selected) ?? datasets[0] ?? null;
 
   const importOne = async (filename: string, payload: Record<string, unknown>) => {
-    const parsed = await nitroCall<ParsedData>("calib.parseData", { filename, ...payload }, { model });
-    let mapping: MappingSuggestion[];
-    try {
-      const res = await nitroCall<{ mappings: MappingSuggestion[] }>(
-        "calib.suggestMapping",
-        { columns: parsed.columns },
-        { model },
-      );
-      const byCol = new Map(res.mappings.map((m) => [m.column, m]));
-      mapping = parsed.columns.map((c) => byCol.get(c) ?? { column: c, target: null, confidence: 0, reason: "no suggestion" });
-    } catch (e) {
-      const reason = `suggestion unavailable: ${(e as Error).message}`;
-      mapping = parsed.columns.map((c) => ({ column: c, target: null, confidence: 0, reason }));
-    }
-    let id = "";
-    commit((prev) => {
-      id = nextId(prev);
-      return [...prev, { id, filename, original: parsed, transforms: [], mapping, conditions: {} }];
-    });
-    setSelected(id);
+    const entry = await importDataset({ filename, payload });
+    setSelected(entry.id);
   };
 
   const run = async (label: string, job: () => Promise<void>) => {
@@ -145,9 +118,6 @@ const DataStep = () => {
       setPasteOpen(false);
     });
 
-  const update = (id: string, fn: (d: DatasetEntry) => DatasetEntry) =>
-    commit((prev) => prev.map((d) => (d.id === id ? fn(d) : d)));
-
   return (
     <div className={styles.root}>
       <div className={styles.toolbar}>
@@ -174,8 +144,12 @@ const DataStep = () => {
               ? "Model ids unavailable (engine offline or model does not compile)"
               : "Reading model…"}
         </span>
-        <button className={styles.btn} onClick={loadInfo} title="Re-read species and parameter ids from the current model">
-          Refresh ids
+        <button
+          className={styles.btn}
+          onClick={loadInfo}
+          title="Reload the species and parameter names from the model in the editor, after you change it, so column mapping offers the current names"
+        >
+          Re-read model names
         </button>
       </div>
 
@@ -221,13 +195,12 @@ const DataStep = () => {
               entry={current}
               info={info}
               taken={datasets.filter((d) => d !== current).map((d) => d.id)}
-              onChange={(fn) => update(current.id, fn)}
               onRename={(id) => {
-                update(current.id, (d) => ({ ...d, id }));
+                renameDataset(current.id, id);
                 setSelected(id);
               }}
               onRemove={() => {
-                commit((prev) => prev.filter((d) => d.id !== current.id));
+                removeDataset(current.id);
                 setSelected(null);
               }}
             />
@@ -242,12 +215,15 @@ interface PanelProps {
   entry: DatasetEntry;
   info: ModelInfo | null;
   taken: string[];
-  onChange: (fn: (d: DatasetEntry) => DatasetEntry) => void;
   onRename: (id: string) => void;
   onRemove: () => void;
 }
 
-const DatasetPanel = ({ entry, info, taken, onChange, onRename, onRemove }: PanelProps) => {
+const DatasetPanel = ({ entry, info, taken, onRename, onRemove }: PanelProps) => {
+  const setMappingCmd = useSetAtom(setMappingAtom);
+  const setMissingPolicy = useSetAtom(setMissingPolicyAtom);
+  const excludeRow = useSetAtom(excludeRowAtom);
+  const undoTransform = useSetAtom(undoTransformAtom);
   const data = entry.original;
   const timeCol = timeColumnOf(data);
   const sds = useMemo(() => sdColumns(data.columns), [data.columns]);
@@ -268,19 +244,13 @@ const DatasetPanel = ({ entry, info, taken, onChange, onRename, onRemove }: Pane
   const policy = missingPolicy(entry.transforms);
   const [shown, setShown] = useState(PAGE);
   const [idDraft, setIdDraft] = useState(entry.id);
+  const [confirmRemove, setConfirmRemove] = useState(false);
 
-  const setMapping = (column: string, target: string | null) =>
-    onChange((d) => ({
-      ...d,
-      mapping: d.mapping.map((m) => (m.column === column ? { ...m, target, confidence: target ? 1 : 0, reason: "set by user" } : m)),
-    }));
-
-  const record = (kind: string, detail: string) =>
-    onChange((d) => ({ ...d, transforms: [...d.transforms, { kind, detail }] }));
+  const setMapping = (column: string, target: string | null) => setMappingCmd(entry.id, column, target);
 
   const totalMissing = mappedIdx.reduce((n, c) => n + countMissing(data, c, rows), 0);
   const unmapped = entry.mapping.filter((m) => !m.target && m.column !== timeCol && !sdOf[m.column]);
-  const idValid = /^[A-Za-z_]\w*$/.test(idDraft) && !taken.includes(idDraft);
+  const idValid = validExperimentId(idDraft, taken);
 
   return (
     <div className={styles.panel}>
@@ -301,9 +271,21 @@ const DatasetPanel = ({ entry, info, taken, onChange, onRename, onRemove }: Pane
           {data.rows.length} rows used
         </span>
         <span className={styles.spacer} />
-        <button className={styles.btn} onClick={onRemove} title="Remove this experiment from the problem">
-          Remove experiment
-        </button>
+        {confirmRemove ? (
+          <>
+            <span>Remove {entry.id} and its imported data?</span>
+            <button className={styles.btn} onClick={() => setConfirmRemove(false)} autoFocus>
+              Keep
+            </button>
+            <button className={styles.btn} onClick={onRemove} title="Cannot be undone; import the file again to restore it">
+              Remove
+            </button>
+          </>
+        ) : (
+          <button className={styles.btn} onClick={() => setConfirmRemove(true)} title="Remove this experiment from the problem (asks first)">
+            Remove experiment
+          </button>
+        )}
       </div>
       {(data.notes.length > 0 || noTime.length > 0) && (
         <ul className={styles.notes}>
@@ -406,25 +388,25 @@ const DatasetPanel = ({ entry, info, taken, onChange, onRename, onRemove }: Pane
         </table>
       </section>
 
-      <Conditions entry={entry} info={info} onChange={onChange} />
+      <Conditions entry={entry} info={info} />
 
       <section>
         <h4 className={styles.h}>Transforms</h4>
         <div className={styles.row}>
           <span>Missing values{totalMissing ? ` (${totalMissing} in mapped columns)` : ""}:</span>
           <label className={styles.radio} title="Missing cells stay as gaps (null) and are skipped by the objective">
-            <input type="radio" checked={policy !== T.dropMissingRows} onChange={() => record(T.keepGaps, "missing values kept as gaps (null)")} />
+            <input type="radio" checked={policy !== T.dropMissingRows} onChange={() => setMissingPolicy(entry.id, T.keepGaps)} />
             keep as gap
           </label>
           <label className={styles.radio} title="Rows with any missing value in time or a mapped column are dropped">
-            <input type="radio" checked={policy === T.dropMissingRows} onChange={() => record(T.dropMissingRows, "rows with a missing value in time or a mapped column dropped")} />
+            <input type="radio" checked={policy === T.dropMissingRows} onChange={() => setMissingPolicy(entry.id, T.dropMissingRows)} />
             drop row
           </label>
           <span className={styles.spacer} />
           <button
             className={styles.btn}
             disabled={entry.transforms.length === 0}
-            onClick={() => onChange((d) => ({ ...d, transforms: d.transforms.slice(0, -1) }))}
+            onClick={() => undoTransform(entry.id)}
             title={entry.transforms.length ? `Undo: ${entry.transforms.at(-1)!.detail}` : "Nothing to undo"}
           >
             Undo
@@ -458,7 +440,6 @@ const DatasetPanel = ({ entry, info, taken, onChange, onRename, onRemove }: Pane
             </thead>
             <tbody>
               {data.rows.slice(0, shown).map((r, i) => {
-                const ti = data.columns.indexOf(timeCol ?? "");
                 const excluded = isRowExcluded(entry.transforms, i);
                 return (
                   <tr key={i} className={clsx(!kept.has(i) && styles.excluded)}>
@@ -469,10 +450,7 @@ const DatasetPanel = ({ entry, info, taken, onChange, onRename, onRemove }: Pane
                         disabled={excluded}
                         title={excluded ? "Excluded — use Undo to restore" : "Uncheck to exclude this row"}
                         aria-label={`Use row ${i}`}
-                        onChange={() => {
-                          const tr = excludeRowTransform(i, ti >= 0 ? r[ti] : null);
-                          record(tr.kind, tr.detail);
-                        }}
+                        onChange={() => excludeRow(entry.id, i)}
                       />
                     </td>
                     <td className={styles.dim}>{i}</td>
@@ -531,15 +509,14 @@ const Badge = ({ m }: { m: MappingSuggestion }) => {
   );
 };
 
-const Conditions = ({ entry, info, onChange }: { entry: DatasetEntry; info: ModelInfo | null; onChange: PanelProps["onChange"] }) => {
+const Conditions = ({ entry, info }: { entry: DatasetEntry; info: ModelInfo | null }) => {
+  const setCondition = useSetAtom(setConditionAtom);
   const [id, setId] = useState("");
   const [value, setValue] = useState("");
   const ids = info ? [...info.floating, ...info.boundary, ...info.parameters] : [];
   const species = new Set(info ? [...info.floating, ...info.boundary] : []);
   const num = Number(value);
   const canAdd = id !== "" && value.trim() !== "" && Number.isFinite(num);
-  const set = (fn: (c: Record<string, number>) => Record<string, number>) =>
-    onChange((d) => ({ ...d, conditions: fn({ ...d.conditions }) }));
 
   return (
     <section>
@@ -560,13 +537,13 @@ const Conditions = ({ entry, info, onChange }: { entry: DatasetEntry; info: Mode
                     aria-label={`Value of ${k}`}
                     onBlur={(e) => {
                       const n = Number(e.target.value);
-                      if (e.target.value.trim() !== "" && Number.isFinite(n)) set((c) => ({ ...c, [k]: n }));
+                      if (e.target.value.trim() !== "" && Number.isFinite(n)) setCondition(entry.id, k, n);
                       else e.target.value = String(v);
                     }}
                   />
                 </td>
                 <td>
-                  <button className={styles.btn} onClick={() => set((c) => (delete c[k], c))} title={`Remove override of ${k}`}>
+                  <button className={styles.btn} onClick={() => setCondition(entry.id, k, null)} title={`Remove override of ${k}`}>
                     Remove
                   </button>
                 </td>
@@ -597,7 +574,7 @@ const Conditions = ({ entry, info, onChange }: { entry: DatasetEntry; info: Mode
           disabled={!canAdd}
           title={canAdd ? "Add this initial-value override" : "Choose an id and enter a finite number"}
           onClick={() => {
-            set((c) => ({ ...c, [conditionKey(id, species.has(id))]: num }));
+            setCondition(entry.id, conditionKey(id, species.has(id)), num);
             setId("");
             setValue("");
           }}

@@ -1,4 +1,5 @@
-/** Calibration workspace state, shared by DataStep / ParamsStep / RunStep / ResultsStep. In memory per session. */
+/** Calibration workspace state, shared by DataStep / ParamsStep / RunStep / ResultsStep.
+ *  datasets, problem, runs and selectedRun are saved with the project (globals/saving.ts); the rest is per session. */
 import { atom } from "jotai";
 import type { CalibrationProblem, CalibrationRun, FitProgress, MappingSuggestion, ParsedData } from "./types";
 
@@ -14,13 +15,15 @@ export interface DatasetEntry {
 
 export const datasetsAtom = atom<DatasetEntry[]>([]);
 
-export const problemAtom = atom<CalibrationProblem>({
+export const defaultCalibrationProblem: CalibrationProblem = {
   experiments: [],
   parameters: [],
   objective: "sse",
   method: "multistart",
   options: { starts: 20, sampler: "lhs", seed: 0, maxiter: null, local: "trf" },
-});
+};
+
+export const problemAtom = atom<CalibrationProblem>(defaultCalibrationProblem);
 
 export const progressAtom = atom<FitProgress[]>([]);
 /** Run log; lives here so failures that land while the Run step is unmounted are still shown on return. */

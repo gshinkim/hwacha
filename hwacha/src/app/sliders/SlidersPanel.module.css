@@ -108,6 +108,7 @@
 .count {
   color: var(--color-layer1-fg-dim);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap; /* "0 sliders" broke one word per line in a narrow pane */
 }
 
 .rows {
@@ -204,6 +205,16 @@
   flex: 1;
   min-width: 60px;
   --slider-height: 12px;
+}
+
+/* names the range boxes for screen readers without adding visual noise */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .empty {

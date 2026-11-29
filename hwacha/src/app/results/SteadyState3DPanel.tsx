@@ -126,7 +126,8 @@ const SteadyState3DPanel = () => {
                   value={graphSettings.steadyState3d.minZ}
                   onChange={handleSettingsChangeFor("minZ")}
                   validator={(newValue) =>
-                    newValue < graphSettings.steadyState3d.maxZ
+                    newValue < graphSettings.steadyState3d.maxZ ||
+                    `Must be below Z Maximum (${graphSettings.steadyState3d.maxZ})`
                   }
                 />
               )}
@@ -136,7 +137,8 @@ const SteadyState3DPanel = () => {
                   value={graphSettings.steadyState3d.maxZ}
                   onChange={handleSettingsChangeFor("maxZ")}
                   validator={(newValue) =>
-                    newValue > graphSettings.steadyState3d.minZ
+                    newValue > graphSettings.steadyState3d.minZ ||
+                    `Must be above Z Minimum (${graphSettings.steadyState3d.minZ})`
                   }
                 />
               )}

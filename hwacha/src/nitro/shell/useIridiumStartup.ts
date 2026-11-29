@@ -28,7 +28,8 @@ export const useIridiumStartup = () => {
   const scan = useSetAtom(runParameterScanAtom);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey)) return;
+      // a field that handles ⌘↵ itself (the AI chat box sends with it) claims the key with preventDefault
+      if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.defaultPrevented) return;
       e.preventDefault();
       void (left === "Steady State" ? steady() : left === "Parameter Scan" ? scan() : simulate());
     };

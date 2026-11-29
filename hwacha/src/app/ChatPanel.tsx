@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAtom, useSetAtom, useAtomValue } from "jotai";
 
 import {
-  chatHistoryAtom,
-  activeConversationAtom,
-  upsertActiveConversationAtom,
+  chatAtom,
+  openConversationAtom,
+  saveConversationAtom,
   openAiApiKeyAtom,
   claudeApiKeyAtom,
 } from "@/globals/chat";
@@ -23,7 +23,7 @@ import PlusIcon from "@/assets/icons/PlusIcon.svg?react";
 import CheckIcon from "@/assets/icons/CheckIcon.svg?react";
 
 import type { ChatConversation, ChatMessage } from "@/globals/chat";
-import { hasActiveProjectAtom } from "@/globals/project";
+import { activeProjectFileAtom, hasActiveProjectAtom } from "@/globals/project";
 
 export interface ChatPanelProps {
   visible: boolean;
@@ -258,12 +258,24 @@ const ChatPanel = ({ visible, dock, onToggleDock, onHide }: ChatPanelProps) => {
 
   const [showHistory, setShowHistory] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [chatHistory] = useAtom(chatHistoryAtom);
-  const [activeConversation, setActiveConversation] = useAtom(activeConversationAtom);
-  const upsertActiveConversation = useSetAtom(upsertActiveConversationAtom);
-  // Remounts AiChat on New Chat / open from history; saving into history must not remount it.
-  const [chatKey, setChatKey] = useState(0);
-  const [initial, setInitial] = useState<ChatMessage[] | undefined>(undefined);
+  // The conversations live in the project (globals/chat.ts), not in this panel, so closing, docking or hiding the
+  // panel and closing or switching the project all show the same chat again.
+  const owner = useAtomValue(activeProjectFileAtom);
+  const chat = useAtomValue(chatAtom);
+  const chatHistory = chat.conversations;
+  const openConversation = useSetAtom(openConversationAtom);
+  const saveConversation = useSetAtom(saveConversationAtom);
+  // a new chat has no id until its first message; this one is used for it
+  const id = useMemo(
+    () => chat.activeId ?? `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a fresh id per project and per New Chat only
+    [owner, chat.activeId],
+  );
+  const activeConversation = chatHistory.find((c) => c.id === id);
+  const onMessagesChange = useCallback(
+    (messages: ChatMessage[]) => saveConversation({ owner, id, messages }),
+    [saveConversation, owner, id],
+  );
 
   const toggleHistory = () => {
     setShowHistory((show) => !show);
@@ -276,9 +288,7 @@ const ChatPanel = ({ visible, dock, onToggleDock, onHide }: ChatPanelProps) => {
   };
 
   const openChat = (conv: ChatConversation | null) => {
-    setActiveConversation(conv);
-    setInitial(conv?.messages);
-    setChatKey((k) => k + 1);
+    openConversation(conv?.id ?? null);
     setShowHistory(false);
   };
 
@@ -349,10 +359,11 @@ const ChatPanel = ({ visible, dock, onToggleDock, onHide }: ChatPanelProps) => {
 
         <div className={styles.chatContent}>
           <AiChat
-            key={chatKey}
+            // remounts on New Chat, on opening one from history, and per project; saving does not remount it
+            key={`${owner}:${id}`}
             context={{ antimony: hasActiveProject ? editorContent : undefined }}
-            initialMessages={initial}
-            onMessagesChange={(messages) => void upsertActiveConversation({ messages })}
+            initialMessages={activeConversation?.messages}
+            onMessagesChange={onMessagesChange}
           />
         </div>
       </div>

@@ -10,7 +10,7 @@ import { historyAtom, type HistoryRecord } from "@/globals/history";
 import { timeToAgoText } from "@/features/formatUtils";
 import { simulationResultAtom } from "@/globals/simulation";
 import { currentRightPanelAtom } from "@/globals/layout";
-import { updateEditorContentAtom } from "@/globals/model";
+import { setModelTextAtom } from "@/nitro/workspaces/modelText";
 
 const HistoryItem = ({
   record,
@@ -69,14 +69,14 @@ export interface HistoryPanelProps {
 
 const HistoryPanel = ({ visible }: HistoryPanelProps) => {
   const history = useAtomValue(historyAtom);
-  const updateEditorContent = useSetAtom(updateEditorContentAtom);
+  const setModelText = useSetAtom(setModelTextAtom);
   const [simulationResult, setSimulationResult] = useAtom(simulationResultAtom);
   const setCurrentRightPanel = useSetAtom(currentRightPanelAtom);
 
   const handleRecordClick = (record: HistoryRecord) => {
     setSimulationResult(record.simulationResult);
     setCurrentRightPanel("Results");
-    void updateEditorContent({ content: record.code, skipDebounce: true });
+    void setModelText(record.code); // undoable: Cmd+Z returns to the text before the restore
   };
 
   if (!visible) {

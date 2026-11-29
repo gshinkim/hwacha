@@ -9,10 +9,15 @@ export interface TimeCoursePropertyListProps {
   onParameterChange: (newParameters: EditableTimeCourseParameters) => void;
 }
 
-const MAX_PARAMETER_VALUE = 1_0000_000;
+const MAX_PARAMETER_VALUE = 10_000_000;
 
-const isParameterInRange = (value: number) =>
-  0 <= value && value <= MAX_PARAMETER_VALUE;
+// why a value is out of range, or null when it is in range; NumberBox shows the reason next to the field
+const outOfRange = (value: number) =>
+  value < 0
+    ? "Must be 0 or more"
+    : value > MAX_PARAMETER_VALUE
+      ? "Must be at most 10,000,000"
+      : null;
 
 const TimeCoursePropertyList = ({
   parameters,
@@ -34,7 +39,9 @@ const TimeCoursePropertyList = ({
         value={parameters.startTime}
         onChange={handleChangeFor("startTime")}
         validator={(value) =>
-          isParameterInRange(value) && value < parameters.endTime
+          outOfRange(value) ??
+          (value < parameters.endTime ||
+            `Must be below End Time (${parameters.endTime})`)
         }
       />
       <NumericProperty
@@ -42,7 +49,9 @@ const TimeCoursePropertyList = ({
         value={parameters.endTime}
         onChange={handleChangeFor("endTime")}
         validator={(value) =>
-          isParameterInRange(value) && value > parameters.startTime
+          outOfRange(value) ??
+          (value > parameters.startTime ||
+            `Must be above Start Time (${parameters.startTime})`)
         }
       />
       <NumericProperty
@@ -50,7 +59,11 @@ const TimeCoursePropertyList = ({
         value={parameters.numberOfPoints}
         onChange={handleChangeFor("numberOfPoints")}
         validator={(value) =>
-          isParameterInRange(value) && value === Math.floor(value)
+          !Number.isInteger(value)
+            ? "Must be a whole number"
+            : value < 2 // the engine needs at least 2 points
+              ? "Must be at least 2"
+              : (outOfRange(value) ?? true)
         }
       />
     </PropertyList>

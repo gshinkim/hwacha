@@ -1,6 +1,7 @@
 import { atom, useAtomValue, useSetAtom } from "jotai";
 
 import {
+  THEMES,
   getPreferredTheme,
   setTheme,
   themeMediaQuery,
@@ -19,16 +20,16 @@ export const themeOptionAtom = atomWithStorage<ThemeOption>(
   "Automatic",
 );
 
-export const themeAtom = atom((get) => {
-  const themeOption = get(themeOptionAtom);
-  const automaticTheme = get(_automaticThemeAtom);
+/**
+ * Anything that is not a known theme (stored "Automatic", or junk like a raw "System" written by an
+ * older build or another tool) resolves to the system theme, so every consumer gets a real Theme.
+ */
+export const resolveTheme = (option: unknown, automatic: Theme): Theme =>
+  (THEMES as readonly unknown[]).includes(option) ? (option as Theme) : automatic;
 
-  if (themeOption === "Automatic") {
-    return automaticTheme;
-  } else {
-    return themeOption;
-  }
-});
+export const themeAtom = atom((get) =>
+  resolveTheme(get(themeOptionAtom), get(_automaticThemeAtom)),
+);
 
 /**
  * Should be called everytime users preferred theme changes.

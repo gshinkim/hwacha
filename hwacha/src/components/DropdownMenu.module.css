@@ -40,6 +40,21 @@
       color: var(--color-accent-fg);
     }
   }
+
+  &[data-destructive],
+  &[data-destructive] .item-icon {
+    color: var(--color-error);
+  }
+
+  /* error text on a red tint: white on --color-error is under 4.5:1 in the dark themes */
+  &[data-destructive][data-highlighted] {
+    color: var(--color-error);
+    background-color: color-mix(in srgb, var(--color-error) 18%, var(--color-layer3-bg));
+
+    & .item-icon {
+      color: var(--color-error);
+    }
+  }
 }
 
 .item-icon {

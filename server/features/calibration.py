@@ -7,9 +7,12 @@ as a standalone reproduction script.
 import ast
 import json
 import math
+import os
 import re
+import threading
 import time
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from scipy import optimize, stats
@@ -223,7 +226,11 @@ def _gauss_nll_local(objective, problem, local):
 
 
 class Problem:
-    """Compiled problem: theta (fitted params in scaled space) -> simulated observables / residuals."""
+    """Compiled problem: theta (fitted params in scaled space) -> simulated observables / residuals.
+
+    Evaluations run on the Rust batch model (roadrunner_nitro.Model, one parallel call per experiment for many
+    thetas) when it reproduces the per-call RoadRunner path exactly; otherwise on RoadRunner, one call per
+    experiment and theta (self.batch_note says why)."""
 
     def __init__(self, problem, rr, ctx=None):
         self.raw, self.rr, self.ctx = problem, rr, ctx
@@ -255,8 +262,68 @@ class Problem:
         self.n = int(sum(ob["mask"].sum() for e in self.exps for ob in e["obs"]))
         self.n_evals = self.n_failures = 0
         self.best = (math.inf, self.theta0.copy())
-        self.start = None
         self._last_progress = 0.0
+        self._lock, self._rr_lock, self._tl = threading.Lock(), threading.Lock(), threading.local()
+        self.model, self.batch_note = None, None
+        try:
+            self.batch_note = self._compile_batch()
+        except Exception as ex:  # anything the batch model cannot express: per-call path
+            self.batch_note = f"{type(ex).__name__}: {ex}"
+        if self.batch_note:
+            self.model = None
+
+    # local runs may go in parallel threads: the start index (progress messages) and failure count are per thread
+    start = property(lambda s: getattr(s._tl, "start", None), lambda s, v: setattr(s._tl, "start", v))
+
+    def _compile_batch(self):
+        """Set up the Rust batch model; returns None, or why it cannot be used (then the per-call path is)."""
+        import roadrunner_nitro
+        rr = self.rr
+        ig = rr.integrator
+        if ig.getName() != "cvode" or ig.getValue("variable_step_size"):
+            return f"integrator {ig.getName()} is not fixed-grid cvode"
+        self.tol = (float(ig.relative_tolerance), float(ig.absolute_tolerance))
+        m, info = roadrunner_nitro.from_sbml(rr.getCurrentSBML())  # rr is at resetAll: the model's initial values
+        comp_of, amt, states, outputs = info["comp_of"], set(info["amount_params"]), list(m.state_ids), set(m.output_ids)
+        for e in self.exps:
+            keys = [_base_id(k) for k in e["cond"]] + list(self.fixed) + self.ids
+            m.resolve_keys(keys)  # raises on an id the batch model cannot set
+            cols, outs = [], []
+            for s in e["sel"]:  # selection -> (output, its compartment, x V / / V), as RoadRunner.simulateBatch
+                br = s[:1] == "[" and s[-1:] == "]"
+                v = s[1:-1] if br else s
+                f = 0 if v not in comp_of or br != (v in amt) else (1 if not br else -1)
+                cols.append((v if v in comp_of else s, comp_of[v] if f else None, f))
+                outs += [cols[-1][0]] + ([comp_of[v]] if f else [])
+            outs = list(dict.fromkeys(outs))
+            if not set(outs) <= outputs:
+                return f"{e['id']}: selection(s) {sorted(set(outs) - outputs)} have no batch output"
+            # atol per state x |initial value| (1 if ~0), as RoadRunner's cvode: species from RoadRunner's initial
+            # concentrations (init(...) conditions, initial assignments at the start values), other states as loaded
+            self._apply(self.theta0, e)
+            ic = dict(zip(rr.getFloatingSpeciesIds(), rr.model.getFloatingSpeciesInitConcentrations()))
+            ik = [(_base_id(k), float(v)) for k, v in e["cond"].items() if str(k).strip().startswith("init(")]
+            s0 = np.abs(m.outputs_at([k for k, _ in ik], [v for _, v in ik], 0.0, states))
+            s0 = np.array([abs(ic[s]) if s in ic else x for s, x in zip(states, s0)])
+            e["batch"] = {"keys": keys, "cond": [float(v) for v in e["cond"].values()] + list(self.fixed.values()),
+                          "outs": outs, "cols": [(outs.index(c), vol and outs.index(vol), f) for c, vol, f in cols],
+                          "scale": np.where((s0 < 1e-30) | ~np.isfinite(s0), 1.0, s0).tolist()}
+        self.model, self.states = m, states
+        # Same numbers or no batch: compare both paths at the start and at a second point inside the bounds
+        # (catches conditions, initial assignments or units the batch model treats differently).
+        for th in (self.theta0, self.lo + 0.382 * (self.hi - self.lo)):
+            for e in self.exps:
+                b = self._batch_env([th], e, e["t"])[0]
+                try:
+                    a = self._env(th, e, e["t"])
+                except Exception:
+                    a = None
+                if a is None or not np.all(np.isfinite(b)):
+                    if a is not None or np.all(np.isfinite(b)):
+                        return f"{e['id']}: the batch model and RoadRunner disagree on whether the simulation fails"
+                elif not np.allclose(a, b, rtol=1e-9, atol=1e-12 * max(1.0, float(np.abs(a).max()))):
+                    return f"{e['id']}: the batch model differs from RoadRunner (max |diff| {np.abs(a - b).max():.3g})"
+        return None
 
     def to_theta(self, x):
         x = np.asarray(x, dtype=float)
@@ -267,9 +334,8 @@ class Problem:
         return np.where(self.log, 10.0 ** np.asarray(theta, dtype=float), theta)
 
     # simulation ---------------------------------------------------------------
-    def simulate(self, theta, exp, times=None):
-        """Observables of one experiment at `times` (default: data times). Raises on failure."""
-        rr, t = self.rr, exp["t"] if times is None else times
+    def _apply(self, theta, exp):
+        rr = self.rr
         for k, v in self.cond_defaults.items():  # resetAll keeps earlier init(...) overrides
             rr.setValue(k, v)
         rr.resetAll()
@@ -279,11 +345,30 @@ class Problem:
             rr.setValue(k, v)
         for k, v in zip(self.ids, self.to_x(theta)):
             rr.setValue(k, float(v))
-        rr.timeCourseSelections = exp["sel"]
-        grid = t if t[0] == 0 else np.concatenate([[0.0], t])  # always integrate from t = 0
-        res = np.asarray(rr.simulate(times=[float(x) for x in grid]), dtype=float)
+
+    def _env(self, theta, exp, t):
+        """Per-call path: selections (len(t) x len(sel)) of one experiment on RoadRunner. Raises on failure."""
+        rr = self.rr
+        with self._rr_lock:  # RoadRunner is not thread-safe
+            self._apply(theta, exp)
+            rr.timeCourseSelections = exp["sel"]
+            grid = t if t[0] == 0 else np.concatenate([[0.0], t])  # always integrate from t = 0
+            res = np.asarray(rr.simulate(times=[float(x) for x in grid]), dtype=float)
+        return res[1:] if grid is not t else res
+
+    def _batch_env(self, thetas, exp, t):
+        """Batch path: selections (n x len(t) x len(sel)) for each theta in one Rust call; NaN rows where it failed."""
+        b, (rtol, atol) = exp["batch"], self.tol
+        grid = t if t[0] == 0 else np.concatenate([[0.0], t])
+        vals = np.array([b["cond"] + list(self.to_x(th)) for th in thetas], dtype=float).reshape(len(thetas), -1)
+        Y = np.asarray(self.model.simulate_batch(b["keys"], vals, grid, rtol=rtol, atol=atol, outputs=b["outs"],
+                                                 atol_scale=b["scale"]))
         if grid is not t:
-            res = res[1:]
+            Y = Y[:, 1:]
+        return np.stack([Y[:, :, c] * Y[:, :, v] if f == 1 else Y[:, :, c] / Y[:, :, v] if f == -1 else Y[:, :, c]
+                         for c, v, f in b["cols"]], axis=2)
+
+    def _observe(self, exp, res, t):
         env = {exp["env_keys"].get(s, s): res[:, i] for i, s in enumerate(exp["sel"])}
         out = {}
         for ob in exp["obs"]:
@@ -293,22 +378,46 @@ class Problem:
             out[ob["id"]] = np.array(v)
         return out
 
-    def raw_residuals(self, theta):
-        """List of (exp, obs, sim - data at observed points). Failed simulations get PENALTY residuals."""
+    def simulate(self, theta, exp, times=None):
+        """Observables of one experiment at `times` (default: data times), per-call path. Raises on failure."""
+        t = exp["t"] if times is None else times
+        return self._observe(exp, self._env(theta, exp, t), t)
+
+    def simulate_many(self, thetas, exp):
+        """Observables of one experiment at its data times for each theta (an Exception where it failed)."""
+        env = self._batch_env(thetas, exp, exp["t"]) if self.model is not None else None
+        out = []
+        for i, th in enumerate(thetas):
+            try:  # a batch row that failed is redone per call, with RoadRunner's tighter-tolerance retry
+                ok = env is not None and np.all(np.isfinite(env[i]))
+                out.append(self._observe(exp, env[i], exp["t"]) if ok else self.simulate(th, exp))
+            except Exception as ex:
+                out.append(ex)
+        return out
+
+    def raw_residuals_many(self, thetas):
+        """raw_residuals for each theta, the simulations batched per experiment."""
         if self.ctx is not None and getattr(self.ctx, "cancelled", False):
             raise Cancelled()
-        self.n_evals += 1
-        out = []
+        with self._lock:
+            self.n_evals += len(thetas)
+        outs = [[] for _ in thetas]
         for e in self.exps:
-            try:
-                sim = self.simulate(theta, e)
-                for ob in e["obs"]:
-                    out.append((e, ob, (sim[ob["id"]] - ob["y"])[ob["mask"]]))
-            except Exception:
-                self.n_failures += 1
-                for ob in e["obs"]:
-                    out.append((e, ob, np.full(int(ob["mask"].sum()), PENALTY)))
-        return out
+            for out, sim in zip(outs, self.simulate_many(thetas, e)):
+                if isinstance(sim, Exception):
+                    with self._lock:
+                        self.n_failures += 1
+                    self._tl.fails = getattr(self._tl, "fails", 0) + 1
+                    for ob in e["obs"]:
+                        out.append((e, ob, np.full(int(ob["mask"].sum()), PENALTY)))
+                else:
+                    for ob in e["obs"]:
+                        out.append((e, ob, (sim[ob["id"]] - ob["y"])[ob["mask"]]))
+        return outs
+
+    def raw_residuals(self, theta):
+        """List of (exp, obs, sim - data at observed points). Failed simulations get PENALTY residuals."""
+        return self.raw_residuals_many([theta])[0]
 
     def _cost_of(self, rr_list):
         o = self.objective
@@ -329,28 +438,41 @@ class Problem:
         return float(nll)
 
     def _track(self, theta, cost):
-        if cost < self.best[0]:
-            self.best = (cost, np.array(theta, dtype=float))
-        now = time.monotonic()
-        if self.ctx is not None and now - self._last_progress > 0.2:
-            self._last_progress = now
-            msg = {"iter": self.n_evals, "best": self.best[0], "evals": self.n_evals}
-            if self.start is not None:
-                msg["start"] = self.start
-            self.ctx.progress(msg)
+        with self._lock:
+            if cost < self.best[0]:
+                self.best = (cost, np.array(theta, dtype=float))
+            now = time.monotonic()
+            if self.ctx is not None and now - self._last_progress > 0.2:
+                self._last_progress = now
+                msg = {"iter": self.n_evals, "best": self.best[0], "evals": self.n_evals}
+                if self.start is not None:
+                    msg["start"] = self.start
+                self.ctx.progress(msg)
+
+    def residual_many(self, thetas):
+        """Vector f with sum(f^2) == cost for sse / wlsq / gauss_nll with known sd (up to a constant), per theta."""
+        out = []
+        for th, rl in zip(thetas, self.raw_residuals_many(thetas)):
+            self._track(th, self._cost_of(rl))
+            parts = [r if ob["sd"] is None or self.objective == "sse" else r / ob["sd"][ob["mask"]] for _, ob, r in rl]
+            out.append(np.concatenate(parts) if parts else np.zeros(0))
+        return out
 
     def residual_vector(self, theta):
-        """Vector f with sum(f^2) == cost for sse / wlsq / gauss_nll with known sd (up to a constant)."""
-        rl = self.raw_residuals(theta)
-        cost = self._cost_of(rl)
-        self._track(theta, cost)
-        parts = [r if ob["sd"] is None or self.objective == "sse" else r / ob["sd"][ob["mask"]] for _, ob, r in rl]
-        return np.concatenate(parts) if parts else np.zeros(0)
+        return self.residual_many([theta])[0]
+
+    def cost_many(self, thetas):
+        cs = [self._cost_of(rl) for rl in self.raw_residuals_many(thetas)]
+        for th, c in zip(thetas, cs):
+            self._track(th, c)
+        return np.array(cs)
 
     def cost(self, theta):
-        c = self._cost_of(self.raw_residuals(theta))
-        self._track(theta, c)
-        return c
+        return float(self.cost_many([theta])[0])
+
+    def fd_map(self, many):
+        """scipy `workers` map for finite-difference points (scipy picks them): all in one batch; None per call."""
+        return None if self.model is None else (lambda f, xs: many(list(xs)))
 
     def weighted_for_ci(self, theta, p):
         """Residuals divided by their sigma (given sd, else its estimate) — the basis for J^T J covariance."""
@@ -386,9 +508,9 @@ def _sample(prob, k, sampler, seed):
 
 def _checked(prob, theta, status):
     """(cost, status) at theta; a point where any simulation failed is never 'converged'."""
-    fails = prob.n_failures
+    fails = getattr(prob._tl, "fails", 0)
     c = prob.cost(theta)
-    return c, ("failed" if prob.n_failures > fails and status in ("converged", "maxiter") else status)
+    return c, ("failed" if getattr(prob._tl, "fails", 0) > fails and status in ("converged", "maxiter") else status)
 
 
 def _local(prob, method, x0, maxiter):
@@ -396,6 +518,7 @@ def _local(prob, method, x0, maxiter):
     bounds = list(zip(prob.lo, prob.hi))
     if method in ("trf", "lm"):
         kw = {"max_nfev": maxiter} if maxiter else {}
+        kw["workers"] = prob.fd_map(prob.residual_many)
         if method == "trf":
             r = optimize.least_squares(prob.residual_vector, x0, bounds=(prob.lo, prob.hi), method="trf", **kw)
         else:
@@ -403,18 +526,51 @@ def _local(prob, method, x0, maxiter):
         status = "maxiter" if r.status == 0 else "converged" if r.status > 0 else "failed"
         return r.x, status, r.message
     m = {"lbfgsb": "L-BFGS-B", "nelder": "Nelder-Mead"}[method]
-    r = optimize.minimize(prob.cost, x0, method=m, bounds=bounds, options={"maxiter": maxiter} if maxiter else {})
+    opts = {"maxiter": maxiter} if maxiter else {}
+    if method == "lbfgsb":
+        opts["workers"] = prob.fd_map(prob.cost_many)
+    r = optimize.minimize(prob.cost, x0, method=m, bounds=bounds, options=opts)
     hit = "iteration" in str(r.message).lower() or "evaluations" in str(r.message).lower()
     return r.x, "converged" if r.success else "maxiter" if hit else "failed", str(r.message)
+
+
+def _locals(prob, method, pts, maxiter, first):
+    """Local runs from each point -> [(theta, cost, status) or None if not run]. With the batch model they run in
+    parallel threads (it releases the GIL); each run is the same as alone, so results do not depend on it."""
+    out = [None] * len(pts)
+
+    def one(i):
+        prob.start = first + i
+        th, st, _ = _local(prob, method, pts[i], maxiter)
+        out[i] = (th, *_checked(prob, th, st))
+
+    if prob.model is None or len(pts) < 2:
+        try:
+            for i in range(len(pts)):
+                one(i)
+        except Cancelled:
+            return out, True
+        return out, False
+    with ThreadPoolExecutor(min(len(pts), os.cpu_count() or 1)) as ex:
+        futs = [ex.submit(one, i) for i in range(len(pts))]
+    errs = [f.exception() for f in futs]
+    for e in errs:
+        if e is not None and not isinstance(e, Cancelled):
+            raise e
+    return out, any(errs)
 
 
 def _global(prob, method, seed, maxiter):
     bounds = list(zip(prob.lo, prob.hi))
     if method == "de":
-        r = optimize.differential_evolution(prob.cost, bounds, seed=seed, maxiter=maxiter or 1000, polish=False,
-                                            x0=prob.theta0)
-    else:
-        r = optimize.dual_annealing(prob.cost, bounds, seed=seed, maxiter=maxiter or 1000, x0=prob.theta0)
+        # deferred updating: each generation is one batch (scipy's vectorized mode gets parameters x population)
+        r = optimize.differential_evolution(lambda X: prob.cost_many(X.T), bounds, seed=seed, maxiter=maxiter or 1000,
+                                            polish=False, x0=prob.theta0, vectorized=True, updating="deferred")
+    else:  # scipy's default local search (L-BFGS-B, maxiter as scipy picks it), its gradient points as one batch
+        ls = {"method": "L-BFGS-B", "bounds": bounds,
+              "options": {"maxiter": min(max(6 * len(bounds), 100), 1000), "workers": prob.fd_map(prob.cost_many)}}
+        r = optimize.dual_annealing(prob.cost, bounds, seed=seed, maxiter=maxiter or 1000, x0=prob.theta0,
+                                    minimizer_kwargs=ls)
     ok = bool(getattr(r, "success", True))
     hit = "maximum" in str(r.message).lower()  # dual_annealing reports success=True even when it hit maxiter
     return r.x, "maxiter" if hit else "converged" if ok else "failed", str(r.message)
@@ -443,11 +599,11 @@ def run_fit(problem, rr, ctx=None):
         elif method == "multistart":
             k = max(1, int(opt.get("starts") or 20))
             pts = np.vstack([prob.theta0, _sample(prob, k - 1, opt.get("sampler", "lhs"), seed)]) if k > 1 else [prob.theta0]
-            for i, x0 in enumerate(pts):
-                prob.start = i
-                th, st, _ = _local(prob, local, x0, maxiter)
-                c, st = _checked(prob, th, st)
-                starts.append({"cost": c, "status": st, "start": x0.tolist(), "estimate": th.tolist()})
+            res, stop = _locals(prob, local, pts, maxiter, 0)
+            starts += [{"cost": r[1], "status": r[2], "start": x0.tolist(), "estimate": r[0].tolist()}
+                       for x0, r in zip(pts, res) if r]
+            if stop:
+                raise Cancelled()
             best = min(range(len(starts)), key=lambda i: starts[i]["cost"])
             theta, status = np.array(starts[best]["estimate"]), starts[best]["status"]
             n_close = sum(abs(s["cost"] - starts[best]["cost"]) <= 1e-6 * max(1.0, abs(starts[best]["cost"])) for s in starts)
@@ -464,12 +620,14 @@ def run_fit(problem, rr, ctx=None):
                 starts.append({"cost": c, "status": gst, "stage": gm, "estimate": g.tolist()})
                 cands.append(g)
             k = max(8, int(opt.get("starts") or 128))
-            for j, x0 in enumerate(_sample(prob, k, "sobol", seed)):
-                prob.start = 2 + j
-                th, st, _ = _local(prob, local, x0, maxiter)
-                c, st = _checked(prob, th, st)
-                starts.append({"cost": c, "status": st, "stage": "sobol", "start": x0.tolist(), "estimate": th.tolist()})
-                cands.append(th)
+            pts = _sample(prob, k, "sobol", seed)
+            res, stop = _locals(prob, local, pts, maxiter, 2)
+            for x0, r in zip(pts, res):
+                if r:
+                    starts.append({"cost": r[1], "status": r[2], "stage": "sobol", "start": x0.tolist(), "estimate": r[0].tolist()})
+                    cands.append(r[0])
+            if stop:
+                raise Cancelled()
             # refine the 5 best distinct candidates (distinct = more than 1e-3 apart in scaled space)
             order = sorted(range(len(starts)), key=lambda i: starts[i]["cost"])
             picked = []
@@ -478,11 +636,10 @@ def run_fit(problem, rr, ctx=None):
                     picked.append(i)
                 if len(picked) == 5:
                     break
-            for q in picked:
-                prob.start = len(starts)
-                th, st, _ = _local(prob, local, cands[q], maxiter)
-                c, st = _checked(prob, th, st)
-                starts.append({"cost": c, "status": st, "stage": f"refine {local}", "estimate": th.tolist()})
+            res, stop = _locals(prob, local, [cands[q] for q in picked], maxiter, len(starts))
+            starts += [{"cost": r[1], "status": r[2], "stage": f"refine {local}", "estimate": r[0].tolist()} for r in res if r]
+            if stop:
+                raise Cancelled()
             best = min(range(len(starts)), key=lambda i: starts[i]["cost"])
             theta, status = np.array(starts[best]["estimate"]), starts[best]["status"]
             n_close = sum(abs(st["cost"] - starts[best]["cost"]) <= 1e-6 * max(1.0, abs(starts[best]["cost"])) for st in starts)
@@ -503,6 +660,8 @@ def run_fit(problem, rr, ctx=None):
         theta, status, message = prob.best[1], "cancelled", "cancelled; returning best parameters evaluated so far"
     if local != asked and method in ("multistart", "hybrid", "ultra"):
         message += f"; local {asked} replaced by lbfgsb (gauss_nll with unknown sd is not a sum of squares)"
+    if prob.batch_note:
+        message += f"; per-call simulation (batch engine not used: {prob.batch_note})"
     prob.ctx = None  # final evaluations must not be cancelled
     return summarize(prob, np.asarray(theta, dtype=float), status, message, starts, time.monotonic() - t0)
 

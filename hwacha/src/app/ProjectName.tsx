@@ -41,6 +41,7 @@ const ProjectName = ({ metadata, onNameChange }: ProjectNameProps) => {
       {input === null ? (
         <button
           className={styles.trigger}
+          title="Rename project"
           onClick={() => setInput(metadata.name)}
         >
           <span className={styles.name}>{metadata.name}</span>

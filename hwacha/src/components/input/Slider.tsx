@@ -11,6 +11,8 @@ export interface SliderProps {
   onChange: (newValue: number) => void;
 
   className?: string;
+  /** accessible name for the thumb, e.g. the variable it sets */
+  "aria-label"?: string;
 }
 
 const Slider = ({
@@ -21,6 +23,7 @@ const Slider = ({
   disabled = false,
   onChange,
   className,
+  "aria-label": ariaLabel,
 }: SliderProps) => {
   return (
     <RadixSlider.Root
@@ -35,7 +38,7 @@ const Slider = ({
       <RadixSlider.Track className={styles.track}>
         <RadixSlider.Range className={styles.range} />
       </RadixSlider.Track>
-      <RadixSlider.Thumb className={styles.thumb} />
+      <RadixSlider.Thumb className={styles.thumb} aria-label={ariaLabel} />
     </RadixSlider.Root>
   );
 };

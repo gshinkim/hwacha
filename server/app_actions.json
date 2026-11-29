@@ -1,0 +1,663 @@
+{
+  "_about": "The app_* MCP tools and the app bridge actions, in one place (docs/CONTRACTS.md, App bridge). server/mcp_server.py builds the app_* tools from it; hwacha/src/nitro/bridge/AppBridge.tsx takes its enums from it; tests check that handlers and docs match. {\"$ref\": \"#/defs/x\"} stands for defs.x.",
+  "defs": {
+    "projectTabs": {
+      "enum": [
+        "Model",
+        "Pathway",
+        "Calibrate",
+        "Validate",
+        "Scripts"
+      ]
+    },
+    "resultsTabs": {
+      "enum": [
+        "Plotting",
+        "Text View",
+        "3D",
+        "Steady State"
+      ]
+    },
+    "leftPanels": {
+      "enum": [
+        "Time Course",
+        "Steady State",
+        "Parameter Scan",
+        "History"
+      ]
+    },
+    "methods": {
+      "enum": [
+        "trf",
+        "lm",
+        "lbfgsb",
+        "nelder",
+        "de",
+        "dual_annealing",
+        "multistart",
+        "hybrid",
+        "ultra"
+      ]
+    },
+    "objectives": {
+      "enum": [
+        "sse",
+        "wlsq",
+        "gauss_nll"
+      ]
+    },
+    "presets": {
+      "enum": [
+        "Quick",
+        "Balanced",
+        "Thorough",
+        "Ultra"
+      ]
+    },
+    "exportKinds": {
+      "enum": [
+        "sbml",
+        "antimony",
+        "python",
+        "sedml",
+        "omex",
+        "csv"
+      ]
+    },
+    "simModes": {
+      "enum": [
+        "timeCourse",
+        "steadyState"
+      ]
+    },
+    "confirm": {
+      "const": true,
+      "description": "Must be true. Ask the user before deleting; it cannot be undone."
+    },
+    "fitParameter": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "fit": {
+          "type": "boolean"
+        },
+        "value": {
+          "type": "number"
+        },
+        "lower": {
+          "type": "number"
+        },
+        "upper": {
+          "type": "number"
+        },
+        "scale": {
+          "enum": [
+            "log10",
+            "lin"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "timeoutSec": {
+      "type": "number",
+      "minimum": 1,
+      "maximum": 3600,
+      "default": 120,
+      "description": "Seconds to wait for the app (default 120, max 3600)."
+    }
+  },
+  "actions": {
+    "app.status": {
+      "description": "Report what the open Hwacha window shows: active project {id,name} or null, project tab, results tab, left panel, theme. Call this first to check the app is open.",
+      "properties": {},
+      "required": []
+    },
+    "projects.list": {
+      "description": "List the projects saved in the Hwacha app (id, name, last updated).",
+      "properties": {},
+      "required": []
+    },
+    "projects.create": {
+      "description": "Creates a project in the open Hwacha app and opens it, like File > New. Give at most one of antimony, sbml, example or biomodelsId. Returns {id,name}.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "antimony": {
+          "type": "string",
+          "description": "Model text; default: empty model."
+        },
+        "example": {
+          "type": "string",
+          "description": "Name from app_examples_list to start from."
+        },
+        "biomodelsId": {
+          "type": "string",
+          "description": "BioModels id, e.g. BIOMD0000000012."
+        },
+        "sbml": {
+          "type": "string",
+          "description": "SBML text; converted like File > Import File."
+        },
+        "simulate": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run a time course after opening."
+        }
+      },
+      "required": []
+    },
+    "projects.open": {
+      "description": "Open an existing project by id or name, like picking it in the project list.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    "projects.rename": {
+      "description": "Rename the active project.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "projects.delete": {
+      "description": "Permanently delete a project. Destructive: only call after the user said yes, and pass confirm:true.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "confirm": {
+          "$ref": "#/defs/confirm"
+        }
+      },
+      "required": [
+        "id",
+        "confirm"
+      ]
+    },
+    "projects.close": {
+      "description": "Close the active project, like File > Close Project. It is saved first and stays in app_projects_list; nothing is deleted.",
+      "properties": {},
+      "required": []
+    },
+    "model.get": {
+      "description": "Return the Antimony text in the app's model editor.",
+      "properties": {},
+      "required": []
+    },
+    "model.set": {
+      "description": "Replace the model editor text (undoable in the editor). Returns {ok, errors?} with compile errors if any.",
+      "properties": {
+        "antimony": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "antimony"
+      ]
+    },
+    "model.undo": {
+      "description": "Undo (or redo) the last change in the model editor, like Cmd+Z. Reverses app_model_set, app_pathway_apply, app_calibrate_apply, app_sliders_copy_to_model, app_scripts_proposal apply and typing. Returns the new Antimony and {ok, errors?} for whether it compiled.",
+      "properties": {
+        "redo": {
+          "type": "boolean",
+          "default": false,
+          "description": "Redo instead of undo."
+        }
+      },
+      "required": []
+    },
+    "examples.list": {
+      "description": "List the built-in example models.",
+      "properties": {},
+      "required": []
+    },
+    "examples.load": {
+      "description": "Load a built-in example model into the editor, like Examples > <name>.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "biomodels.search": {
+      "description": "Search BioModels from the app. Returns [{id,name}].",
+      "properties": {
+        "query": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "biomodels.open": {
+      "description": "Download a BioModels model and open it as a new project.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "ui.show": {
+      "description": "Switch tabs, panels or theme in the window, like clicking them. Returns app status.",
+      "properties": {
+        "projectTab": {
+          "$ref": "#/defs/projectTabs"
+        },
+        "resultsTab": {
+          "$ref": "#/defs/resultsTabs"
+        },
+        "leftPanel": {
+          "$ref": "#/defs/leftPanels"
+        },
+        "sliders": {
+          "type": "boolean",
+          "description": "Show or hide the sliders panel."
+        },
+        "chat": {
+          "type": "boolean",
+          "description": "Show or hide the AI chat panel."
+        },
+        "theme": {
+          "type": "string",
+          "description": "Light, Dark, Very Dark, Monokai or Catpuccin."
+        }
+      },
+      "required": []
+    },
+    "sim.timeCourse": {
+      "description": "Run a time course in the app and plot it. Returns columns and rows (at most 2000 rows; says so when downsampled).",
+      "properties": {
+        "start": {
+          "type": "number"
+        },
+        "end": {
+          "type": "number"
+        },
+        "points": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "selections": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Ids to plot; default: the app's current selection."
+        },
+        "stochastic": {
+          "type": "boolean"
+        },
+        "seed": {
+          "type": "integer"
+        },
+        "replicates": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "required": []
+    },
+    "sim.steadyState": {
+      "description": "Compute the steady state in the app (Steady State tab): concentrations, eigenvalues, control coefficients, elasticities, Jacobian.",
+      "properties": {},
+      "required": []
+    },
+    "sim.scan": {
+      "description": "Run a parameter scan in the app's Parameter Scan panel and plot it. Returns columns and rows.",
+      "properties": {
+        "parameter": {
+          "type": "string"
+        },
+        "start": {
+          "type": "number"
+        },
+        "end": {
+          "type": "number"
+        },
+        "points": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "log": {
+          "type": "boolean"
+        },
+        "mode": {
+          "$ref": "#/defs/simModes"
+        },
+        "measure": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "parameter",
+        "start",
+        "end",
+        "points",
+        "mode"
+      ]
+    },
+    "sliders.set": {
+      "description": "Move sliders to values and re-simulate, like dragging them.",
+      "properties": {
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          },
+          "description": "{id: value}"
+        }
+      },
+      "required": [
+        "values"
+      ]
+    },
+    "sliders.reset": {
+      "description": "Put sliders back to their model values and re-simulate, like a slider's reset or Reset every slider. Undoes app_sliders_set.",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Slider ids to reset; default: every slider."
+        }
+      },
+      "required": []
+    },
+    "sliders.copyToModel": {
+      "description": "Write the current slider values into the model text, like Copy to model (undo with app_model_undo). Returns the Antimony and {ok, errors?}.",
+      "properties": {},
+      "required": []
+    },
+    "calibrate.import": {
+      "description": "Import experimental data into Calibrate > Data. Returns the experiment and suggested mapping.",
+      "properties": {
+        "csv": {
+          "type": "string",
+          "description": "CSV text; first column time."
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "csv"
+      ]
+    },
+    "calibrate.data": {
+      "description": "List, edit or remove the experiments in Calibrate > Data. No arguments: list them with their column mapping, conditions and transforms. id + mapping / conditions / exclude / missing / undo / rename: change them, all or nothing. id + remove:true + confirm:true: remove the experiment (destructive; ask the user first).",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Experiment id (exp1, ...). Omit to list experiments."
+        },
+        "mapping": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": "{column: model id or expression, or null to unmap}."
+        },
+        "conditions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "description": "Per-experiment overrides, {\"init([S1])\": 5, \"k1\": 0.2}; null removes one."
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "Original row numbers (0-based) to exclude, like unticking Use in the preview."
+        },
+        "missing": {
+          "enum": [
+            "keepGaps",
+            "dropMissingRows"
+          ],
+          "description": "Missing values: keep as gaps, or drop rows with a missing value in time or a mapped column."
+        },
+        "undo": {
+          "type": "boolean",
+          "description": "Undo the last transform, like the Transforms Undo button."
+        },
+        "rename": {
+          "type": "string",
+          "description": "New experiment id (letters, digits, _; unique)."
+        },
+        "remove": {
+          "type": "boolean",
+          "description": "Remove this experiment, like Remove experiment."
+        },
+        "confirm": {
+          "$ref": "#/defs/confirm"
+        }
+      },
+      "required": []
+    },
+    "calibrate.parameters": {
+      "description": "Read or change which parameters are fitted and their value/bounds/scale in Calibrate.",
+      "properties": {
+        "parameters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/defs/fitParameter"
+          }
+        },
+        "reset": {
+          "type": "boolean",
+          "description": "Replace the table with suggested values and bounds, like Reset to suggested."
+        }
+      },
+      "required": []
+    },
+    "calibrate.run": {
+      "description": "Run a calibration in the app (shown in Calibrate > Results). Long: raise timeoutSec for Thorough/Ultra. Returns the fit result (estimates, CIs, cost, AIC/BIC).",
+      "properties": {
+        "preset": {
+          "$ref": "#/defs/presets"
+        },
+        "method": {
+          "$ref": "#/defs/methods"
+        },
+        "objective": {
+          "$ref": "#/defs/objectives"
+        }
+      },
+      "required": []
+    },
+    "calibrate.apply": {
+      "description": "Write fitted estimates into the model, like Apply to model. Only when the user asked for it.",
+      "properties": {
+        "run": {
+          "type": "integer",
+          "description": "Run index; default latest."
+        }
+      },
+      "required": []
+    },
+    "calibrate.export": {
+      "description": "Export a calibration run like the Results step's buttons: json (problem, result, datasets and engine info), trajectories (CSV of fitted trajectories and data) or script (standalone Python reproduction). Returns {filename, text}; nothing is downloaded.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "json",
+            "trajectories",
+            "script"
+          ]
+        },
+        "run": {
+          "type": "integer",
+          "description": "Run index; default the selected or latest run."
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "validate.run": {
+      "description": "Run model validation tools in the Validate tab. Returns one report per tool.",
+      "properties": {
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Validation tool ids; default all."
+        },
+        "csv": {
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    "pathway.graph": {
+      "description": "Return the pathway graph (species, reactions, edges) shown in the Pathway tab.",
+      "properties": {},
+      "required": []
+    },
+    "pathway.edit": {
+      "description": "Stage model edits in the Pathway tab, including removing species and reactions; returns the diff and validation. Ops stack on a pending edit. Nothing changes until app_pathway_apply; app_pathway_discard drops it.",
+      "properties": {
+        "ops": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "description": "Each op is an object with \"op\": addSpecies {id, initial?, compartment?, boundary?}; removeSpecies {id, cascade?} (cascade:true also removes its reactions); renameSpecies {id, newId}; addReaction {id, reactants:[ids], products:[ids], rate, irreversible?}; removeReaction {id}; setRateLaw {id, rate}; setValue {id, value} (also adds a parameter); annotate / unannotate {id, uri, qualifier?}; setLayout {positions:{id:{x,y}|null}}."
+        }
+      },
+      "required": [
+        "ops"
+      ]
+    },
+    "pathway.apply": {
+      "description": "Apply the pending Pathway edit to the model, like pressing Apply. Undo with app_model_undo.",
+      "properties": {},
+      "required": []
+    },
+    "pathway.discard": {
+      "description": "Drop the pending Pathway edit without changing the model, like Discard.",
+      "properties": {},
+      "required": []
+    },
+    "scripts.list": {
+      "description": "List the project's Python scripts.",
+      "properties": {},
+      "required": []
+    },
+    "scripts.save": {
+      "description": "Save a Python script in the Scripts tab.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "code"
+      ]
+    },
+    "scripts.delete": {
+      "description": "Permanently delete a file (script or output) from the project folder, like the file list's Delete. Destructive: ask the user first.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "confirm": {
+          "$ref": "#/defs/confirm"
+        }
+      },
+      "required": [
+        "name",
+        "confirm"
+      ]
+    },
+    "scripts.proposal": {
+      "description": "Apply or discard the model a script proposed with apply_model(), like the Scripts tab's Apply / Discard. Apply only when the user asked for it; undo with app_model_undo.",
+      "properties": {
+        "decision": {
+          "enum": [
+            "apply",
+            "discard"
+          ]
+        }
+      },
+      "required": [
+        "decision"
+      ]
+    },
+    "scripts.run": {
+      "description": "Run a saved script (name) or code in the Scripts tab; the user sees the output. Returns exitCode and output (at most 20k chars).",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    "scripts.read": {
+      "description": "Read a script file or an image it produced.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "export": {
+      "description": "Export the active project's model or results. Returns filename plus text or base64.",
+      "properties": {
+        "kind": {
+          "$ref": "#/defs/exportKinds"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    }
+  }
+}

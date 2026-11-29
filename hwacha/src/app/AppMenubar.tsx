@@ -34,7 +34,9 @@ import {
   metadataAtom,
   useProjectActions,
 } from "@/globals/project";
-import { editorContentAtom, updateEditorContentAtom } from "@/globals/model";
+import { editorContentAtom } from "@/globals/model";
+import { setModelTextAtom } from "@/nitro/workspaces/modelText";
+import { chatOpenAtom } from "@/nitro/shell/state";
 import { timeCourseParametersAtom } from "@/globals/settings";
 import {
   appendSimulateBlock,
@@ -50,6 +52,10 @@ import {
 } from "@/globals/simulation";
 import { simulatorAtom } from "@/globals/simulator";
 
+const RUN_SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform)
+  ? "⌘↵"
+  : "Ctrl+Enter";
+
 const RunMenu = () => {
   const isSimulating = useAtomValue(isSimulatingAtom);
   const hasActiveProject = useAtomValue(hasActiveProjectAtom);
@@ -61,23 +67,32 @@ const RunMenu = () => {
   const setCurrentRightPanel = useSetAtom(currentRightPanelAtom);
 
   const disabled = isSimulating || !hasActiveProject;
+  // ⌘/Ctrl+Enter runs whichever analysis the left panel shows (useIridiumStartup); hint it on that item
+  const left = useAtomValue(currentLeftPanelAtom);
+  const hint = (panel: string, fallback = false) =>
+    left === panel || (fallback && left !== "Steady State" && left !== "Parameter Scan")
+      ? RUN_SHORTCUT
+      : undefined;
 
   return (
     <MenubarMenu name="Run">
       <MenubarItem
         name="Simulate Time Course"
+        shortcut={hint("Time Course", true)}
         disabled={disabled}
         onSelect={simulateTimeCourse}
       />
       {simulator.capabilities.canRunSteadyState && (
         <MenubarItem
           name="Compute Steady State"
+          shortcut={hint("Steady State")}
           disabled={disabled}
           onSelect={computeSteadyState}
         />
       )}
       <MenubarItem
         name="Run Parameter Scan"
+        shortcut={hint("Parameter Scan")}
         disabled={disabled}
         onSelect={runParameterScan}
       />
@@ -85,7 +100,7 @@ const RunMenu = () => {
       <MenubarSeparator />
 
       <MenubarItem
-        name="Cancel Simulaton"
+        name="Cancel Simulation"
         disabled={!isSimulating}
         onSelect={cancelSimulaton}
       />
@@ -115,7 +130,7 @@ const ExportMenu = () => {
   const editorContent = useAtomValue(editorContentAtom);
   const metadata = useAtomValue(metadataAtom);
   const timeCourse = useAtomValue(timeCourseParametersAtom);
-  const updateEditorContent = useSetAtom(updateEditorContentAtom);
+  const setModelText = useSetAtom(setModelTextAtom);
 
   const handleExport = async (kind: ExportKind, label: string) => {
     try {
@@ -131,7 +146,7 @@ const ExportMenu = () => {
 
   const handleRecord = async () => {
     const { content, name } = appendSimulateBlock(editorContent, timeCourse);
-    const result = await updateEditorContent({ content });
+    const result = await setModelText(content); // undoable
     if (result.type === "failure") {
       toast({
         type: "error",
@@ -183,6 +198,7 @@ const AppMenubar = () => {
     currentBottomPanelAtom,
   );
 
+  const [chatOpen, setChatOpen] = useAtom(chatOpenAtom);
   const [isSettingsOpen, setSettingsOpen] = useState(false);
   const [isAboutOpen, setAboutOpen] = useState(false);
 
@@ -288,6 +304,11 @@ const AppMenubar = () => {
             Results
           </MenubarCheckboxItem>
 
+          {/* the AI chat docks under the editor or beside the results (the toolbar's robot button) */}
+          <MenubarCheckboxItem checked={chatOpen} onCheckedChange={setChatOpen}>
+            Chat
+          </MenubarCheckboxItem>
+
           <MenubarSeparator />
 
           <MenubarItem name="Settings" onSelect={() => setSettingsOpen(true)} />
@@ -300,7 +321,7 @@ const AppMenubar = () => {
         <MenubarMenu name="Help">
           <MenubarLinkItem
             name="Help"
-            href={`${import.meta.env.BASE_URL}/manual/index.html`}
+            href="https://github.com/gshinkimchi/hwacha#readme"
           />
           <MenubarLinkItem
             name="Antimony Reference"
@@ -308,7 +329,7 @@ const AppMenubar = () => {
           />
           <MenubarLinkItem
             name="GitHub"
-            href="https://github.com/sys-bio/WebIridium"
+            href="https://github.com/gshinkimchi/hwacha"
           />
           <MenubarItem name="About" onSelect={() => setAboutOpen(true)} />
         </MenubarMenu>

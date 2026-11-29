@@ -10,13 +10,15 @@ import styles from "./results.module.css";
 import buttonStyles from "@/components/Button.module.css";
 
 import Checkbox from "@/components/input/Checkbox";
-import NumberBox from "@/components/input/NumberBox";
+import NumberBox, { type NumberBoxProps } from "@/components/input/NumberBox";
 import DownloadPlotButton from "./downloadButtons/DownloadPlotButton";
 
 import CrossIcon from "@/assets/icons/CrossIcon.svg?react";
 import PencilIcon from "@/assets/icons/PencilIcon.svg?react";
 import LayersIcon from "@/assets/icons/LayersIcon.svg?react";
 import TableIcon from "@/assets/icons/TableIcon.svg?react";
+import TrashIcon from "@/assets/icons/TrashIcon.svg?react";
+import { useToast } from "@/components/Toast";
 
 import {
   graphSettingsAtom,
@@ -34,7 +36,9 @@ import { useScanIndependentVariable } from "@/features/simulation/useScanIndepen
 import { generatePlotParameters } from "./generatePlotParameters";
 
 type AxisRange = { min: number; max: number };
-const round = (v: number) => Number(v.toPrecision(6));
+// solver noise like -6.4e-12 on a 0…10 axis shows as 0, not a truncated "-6.380"
+const round = (v: number, span: number) =>
+  Math.abs(v) < Math.abs(span) * 1e-6 ? 0 : Number(v.toPrecision(6));
 
 /** The axis range the plot is drawing right now (autoscaled or not), as Iridium shows it. */
 const usePlottedRange = (graphSettings: GraphSettings) => {
@@ -63,11 +67,13 @@ const usePlottedRange = (graphSettings: GraphSettings) => {
     xAxis: AxisRange;
     yAxis: AxisRange;
   };
+  const spanX = xAxis.max - xAxis.min;
+  const spanY = yAxis.max - yAxis.min;
   return {
-    minX: round(xAxis.min),
-    maxX: round(xAxis.max),
-    minY: round(yAxis.min),
-    maxY: round(yAxis.max),
+    minX: round(xAxis.min, spanX),
+    maxX: round(xAxis.max, spanX),
+    minY: round(yAxis.min, spanY),
+    maxY: round(yAxis.max, spanY),
   };
 };
 
@@ -97,7 +103,7 @@ const NumberField = ({
   value: number;
   disabled: boolean;
   onChange: (v: number) => void;
-  validator: (v: number) => boolean;
+  validator: NumberBoxProps["validator"];
 }) => (
   <div
     className={styles.quickField}
@@ -120,6 +126,7 @@ const PlotQuickActionsPanel = () => {
   const updateGraphSettings = useSetAtom(updateGraphSettingsAtom);
   const [datasets, setDatasets] = useAtom(datasetsAtom);
   const setRightTab = useSetAtom(rightTabAtom);
+  const { toast } = useToast();
 
   const [currentVeryRightPanel, setCurrentVeryRightPanel] = useAtom(
     currentVeryRightPanelAtom,
@@ -155,6 +162,17 @@ const PlotQuickActionsPanel = () => {
 
   const button = clsx(buttonStyles.default, styles.quickActionsButton);
 
+  const clearDatasets = () => {
+    const cleared = datasets;
+    setDatasets([]);
+    toast({
+      type: "info",
+      title: "Experimental data cleared",
+      description: `Removed ${cleared.length} dataset${cleared.length === 1 ? "" : "s"} from the plot.`,
+      action: { label: "Undo", onClick: () => setDatasets((now) => [...cleared, ...now]) },
+    });
+  };
+
   return (
     <div className={styles.quickActionsContainer}>
       <div className={styles.quickAxes}>
@@ -173,28 +191,40 @@ const PlotQuickActionsPanel = () => {
           value={shown.minX}
           disabled={graphSettings.isAutoscaledX}
           onChange={set("minX")}
-          validator={(v) => v < graphSettings.maxX}
+          validator={(v) =>
+            v < graphSettings.maxX ||
+            `Must be below X Maximum (${graphSettings.maxX})`
+          }
         />
         <NumberField
           name="Y Minimum"
           value={shown.minY}
           disabled={graphSettings.isAutoscaledY}
           onChange={set("minY")}
-          validator={(v) => v < graphSettings.maxY}
+          validator={(v) =>
+            v < graphSettings.maxY ||
+            `Must be below Y Maximum (${graphSettings.maxY})`
+          }
         />
         <NumberField
           name="X Maximum"
           value={shown.maxX}
           disabled={graphSettings.isAutoscaledX}
           onChange={set("maxX")}
-          validator={(v) => v > graphSettings.minX}
+          validator={(v) =>
+            v > graphSettings.minX ||
+            `Must be above X Minimum (${graphSettings.minX})`
+          }
         />
         <NumberField
           name="Y Maximum"
           value={shown.maxY}
           disabled={graphSettings.isAutoscaledY}
           onChange={set("maxY")}
-          validator={(v) => v > graphSettings.minY}
+          validator={(v) =>
+            v > graphSettings.minY ||
+            `Must be above Y Minimum (${graphSettings.minY})`
+          }
         />
         <CheckField
           name="Show Legend"
@@ -252,23 +282,21 @@ const PlotQuickActionsPanel = () => {
           <TableIcon width="1em" height="1em" />
           Show Raw Data
         </button>
+        <DownloadPlotButton label="Export PNG / SVG / PDF" className={button} />
+        {/* destructive and saved with the project: last, set apart, and undoable */}
         <button
-          className={button}
+          className={clsx(button, styles.quickDestructive)}
           disabled={datasets.length === 0}
           title={
             datasets.length === 0
               ? "No experimental data loaded"
               : "Remove all experimental data from the plot"
           }
-          onClick={() => setDatasets([])}
+          onClick={clearDatasets}
         >
-          <CrossIcon width="1em" height="1em" />
+          <TrashIcon width="1em" height="1em" />
           Clear Experimental Data
         </button>
-        <div className={styles.quickField}>
-          <DownloadPlotButton />
-          <span>Export PNG / SVG / PDF</span>
-        </div>
       </div>
     </div>
   );

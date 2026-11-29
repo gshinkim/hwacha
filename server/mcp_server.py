@@ -31,6 +31,7 @@ import features  # noqa: E402
 PROTOCOL = "2025-06-18"
 SUPPORTED = {"2025-06-18", "2025-03-26", "2024-11-05"}
 EXCLUDED_PREFIXES = ("script.", "ai.")  # arbitrary code / agent spawning: no shell through MCP
+MAX_RESULT = 4_000_000  # chars of tool-result JSON; Claude Code disconnects a server on a stdout line over 16 MB
 
 
 def log(*a):
@@ -96,83 +97,23 @@ DESCRIPTIONS = {
 
 # ---------- app bridge: drive the open Hwacha window (docs/CONTRACTS.md "App bridge") ----------
 ENGINE_URL = f"ws://127.0.0.1:{int(os.environ.get('HWACHA_PORT', 47137))}"
-S, B, N, I = {"type": "string"}, {"type": "boolean"}, {"type": "number"}, {"type": "integer"}
-STRS = {"type": "array", "items": S}
-PROJECT_TABS = {"enum": ["Model", "Pathway", "Calibrate", "Validate", "Scripts"]}
-RESULTS_TABS = {"enum": ["Plotting", "Text View", "3D", "Steady State"]}
-LEFT_PANELS = {"enum": ["Time Course", "Steady State", "Parameter Scan", "History"]}
-FIT_PARAM = obj({"id": S, "fit": B, "lower": N, "upper": N, "scale": {"enum": ["log10", "lin"]}}, ["id"])
 SHOWN = " Runs in the open Hwacha window; the user sees it happen."
+# One catalogue for the app actions (name, arguments, description, shared enums); AppBridge.tsx reads the same file.
+CATALOGUE = json.loads(pathlib.Path(__file__).with_name("app_actions.json").read_text())
+
+
+def resolve(x):
+    """Inline {"$ref": "#/defs/name"} from the catalogue, so clients get plain schemas."""
+    if isinstance(x, dict):
+        if "$ref" in x:
+            return resolve(CATALOGUE["defs"][x["$ref"].removeprefix("#/defs/")])
+        return {k: resolve(v) for k, v in x.items()}
+    return [resolve(v) for v in x] if isinstance(x, list) else x
+
+
 # action -> (input properties, required, description). Tool name: app_<action>, '.' -> '_', camelCase -> snake_case.
-APP_ACTIONS = {
-    "app.status": ({}, [], "Report what the open Hwacha window shows: active project {id,name} or null, project tab, "
-                   "results tab, left panel, theme. Call this first to check the app is open."),
-    "projects.list": ({}, [], "List the projects saved in the Hwacha app (id, name, last updated)."),
-    "projects.create": ({"name": S, "antimony": {"type": "string", "description": "Model text; default: empty model."},
-                         "example": {"type": "string", "description": "Name from app_examples_list to start from."},
-                         "biomodelsId": {"type": "string", "description": "BioModels id, e.g. BIOMD0000000012."},
-                         "simulate": {"type": "boolean", "default": True, "description": "Run a time course after opening."}},
-                        [], "Creates a project in the open Hwacha app and opens it, like File > New. Give at most one "
-                        "of antimony, example or biomodelsId. Returns {id,name}."),
-    "projects.open": ({"id": S, "name": S}, [], "Open an existing project by id or name, like picking it in the project list."),
-    "projects.rename": ({"name": S}, ["name"], "Rename the active project."),
-    "projects.delete": ({"id": S, "confirm": {"const": True, "description": "Must be true. Ask the user before deleting."}},
-                        ["id", "confirm"], "Permanently delete a project. Destructive: only call after the user said "
-                        "yes, and pass confirm:true."),
-    "model.get": ({}, [], "Return the Antimony text in the app's model editor."),
-    "model.set": ({"antimony": S}, ["antimony"], "Replace the model editor text (undoable in the editor). Returns "
-                  "{ok, errors?} with compile errors if any."),
-    "examples.list": ({}, [], "List the built-in example models."),
-    "examples.load": ({"name": S}, ["name"], "Load a built-in example model into the editor, like Examples > <name>."),
-    "biomodels.search": ({"query": S}, ["query"], "Search BioModels from the app. Returns [{id,name}]."),
-    "biomodels.open": ({"id": S}, ["id"], "Download a BioModels model and open it as a new project."),
-    "ui.show": ({"projectTab": PROJECT_TABS, "resultsTab": RESULTS_TABS, "leftPanel": LEFT_PANELS,
-                 "sliders": {"type": "boolean", "description": "Show or hide the sliders panel."},
-                 "chat": {"type": "boolean", "description": "Show or hide the AI chat panel."},
-                 "theme": {"type": "string", "description": "Light, Dark, Very Dark, Monokai or Catpuccin."}},
-                [], "Switch tabs, panels or theme in the window, like clicking them. Returns app status."),
-    "sim.timeCourse": ({"start": N, "end": N, "points": {"type": "integer", "minimum": 2},
-                        "selections": {**STRS, "description": "Ids to plot; default: the app's current selection."},
-                        "stochastic": B, "seed": I, "replicates": {"type": "integer", "minimum": 1, "maximum": 1000}},
-                       [], "Run a time course in the app and plot it. Returns columns and rows (at most 2000 rows; "
-                       "says so when downsampled)."),
-    "sim.steadyState": ({}, [], "Compute the steady state in the app (Steady State tab): concentrations, eigenvalues, "
-                        "control coefficients, elasticities, Jacobian."),
-    "sim.scan": ({"parameter": S, "start": N, "end": N, "points": {"type": "integer", "minimum": 2}, "log": B,
-                  "mode": {"enum": ["timeCourse", "steadyState"]}, "measure": S},
-                 ["parameter", "start", "end", "points", "mode"], "Run a parameter scan in the app's Parameter Scan "
-                 "panel and plot it. Returns columns and rows."),
-    "sliders.set": ({"values": {"type": "object", "additionalProperties": N, "description": "{id: value}"}}, ["values"],
-                    "Move sliders to values and re-simulate, like dragging them."),
-    "sliders.copyToModel": ({}, [], "Write the current slider values into the model text, like Copy to model."),
-    "calibrate.import": ({"csv": {"type": "string", "description": "CSV text; first column time."}, "name": S}, ["csv"],
-                         "Import experimental data into Calibrate > Data. Returns the experiment and suggested mapping."),
-    "calibrate.parameters": ({"parameters": {"type": "array", "items": FIT_PARAM}}, [],
-                             "Read or change which parameters are fitted and their bounds/scale in Calibrate."),
-    "calibrate.run": ({"preset": {"enum": ["Quick", "Balanced", "Thorough", "Ultra"]}, "method": {
-                          "enum": ["trf", "lm", "lbfgsb", "nelder", "de", "dual_annealing", "multistart", "hybrid"]},
-                       "objective": {"enum": ["sse", "wlsq", "gauss_nll"]}}, [],
-                      "Run a calibration in the app (shown in Calibrate > Results). Long: raise timeoutSec for "
-                      "Thorough/Ultra. Returns the fit result (estimates, CIs, cost, AIC/BIC)."),
-    "calibrate.apply": ({"run": {"type": "integer", "description": "Run index; default latest."}}, [],
-                        "Write fitted estimates into the model, like Apply to model. Only when the user asked for it."),
-    "validate.run": ({"tools": {**STRS, "description": "Validation tool ids; default all."}, "csv": S}, [],
-                     "Run model validation tools in the Validate tab. Returns one report per tool."),
-    "pathway.graph": ({}, [], "Return the pathway graph (species, reactions, edges) shown in the Pathway tab."),
-    "pathway.edit": ({"ops": {"type": "array", "items": OBJ, "description": "Ops as in docs/CONTRACTS.md pathway.edit."}},
-                     ["ops"], "Stage model edits in the Pathway tab; returns the diff and validation. Nothing changes "
-                     "until app_pathway_apply."),
-    "pathway.apply": ({}, [], "Apply the pending Pathway edit to the model, like pressing Apply."),
-    "scripts.list": ({}, [], "List the project's Python scripts."),
-    "scripts.save": ({"name": S, "code": S}, ["name", "code"], "Save a Python script in the Scripts tab."),
-    "scripts.run": ({"name": S, "code": S}, [], "Run a saved script (name) or code in the Scripts tab; the user sees "
-                    "the output. Returns exitCode and output (at most 20k chars)."),
-    "scripts.read": ({"name": S}, ["name"], "Read a script file or an image it produced."),
-    "export": ({"kind": {"enum": ["sbml", "antimony", "python", "sedml", "omex", "csv"]}}, ["kind"],
-               "Export the active project's model or results. Returns filename plus text or base64."),
-}
-TIMEOUT = {"type": "number", "minimum": 1, "maximum": 3600, "default": 120,
-           "description": "Seconds to wait for the app (default 120, max 3600)."}
+APP_ACTIONS = {a: (resolve(e["properties"]), e["required"], e["description"]) for a, e in CATALOGUE["actions"].items()}
+TIMEOUT = CATALOGUE["defs"]["timeoutSec"]
 NO_ENGINE = (f"Cannot reach the Hwacha engine at {ENGINE_URL}. Ask the user to open Hwacha.app (or run scripts/dev.sh "
              "and open the page), then try again. The headless tools (simulate, load_model, ...) work without the app "
              "but do not show in its window.")
@@ -187,8 +128,9 @@ def bridge_call(action, args, ctx):
     from websockets.sync.client import connect
     args = dict(args)
     timeout = args.pop("timeoutSec", 120)
-    if action == "projects.delete" and args.get("confirm") is not True:
-        raise PermissionError("projects.delete needs confirm:true. Ask the user first.")
+    if (action in ("projects.delete", "scripts.delete") or action == "calibrate.data" and args.get("remove")) \
+            and args.get("confirm") is not True:
+        raise PermissionError(f"{action} deletes for good, so it needs confirm:true. Ask the user first.")
     try:
         with connect(ENGINE_URL, open_timeout=3, max_size=2**26) as ws:
             ws.send(json.dumps({"type": "bridge.call", "id": 1,
@@ -314,6 +256,10 @@ class Server:
         try:
             out = self.tools[name][2](args, ctx)
             text = json.dumps(out, default=_json_default, allow_nan=False)
+            if len(text) > MAX_RESULT:  # the reply carries it twice (text + structuredContent) on one stdout line
+                raise ValueError(f"The result is {len(text) / 1e6:.1f} MB, over the {MAX_RESULT / 1e6:g} MB one reply "
+                                 "can carry (MCP clients drop the connection on larger messages). Ask for less: "
+                                 "fewer selections, points or replicates.")
             res = {"content": [{"type": "text", "text": text}], "isError": False}
             if isinstance(out, dict) and self.protocol >= "2025-06-18":
                 res["structuredContent"] = json.loads(text)

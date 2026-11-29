@@ -1,5 +1,5 @@
 /// <reference types="vitest" />
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, searchForWorkspaceRoot, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import svgr from "vite-plugin-svgr";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
@@ -33,7 +33,7 @@ const includeGoatCounterPlugin: Plugin = {
 
 // https://vite.dev/config/
 export default defineConfig({
-  base: "/WebIridium",
+  base: "/hwacha",
   plugins: [
     react({
       babel: {
@@ -55,6 +55,11 @@ export default defineConfig({
     },
   },
   assetsInclude: ["**/*.ant"],
+
+  // The app action catalogue lives in server/ (the MCP server reads it there, in dev and in the app bundle).
+  server: {
+    fs: { allow: [searchForWorkspaceRoot(process.cwd()), path.resolve(__dirname, "../server/app_actions.json")] },
+  },
 
   build: {
     // for whatever reason, vite moves stuff in our public/ directory to assets/ only on build. This messes up libantimony and libcopasi since they can't be imported at their regular path, so we have to disable this feature.

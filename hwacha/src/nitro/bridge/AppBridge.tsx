@@ -1,5 +1,5 @@
 /**
- * App side of the bridge (docs/CONTRACTS.md, "App bridge"): the engine server pushes {bridge, action, args},
+ * App side of the bridge (docs/CONTRACTS.md, "App bridge"): the engine server pushes `{bridge, action, args}`,
  * this runs the action with the same atoms and hooks the buttons use, shows the relevant tab, and replies.
  * Mounted once inside AppContent; renders nothing.
  */
@@ -8,47 +8,48 @@ import { useStore } from "jotai";
 
 import { bridgeSend, nitroCall, startBridge } from "@/nitro/engine";
 import { activeProjectFileAtom, metadataAtom, useProjectActions } from "@/globals/project";
+import { uniqueName } from "@/features/formatUtils";
 import { saveFullProjectAtom } from "@/globals/saving";
-import { editorContentAtom, updateEditorContentAtom, setModelAtom, variablesMapAtom } from "@/globals/model";
+import { editorContentAtom, variablesMapAtom } from "@/globals/model";
+import { setModelTextAtom, undoModelTextAtom } from "@/nitro/workspaces/modelText";
 import { cancelSimulationAtom, computeSteadyStateAtom, runParameterScanAtom, simulateTimeCourseAtom, simulationResultAtom } from "@/globals/simulation";
-import { independentVariableAtom, parameterScanOptionsAtom, timeCourseParametersAtom } from "@/globals/settings";
+import { parameterScanOptionsAtom, timeCourseParametersAtom } from "@/globals/settings";
 import { availableLeftPanelsAtom, currentBottomPanelAtom, currentLeftPanelAtom } from "@/globals/layout";
-import { getInitialSliderState, variableSliderStatesAtom } from "@/globals/slider";
+import { copySlidersToModelAtom, resetSlidersAndSimulateAtom, setSliderValuesAndSimulateAtom, variableSliderStatesAtom } from "@/globals/slider";
 import { editorActionsDispatcherAtom } from "@/globals/editorActions";
 import { simulatorAtom } from "@/globals/simulator";
 import { themeAtom, themeOptionAtom } from "@/globals/appearance";
 import { THEMES } from "@/features/theme";
 import { listProjectsRaw } from "@/features/db";
 import { migrateMetadata, type ProjectId } from "@/features/savedData";
-import { examplePresets, examples, exampleFormattedNames } from "@/features/examples";
+import { examples, exampleFormattedNames } from "@/features/examples";
 import { searchBiomodels } from "@/features/biomodels";
+import { fetchExport } from "@/nitro/export/logic";
+import { loadExampleAtom } from "@/app/exampleCommands";
 import { convertColumnsToCsv } from "@/features/csv";
-import type { SettableVariable, SimulationResult } from "@/features/simulation/Simulator";
+import type { SimulationResult } from "@/features/simulation/Simulator";
 import { chatOpenAtom, projectTabAtom, rightTabAtom } from "@/nitro/shell/state";
-import { WORKSPACES } from "@/nitro/workspaces/registry";
-import { datasetsAtom, problemAtom, progressAtom, runLogAtom, runningAtom, runsAtom, selectedRunAtom, stepAtom, type DatasetEntry } from "@/nitro/calibration/state";
-import { buildExperiment } from "@/nitro/calibration/data/dataset";
-import { PRESETS, applyPreset, type PresetName } from "@/nitro/calibration/RunStep";
+import { datasetsAtom, problemAtom, runningAtom, stepAtom } from "@/nitro/calibration/state";
+import {
+  applyRunAtom, excludeRowAtom, exportRunAtom, importDatasetAtom, removeDatasetAtom, renameDatasetAtom, runFitAtom, setConditionAtom,
+  setMappingAtom, setMissingPolicyAtom, suggestParametersAtom, undoTransformAtom,
+} from "@/nitro/calibration/commands";
+import { buildExperiment, T } from "@/nitro/calibration/data/dataset";
+import { applyPreset } from "@/nitro/calibration/RunStep";
 import { editParam } from "@/nitro/calibration/ParamsStep";
-import type { FitParameter, FitProgress, FitResult, MappingSuggestion, Method, Objective, ParsedData } from "@/nitro/calibration/types";
-import { parseData as parseValData, type Report } from "@/nitro/validation/logic";
-import { reportsAtom } from "@/nitro/validation/ValidationWorkspace";
-import { pathwayPendingAtom } from "@/nitro/pathway/PathwayWorkspace";
-import type { EditResult, PathwayGraph } from "@/nitro/pathway/logic";
-import { consoleAtom, proposalAtom, publishedAtom } from "@/nitro/scripts/ScriptWorkspace";
-import { toTimeCourse, type ScriptResult } from "@/nitro/scripts/logic";
-import { BridgeError, arg, capRows, deleteArgs, dispatch, type Args, type Handler } from "./actions";
+import type { FitParameter } from "@/nitro/calibration/types";
+import { parseData as parseValData } from "@/nitro/validation/logic";
+import { runValidationAtom } from "@/nitro/validation/commands";
+import { applyPathwayAtom, discardPathwayAtom, pathwayBaseAtom, pathwayPendingAtom, stagePathwayEditAtom } from "@/nitro/pathway/commands";
+import type { Op, PathwayGraph } from "@/nitro/pathway/logic";
+import { applyProposalAtom, deleteScriptAtom, discardProposalAtom, proposalAtom, runAtom, runScriptAtom, saveScriptAtom } from "@/nitro/scripts/commands";
+import { BridgeError, ENUMS, EXPORT_EXT, arg, capRows, deleteArgs, dispatch, type Args, type Handler } from "./actions";
 
-const PROJECT_TABS = ["Model", ...WORKSPACES.map((w) => w.tab)];
-const RESULTS_TABS = ["Plotting", "Text View", "3D", "Steady State"] as const;
-const METHODS: Method[] = ["trf", "lm", "lbfgsb", "nelder", "de", "dual_annealing", "multistart", "hybrid", "ultra"];
-const OBJECTIVES: Objective[] = ["sse", "wlsq", "gauss_nll"];
-const EXPORT_EXT = { sbml: "xml", python: "py", sedml: "sedml", omex: "omex", antimony: "ant", csv: "csv" } as const;
 const MAX_OUTPUT = 20_000;
 
-function bad(msg: string): never {
+const bad: (msg: string) => never = (msg) => {
   throw new BridgeError(msg);
-}
+};
 const errorOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const AppBridge = () => {
@@ -91,34 +92,37 @@ const AppBridge = () => {
         .sort((a, b) => b.updated - a.updated);
     const projectResult = () => ({ id: get(activeProjectFileAtom), name: get(metadataAtom).name });
 
-    /** Same steps as useRunExample: load, apply its preset, simulate. */
     const exampleKey = (name: string) =>
       Object.keys(examples).find((k) => k === name || exampleFormattedNames[k].toLowerCase() === name.toLowerCase()) ??
       bad(`No example named "${name}". Use examples.list.`);
-    const runExample = async (key: string, simulate = true) => {
-      if (!(await set(setModelAtom, { name: exampleFormattedNames[key], content: examples[key] }))) bad(`Example "${key}" failed to load.`);
-      const preset = examplePresets[key];
-      if (preset) {
-        set(timeCourseParametersAtom, preset.parameters);
-        if (preset.independentVariable) set(independentVariableAtom, preset.independentVariable);
-      }
-      if (simulate) await timeCourse();
-    };
-
-    const timeCourse = async () => {
+    const showTimeCourse = () => {
       set(projectTabAtom, "Model");
       showLeft("Time Course");
       set(rightTabAtom, "Plotting");
+    };
+    const timeCourse = async () => {
+      showTimeCourse();
       simOk(await set(simulateTimeCourseAtom), "Time course");
     };
+    /** The Examples panel's Run: model, preset, then a time course. */
+    const runExample = async (key: string, simulate = true) => {
+      if (simulate) showTimeCourse();
+      const r = await set(loadExampleAtom, key, simulate);
+      if (!r.loaded) bad(`Example "${key}" failed to load.`);
+      if (r.simulation) simOk(r.simulation, "Time course");
+      return r.replaced;
+    };
 
-    const createProject = async (name: string | undefined, code: string | undefined, simulate: boolean) => {
-      const ok = await live.current.createNewProject(code === undefined ? undefined : { name: name ?? "Untitled", code });
+    const afterCreate = async (ok: boolean, simulate: boolean) => {
       if (!ok) bad("Could not create the project (another project action was running, or it failed; the app shows the reason).");
-      if (code === undefined && name) set(metadataAtom, { ...get(metadataAtom), name }); // File > New, then rename
       set(projectTabAtom, "Model");
       if (simulate) await timeCourse();
       return projectResult();
+    };
+    const createProject = async (name: string | undefined, code: string | undefined, simulate: boolean) => {
+      const ok = await live.current.createNewProject(code === undefined ? undefined : { name: name ?? uniqueName("Untitled", (await projects()).map((p) => p.name)), code });
+      if (ok && code === undefined && name) set(metadataAtom, { ...get(metadataAtom), name }); // File > New, then rename
+      return afterCreate(ok, simulate);
     };
 
     const openBiomodel = async (id: string) => {
@@ -134,15 +138,22 @@ const AppBridge = () => {
       return r.columns;
     };
 
-    // ---------- calibration (same atoms and server calls as DataStep / ParamsStep / RunStep) ----------
-    const suggestParams = async () => {
-      const r = await nitroCall<{ parameters: FitParameter[] }>("calib.suggestParameters", {}, { model: model() });
-      set(problemAtom, { ...get(problemAtom), parameters: r.parameters });
+    /** Whether the new model text compiled, in model.set's `{ok, errors?}` shape. */
+    const loaded = (r: { type: string; message?: string }) => (r.type === "failure" ? { ok: false, errors: [r.message] } : { ok: r.type === "success" });
+    /** Show the sliders and the result tab, then run a slider command (it re-runs whatever result is showing). */
+    const resimulate = async (run: () => Promise<{ type: string; message?: string }>) => {
+      set(currentBottomPanelAtom, "Sliders"); // sliders only drive the simulation while the panel is open
+      set(projectTabAtom, "Model");
+      set(rightTabAtom, get(simulationResultAtom)?.type === "steadyState" ? "Steady State" : "Plotting");
+      simOk(await run(), "Re-simulation");
     };
-    const fitSummary = ({ trajectories: _t, ...rest }: FitResult) => rest;
+    const sliderValues = () => Object.fromEntries(Object.entries(get(variableSliderStatesAtom)).map(([k, s]) => [k, s.value]));
+    const stringList = (v: unknown, k: string) =>
+      v === undefined ? undefined : Array.isArray(v) && v.every((s) => typeof s === "string") ? v : bad(`Argument "${k}" must be a list of names.`);
+
 
     const handlers: Record<string, Handler> = {
-      "app.status": async () => status(),
+      "app.status": () => Promise.resolve(status()),
 
       "projects.list": async () => ({ projects: await projects() }),
 
@@ -151,14 +162,24 @@ const AppBridge = () => {
         const antimony = arg.str(a, "antimony");
         const example = arg.str(a, "example");
         const biomodelsId = arg.str(a, "biomodelsId");
+        const sbml = arg.str(a, "sbml");
         const simulate = arg.bool(a, "simulate") ?? true;
-        if ([antimony, example, biomodelsId].filter((x) => x !== undefined).length > 1) bad("Give at most one of antimony, example, biomodelsId.");
+        if ([antimony, example, biomodelsId, sbml].filter((x) => x !== undefined).length > 1) bad("Give at most one of antimony, sbml, example, biomodelsId.");
         if (biomodelsId !== undefined) return openBiomodel(biomodelsId);
         if (example !== undefined) {
           const key = exampleKey(example);
           await createProject(name ?? exampleFormattedNames[key], examples[key], false);
           await runExample(key, simulate);
           return projectResult();
+        }
+        if (sbml !== undefined) {
+          let ok: boolean;
+          try {
+            ok = await live.current.createProjectFromModelText(name ?? "Imported model", sbml, true, true); // File > Import File
+          } catch (e) {
+            bad(`Could not convert the SBML: ${errorOf(e)}`);
+          }
+          return afterCreate(ok!, simulate);
         }
         return createProject(name, antimony, simulate);
       },
@@ -169,7 +190,7 @@ const AppBridge = () => {
         if (!id && !name) bad("Give id or name.");
         const list = await projects();
         const p = list.find((x) => (id ? x.id === id : x.name.toLowerCase() === name!.toLowerCase())) ?? bad(`No project ${id ? `with id "${id}"` : `named "${name}"`}. Use projects.list.`);
-        if (!(await live.current.openProject(p.id as ProjectId))) bad(`Could not open "${p.name}" (the app shows the reason).`);
+        if (!(await live.current.openProject(p.id))) bad(`Could not open "${p.name}" (the app shows the reason).`);
         set(projectTabAtom, "Model");
         return projectResult();
       },
@@ -185,29 +206,46 @@ const AppBridge = () => {
       "projects.delete": async (a) => {
         const id = deleteArgs(a);
         if (!(await projects()).some((p) => p.id === id)) bad(`No project with id "${id}".`);
-        if (get(activeProjectFileAtom) === id) await live.current.closeCurrentProject();
+        if (get(activeProjectFileAtom) === id && !(await live.current.closeCurrentProject())) bad("The project could not be saved, so it is still open (the app shows why).");
         if (!(await live.current.deleteProject(id as ProjectId))) bad("Delete failed (the app shows the reason).");
         return { deleted: id };
       },
 
-      "model.get": async () => ({ antimony: model() }),
+      "projects.close": async () => {
+        needProject();
+        const closed = projectResult();
+        // File > Close Project: saves first, nothing is deleted
+        if (!(await live.current.closeCurrentProject())) bad("The project could not be saved, so it is still open (the app shows why).");
+        return { closed };
+      },
+
+      "model.get": () => Promise.resolve({ antimony: model() }),
 
       "model.set": async (a) => {
         const antimony = arg.str(a, "antimony", true)!;
         needProject();
         set(projectTabAtom, "Model");
-        get(editorActionsDispatcherAtom)?.setText(antimony); // undoable; no editor mounted -> the atom alone sets it
-        const r = await set(updateEditorContentAtom, { content: antimony, skipDebounce: true });
-        return r.type === "failure" ? { ok: false, errors: [r.message] } : { ok: r.type === "success" };
+        const r = await set(setModelTextAtom, antimony); // one undoable edit, like typing it
+        return loaded(r);
       },
 
-      "examples.list": async () => ({ examples: Object.keys(examples).map((k) => exampleFormattedNames[k]) }),
+      "model.undo": async (a) => {
+        needProject();
+        const redo = arg.bool(a, "redo") ?? false;
+        if (!get(editorActionsDispatcherAtom)) bad("The model editor is not ready.");
+        set(projectTabAtom, "Model");
+        const r = (await set(undoModelTextAtom, redo)) ?? bad(`Nothing to ${redo ? "redo" : "undo"} in the model editor.`);
+        return { antimony: r.antimony, ...loaded(r.result) };
+      },
+
+      "examples.list": () => Promise.resolve({ examples: Object.keys(examples).map((k) => exampleFormattedNames[k]) }),
 
       "examples.load": async (a) => {
         const key = exampleKey(arg.str(a, "name", true)!);
         if (get(activeProjectFileAtom) === null) await createProject(exampleFormattedNames[key], examples[key], false);
-        await runExample(key);
-        return { name: exampleFormattedNames[key] };
+        const replaced = await runExample(key);
+        // one undoable edit, like model.set: say so, so an AI can put the user's model back
+        return { name: exampleFormattedNames[key], ...(replaced && { note: "Replaced the open project's model; model.undo brings it back." }) };
       },
 
       "biomodels.search": async (a) => ({
@@ -216,9 +254,9 @@ const AppBridge = () => {
 
       "biomodels.open": async (a) => openBiomodel(arg.str(a, "id", true)!),
 
-      "ui.show": async (a) => {
-        const projectTab = arg.oneOf(a, "projectTab", PROJECT_TABS);
-        const resultsTab = arg.oneOf(a, "resultsTab", RESULTS_TABS);
+      "ui.show": (a) => {
+        const projectTab = arg.oneOf(a, "projectTab", ENUMS.projectTabs);
+        const resultsTab = arg.oneOf(a, "resultsTab", ENUMS.resultsTabs);
         const leftPanel = arg.str(a, "leftPanel");
         const sliders = arg.bool(a, "sliders");
         const chat = arg.bool(a, "chat");
@@ -232,7 +270,7 @@ const AppBridge = () => {
         if (sliders !== undefined) set(currentBottomPanelAtom, sliders ? "Sliders" : null);
         if (chat !== undefined) set(chatOpenAtom, chat);
         if (theme) set(themeOptionAtom, theme === "System" ? "Automatic" : theme);
-        return status();
+        return Promise.resolve(status());
       },
 
       "sim.timeCourse": async (a) => {
@@ -257,7 +295,7 @@ const AppBridge = () => {
         await timeCourse();
         let cols = tableOf(get(simulationResultAtom));
         if (selections) {
-          const want = new Set(selections as string[]);
+          const want = new Set(selections);
           const missing = [...want].filter((s) => !cols.some((c) => c.title === s));
           if (missing.length) bad(`Not in the result: ${missing.join(", ")}. Columns are: ${cols.map((c) => c.title).join(", ")}.`);
           cols = cols.filter((c, i) => i === 0 || want.has(c.title));
@@ -285,7 +323,7 @@ const AppBridge = () => {
         const max = arg.num(a, "end", true)!;
         const numberOfValues = arg.int(a, "points", 1, true)!;
         const log = arg.bool(a, "log") ?? false;
-        const mode = arg.oneOf(a, "mode", ["timeCourse", "steadyState"] as const, true)!;
+        const mode = arg.oneOf(a, "mode", ENUMS.simModes, true)!;
         const measure = arg.str(a, "measure");
         if (numberOfValues > 200) bad("points must be at most 200 scan values.");
         if (log && !(min > 0 && max > 0)) bad("A log scan needs start and end > 0.");
@@ -323,40 +361,30 @@ const AppBridge = () => {
         const values = a.values;
         if (!values || typeof values !== "object" || Array.isArray(values)) bad('Argument "values" must be an object like {"k1": 0.5}.');
         const vars = get(variablesMapAtom);
-        const states = { ...get(variableSliderStatesAtom) };
         for (const [id, value] of Object.entries(values as Record<string, unknown>)) {
           if (typeof value !== "number" || !Number.isFinite(value)) bad(`Slider value for "${id}" must be a finite number.`);
-          const v = vars.get(id);
-          if (v?.type !== "settable") bad(`"${id}" is not a settable model value, so it has no slider.`);
-          const s = states[id] ?? getInitialSliderState(v as SettableVariable);
-          const n = value as number;
-          states[id] = { ...s, value: n, min: Math.min(s.min, n), max: Math.max(s.max, n) };
+          if (vars.get(id)?.type !== "settable") bad(`"${id}" is not a settable model value, so it has no slider.`);
         }
-        // Sliders only drive the simulation while the panel is open (areSlidersActiveAtom).
-        set(currentBottomPanelAtom, "Sliders");
-        set(variableSliderStatesAtom, states);
-        set(projectTabAtom, "Model");
-        set(rightTabAtom, get(simulationResultAtom)?.type === "steadyState" ? "Steady State" : "Plotting");
-        // Same choice as slider.ts _setSlidersAndSimulateAtom: re-run whatever kind of result is showing.
-        const kind = get(simulationResultAtom)?.type;
-        const r = kind === "steadyState" ? await set(computeSteadyStateAtom) : kind === "parameterScan" ? await set(runParameterScanAtom) : await set(simulateTimeCourseAtom);
-        simOk(r, "Re-simulation");
-        return { values: Object.fromEntries(Object.entries(states).map(([k, s]) => [k, s.value])), plotted: true };
+        await resimulate(() => set(setSliderValuesAndSimulateAtom, values as Record<string, number>)); // like dragging them
+        return { values: sliderValues(), plotted: true };
+      },
+
+      "sliders.reset": async (a) => {
+        needProject();
+        const ids = stringList(a.ids, "ids");
+        const vars = get(variablesMapAtom);
+        const bogus = (ids ?? []).filter((id) => vars.get(id)?.type !== "settable");
+        if (bogus.length) bad(`Not settable model values, so they have no slider: ${bogus.join(", ")}.`);
+        // Reset all = the panel's "Reset every slider"; per id = that slider back to its model value.
+        await resimulate(() => set(resetSlidersAndSimulateAtom, ids));
+        return { values: sliderValues(), plotted: true };
       },
 
       "sliders.copyToModel": async () => {
         needProject();
-        const vars = get(variablesMapAtom);
-        const preset = Object.fromEntries(Object.entries(get(variableSliderStatesAtom)).filter(([k]) => vars.has(k)).map(([k, s]) => [k, s.value]));
-        if (!Object.keys(preset).length) bad("Every slider is at its model value. Move one first (sliders.set).");
-        const dispatcher = get(editorActionsDispatcherAtom) ?? bad("The model editor is not ready.");
         set(projectTabAtom, "Model");
-        const before = model();
-        dispatcher.addPresetAsComment("Unnamed", preset); // same as the "Copy Slider Values to Model" button
-        // ponytail: the editor pushes its text through a 200 ms debounce; poll up to 2 s for it to land.
-        for (let i = 0; i < 20 && model() === before; i++) await new Promise((r) => setTimeout(r, 100));
-        if (model() === before) bad("The editor did not report the change in time; check the Model tab.");
-        return { antimony: model() };
+        const r = (await set(copySlidersToModelAtom)) ?? bad("Every slider is at its model value. Move one first (sliders.set)."); // the button; undoable
+        return { antimony: model(), ...loaded(r.result) };
       },
 
       "calibrate.import": async (a) => {
@@ -365,35 +393,77 @@ const AppBridge = () => {
         const filename = arg.str(a, "name") ?? "data.csv";
         set(projectTabAtom, "Calibrate");
         set(stepAtom, "Data");
-        const parsed = await nitroCall<ParsedData>("calib.parseData", { filename, text: csv }, { model: model() });
-        let mapping: MappingSuggestion[];
-        try {
-          const res = await nitroCall<{ mappings: MappingSuggestion[] }>("calib.suggestMapping", { columns: parsed.columns }, { model: model() });
-          const byCol = new Map(res.mappings.map((m) => [m.column, m]));
-          mapping = parsed.columns.map((c) => byCol.get(c) ?? { column: c, target: null, confidence: 0, reason: "no suggestion" });
-        } catch (e) {
-          mapping = parsed.columns.map((c) => ({ column: c, target: null, confidence: 0, reason: `suggestion unavailable: ${errorOf(e)}` }));
-        }
-        // Same commit as DataStep's commitDatasetsAtom: datasets and problem.experiments never drift.
-        const prev = get(datasetsAtom);
-        let n = prev.length + 1;
-        while (prev.some((d) => d.id === `exp${n}`)) n++;
-        const entry: DatasetEntry = { id: `exp${n}`, filename, original: parsed, transforms: [], mapping, conditions: {} };
-        const next = [...prev, entry];
-        set(datasetsAtom, next);
-        set(problemAtom, { ...get(problemAtom), experiments: next.map(buildExperiment) });
+        const entry = await set(importDatasetAtom, { filename, payload: { text: csv } }); // the Data step's Paste / Import
         const exp = buildExperiment(entry);
         return {
-          experiment: { id: exp.id, timePoints: exp.time.length, observables: Object.fromEntries(Object.entries(exp.observables).map(([k, o]) => [k, o.expr])), notes: parsed.notes },
-          mapping,
+          experiment: { id: exp.id, timePoints: exp.time.length, observables: Object.fromEntries(Object.entries(exp.observables).map(([k, o]) => [k, o.expr])), notes: entry.original.notes },
+          mapping: entry.mapping,
         };
+      },
+
+      "calibrate.data": (a) => {
+        needProject();
+        set(projectTabAtom, "Calibrate");
+        set(stepAtom, "Data");
+        const listing = () => ({
+          experiments: get(datasetsAtom).map((d) => ({
+            id: d.id, filename: d.filename, timePoints: buildExperiment(d).time.length,
+            mapping: d.mapping.map(({ column, target }) => ({ column, target })), conditions: d.conditions,
+            transforms: d.transforms.map((t) => t.detail),
+          })),
+        });
+        const remove = arg.bool(a, "remove") ?? false;
+        const undo = arg.bool(a, "undo") ?? false;
+        const rename = arg.str(a, "rename");
+        const missing = arg.oneOf(a, "missing", [T.keepGaps, T.dropMissingRows] as const);
+        const { mapping, conditions, exclude } = a;
+        const isMap = (v: unknown) => v !== undefined && (v === null || typeof v !== "object" || Array.isArray(v));
+        if (isMap(mapping)) bad('Argument "mapping" must be an object like {"S1_obs": "S1"} (null unmaps a column).');
+        if (isMap(conditions)) bad('Argument "conditions" must be an object like {"init([S1])": 5} (null removes an override).');
+        if (exclude !== undefined && !(Array.isArray(exclude) && exclude.every((i) => Number.isInteger(i)))) bad('Argument "exclude" must be a list of row numbers (0-based).');
+        const edits = [mapping, conditions, exclude, missing, rename].some((v) => v !== undefined) || undo;
+        const id = arg.str(a, "id");
+        if (id === undefined) {
+          if (remove || edits) bad('Give "id" of the experiment to change.');
+          return Promise.resolve(listing());
+        }
+        if (!get(datasetsAtom).some((d) => d.id === id)) bad(`No experiment "${id}". Experiments: ${get(datasetsAtom).map((d) => d.id).join(", ") || "none"}.`);
+        if (remove) {
+          if (edits) bad("remove cannot be combined with other changes.");
+          deleteArgs(a, "id", `experiment "${id}"`); // the imported data is gone (import it again to undo)
+          set(removeDatasetAtom, id); // Remove experiment
+          return Promise.resolve({ removed: id, ...listing() });
+        }
+        // All or nothing, like one form: the same commands the Data step's controls call, rolled back on any error.
+        const before = { datasets: get(datasetsAtom), problem: get(problemAtom) };
+        try {
+          if (undo && !set(undoTransformAtom, id)) bad(`Experiment ${id} has no transform to undo.`); // the Transforms Undo
+          for (const [col, target] of Object.entries((mapping ?? {}) as Args)) {
+            if (target !== null && typeof target !== "string") bad(`Mapping for "${col}" must be a model id or expression, or null.`);
+            set(setMappingAtom, id, col, target, "set by the AI assistant");
+          }
+          for (const [k, v] of Object.entries((conditions ?? {}) as Args)) {
+            if (v !== null && typeof v !== "number") bad(`Condition "${k}" must be a finite number, or null to remove it.`);
+            set(setConditionAtom, id, k, v);
+          }
+          for (const i of (exclude ?? []) as number[]) set(excludeRowAtom, id, i);
+          if (missing) set(setMissingPolicyAtom, id, missing);
+          if (rename !== undefined) set(renameDatasetAtom, id, rename);
+        } catch (e) {
+          set(datasetsAtom, before.datasets);
+          set(problemAtom, before.problem);
+          throw e;
+        }
+        return Promise.resolve(listing());
       },
 
       "calibrate.parameters": async (a) => {
         needProject();
         set(projectTabAtom, "Calibrate");
         set(stepAtom, "Parameters");
-        if (get(problemAtom).parameters.length === 0) await suggestParams();
+        const reset = arg.bool(a, "reset") ?? false;
+        if (reset && a.parameters !== undefined) bad("Give reset or parameters, not both.");
+        if (reset || get(problemAtom).parameters.length === 0) await set(suggestParametersAtom); // reset = "Reset to suggested"
         const patches = a.parameters;
         if (patches !== undefined) {
           if (!Array.isArray(patches)) bad('Argument "parameters" must be a list.');
@@ -422,81 +492,46 @@ const AppBridge = () => {
 
       "calibrate.run": async (a, progress, signal) => {
         needProject();
-        const preset = arg.oneOf(a, "preset", Object.keys(PRESETS) as PresetName[]);
-        const method = arg.oneOf(a, "method", METHODS);
-        const objective = arg.oneOf(a, "objective", OBJECTIVES);
+        const preset = arg.oneOf(a, "preset", ENUMS.presets);
+        const method = arg.oneOf(a, "method", ENUMS.methods);
+        const objective = arg.oneOf(a, "objective", ENUMS.objectives);
         if (get(runningAtom)) bad("A fit is already running in the Calibrate tab.");
         set(projectTabAtom, "Calibrate");
-        if (get(problemAtom).parameters.length === 0) await suggestParams();
+        if (get(problemAtom).parameters.length === 0) await set(suggestParametersAtom);
         let problem = get(problemAtom);
         if (preset) problem = applyPreset(problem, preset);
         if (method) problem = { ...problem, method };
         if (objective) problem = { ...problem, objective };
         set(problemAtom, problem);
         if (!problem.experiments.length) bad("No data imported. Use calibrate.import first.");
-        const nFit = problem.parameters.filter((p) => p.fit).length;
-        if (!nFit) bad("No parameter is selected for fitting. Use calibrate.parameters.");
+        if (!problem.parameters.some((p) => p.fit)) bad("No parameter is selected for fitting. Use calibrate.parameters.");
         set(stepAtom, "Run");
-        const controller = new AbortController();
-        set(runningAtom, controller); // the Run step's Cancel button aborts this fit too
-        signal.addEventListener("abort", () => controller.abort(), { once: true });
-        set(progressAtom, []);
-        set(runLogAtom, []);
-        const say = (line: string) => set(runLogAtom, (l) => [...l, `${new Date().toLocaleTimeString()}  ${line}`]);
-        let buffer: FitProgress[] = [];
-        const flush = () => {
-          if (buffer.length) {
-            const b = buffer;
-            buffer = [];
-            set(progressAtom, (p) => [...p, ...b]);
-            progress(b.at(-1) as unknown as Record<string, unknown>);
-          }
-        };
-        const timer = setInterval(flush, 200);
-        try {
-          const v = await nitroCall<{ ok: boolean; errors: string[]; warnings: string[] }>("calib.validate", { problem }, { model: model() });
-          v.warnings.forEach((w) => say(`warning: ${w}`));
-          if (!v.ok) {
-            v.errors.forEach((e) => say(`error: ${e}`));
-            bad(`Fit not started: ${v.errors.join("; ")}`);
-          }
-          // RunStep's rule: per-point SDs in the data make weighted least squares the objective unless one was chosen.
-          const hasSd = problem.experiments.some((e) => Object.values(e.observables).some((o) => o.sd?.some((x) => x != null && x > 0)));
-          const fitProblem = hasSd && problem.objective === "sse" && !objective ? { ...problem, objective: "wlsq" as const } : problem;
-          if (fitProblem !== problem) {
-            set(problemAtom, fitProblem);
-            say("Your data has standard deviations, so the fit uses weighted least squares (choose another objective under Advanced).");
-          }
-          say(`Started ${fitProblem.method}, ${nFit} parameters, objective ${fitProblem.objective} (requested by the AI assistant).`);
-          const result = await nitroCall<FitResult>("calib.fit", { problem: fitProblem }, { model: model(), signal: controller.signal, onProgress: (p) => buffer.push(p as FitProgress) });
-          flush();
-          set(progressAtom, (p) => [...p, { iter: (p.at(-1)?.iter ?? 0) + 1, best: result.cost, evals: result.nEvals }]);
-          say(`${result.status}: ${result.message} (cost ${result.cost}, ${result.nEvals} evaluations, ${result.nFailures} failed simulations, ${result.runtimeSec.toFixed(1)} s)`);
-          const id = get(runsAtom).length;
-          set(runsAtom, (runs) => [...runs, { id, problem: fitProblem, result }]);
-          set(selectedRunAtom, id);
-          set(stepAtom, "Results");
-          return { run: id, objective: fitProblem.objective, ...fitSummary(result) };
-        } catch (e) {
-          flush();
-          if (!(e instanceof BridgeError)) say(`Failed: ${errorOf(e)}`);
-          throw e;
-        } finally {
-          clearInterval(timer);
-          set(runningAtom, null);
-        }
+        // The Run step's own run: its chart, log and Cancel button follow this fit too.
+        const run = await set(runFitAtom, {
+          keepObjective: objective !== undefined, // an objective the caller chose is kept even with sd columns
+          note: "requested by the AI assistant",
+          signal,
+          onProgress: (p) => progress(p as unknown as Record<string, unknown>),
+        });
+        const { trajectories: _t, ...result } = run.result;
+        return { run: run.id, objective: run.problem.objective, ...result };
       },
 
       "calibrate.apply": async (a) => {
         needProject();
-        const runs = get(runsAtom);
-        const id = arg.int(a, "run", 0) ?? get(selectedRunAtom) ?? runs.at(-1)?.id;
-        const run = runs.find((r) => r.id === id) ?? bad(runs.length ? `No run #${id}. Runs: ${runs.map((r) => r.id).join(", ")}.` : "No calibration run yet. Use calibrate.run.");
-        if (run.result.status === "failed" || !run.result.antimony) bad(`Run #${run.id} failed or returned no fitted model, so there is nothing to apply.`);
+        const id = arg.int(a, "run", 0);
         set(projectTabAtom, "Model");
-        const r = await set(updateEditorContentAtom, { content: run.result.antimony });
+        const { result: r } = await set(applyRunAtom, id); // Apply to model; undoable with model.undo
         if (r.type === "failure") bad(`Applied, but the model failed to load: ${r.message}`);
         return { antimony: model() };
+      },
+
+      "calibrate.export": async (a) => {
+        needProject();
+        const kind = arg.oneOf(a, "kind", ["json", "trajectories", "script"] as const, true)!;
+        set(projectTabAtom, "Calibrate");
+        set(stepAtom, "Results");
+        return set(exportRunAtom, kind, arg.int(a, "run", 0)); // the Results step's Export buttons, without the download
       },
 
       "validate.run": async (a, progress, signal) => {
@@ -512,22 +547,19 @@ const AppBridge = () => {
         }
         set(projectTabAtom, "Validate");
         const all = (await nitroCall<{ tools: { id: string }[] }>("val.tools", {})).tools.map((t) => t.id);
-        const unknown = ((tools as string[] | undefined) ?? []).filter((t) => !all.includes(t));
+        const unknown = (tools ?? []).filter((t) => !all.includes(t));
         if (unknown.length) bad(`Unknown validation tools: ${unknown.join(", ")}. Installed: ${all.join(", ")}.`);
         tools ??= all;
-        const r = await nitroCall<{ reports: Report[]; cancelled?: boolean }>("val.runAll", { tools, data }, {
-          model: model(),
-          signal,
-          onProgress: (p) => progress(p as Record<string, unknown>),
-        });
-        set(reportsAtom, r.reports);
+        // The Validate tab's own run: its progress line and Cancel button show during an AI run too.
+        const r = await set(runValidationAtom, { tools: tools as string[], data, signal, onProgress: progress });
+        if (!r.stored) bad("The project was closed or switched while validation ran, so its reports were not stored.");
         return { reports: r.reports, ...(r.cancelled ? { cancelled: true } : {}) };
       },
 
       "pathway.graph": async () => {
         needProject();
         set(projectTabAtom, "Pathway");
-        const base = get(pathwayPendingAtom)?.antimony ?? model();
+        const base = get(pathwayBaseAtom);
         return nitroCall<PathwayGraph>("pathway.graph", { antimony: base }, { model: base });
       },
 
@@ -535,21 +567,26 @@ const AppBridge = () => {
         needProject();
         if (!Array.isArray(a.ops) || !a.ops.length) bad('Argument "ops" must be a non-empty list of edit operations.');
         set(projectTabAtom, "Pathway");
-        const base = get(pathwayPendingAtom)?.antimony ?? model();
-        const r = await nitroCall<EditResult>("pathway.edit", { antimony: base, ops: a.ops }, { model: base });
         // Pending in the Pathway tab, exactly like an edit made on the board: nothing reaches the editor until Apply.
-        set(pathwayPendingAtom, { antimony: r.antimony, validation: r.validation ?? null, source: "ai" });
+        const r = await set(stagePathwayEditAtom, { ops: a.ops as Op[], source: "ai" });
         return { diff: r.diff, validation: r.validation };
       },
 
       "pathway.apply": async () => {
         needProject();
-        const pending = get(pathwayPendingAtom) ?? bad("No pending pathway edit. Use pathway.edit first.");
+        if (!get(pathwayPendingAtom)) bad("No pending pathway edit. Use pathway.edit first.");
         set(projectTabAtom, "Model");
-        const r = await set(updateEditorContentAtom, { content: pending.antimony });
-        set(pathwayPendingAtom, null);
+        const r = (await set(applyPathwayAtom))!; // the Pathway tab's Apply; undoable with model.undo
         if (r.type === "failure") bad(`Applied, but the model failed to load: ${r.message}`);
         return { antimony: model() };
+      },
+
+      "pathway.discard": () => {
+        needProject();
+        if (!get(pathwayPendingAtom)) bad("No pending pathway edit to discard.");
+        set(projectTabAtom, "Pathway");
+        set(discardPathwayAtom); // the Pathway tab's Discard button
+        return Promise.resolve({ discarded: true });
       },
 
       "scripts.list": async () => {
@@ -563,7 +600,17 @@ const AppBridge = () => {
         const name = arg.str(a, "name", true)!;
         const code = arg.str(a, "code", true)!;
         set(projectTabAtom, "Scripts");
-        return nitroCall("script.save", { project: String(get(activeProjectFileAtom)), name, code });
+        return set(saveScriptAtom, { name, code });
+      },
+
+      "scripts.delete": async (a) => {
+        needProject();
+        const name = deleteArgs(a, "name", "this file");
+        const { files } = await nitroCall<{ files: { name: string }[] }>("script.files", { project: String(get(activeProjectFileAtom)) });
+        if (!files.some((f) => f.name === name)) bad(`No file "${name}" in this project. Files: ${files.map((f) => f.name).join(", ") || "none"}.`);
+        set(projectTabAtom, "Scripts");
+        await set(deleteScriptAtom, name);
+        return { deleted: name };
       },
 
       "scripts.read": async (a) => {
@@ -583,48 +630,49 @@ const AppBridge = () => {
           code = f.text ?? bad(`"${name}" is not a readable text file.`);
         }
         name ??= "ai_script.py";
+        if (get(runAtom)) bad("A script is already running in the Scripts tab.");
         set(projectTabAtom, "Scripts");
-        set(consoleAtom, [{ stream: "info", text: `Running ${name} (requested by the AI assistant)\n` }]);
-        set(proposalAtom, null);
-        set(publishedAtom, false);
         let output = "";
-        const r = await nitroCall<ScriptResult>("script.run", { code, project, name }, {
-          model: model(),
-          timeoutMs: 600_000,
-          signal,
-          onProgress: (p) => {
-            const line = p as { stream: "stdout" | "stderr"; text: string };
-            set(consoleAtom, (l) => [...l, line]);
+        const r = await set(runScriptAtom, {
+          code, name, signal,
+          header: `Running ${name} (requested by the AI assistant)\n`,
+          onLine: (line) => {
             if (output.length < MAX_OUTPUT) output += line.text;
             progress(line);
           },
         });
-        set(consoleAtom, (l) => [...l, { stream: "info", text: r.cancelled ? "Stopped.\n" : `Exited with code ${r.exitCode}.\n` }]);
-        if (r.publish) {
-          set(simulationResultAtom, toTimeCourse(r.publish));
-          set(publishedAtom, true);
-          set(rightTabAtom, "Plotting");
-        }
-        // A model the script proposes waits for the user's Apply button in the Scripts tab.
-        if (r.model !== undefined) set(proposalAtom, r.model);
+        if (r.publish) set(rightTabAtom, "Plotting");
+        // A model the script proposes waits for the user's Apply button in the Scripts tab (or scripts.proposal).
         return {
           exitCode: r.exitCode,
           cancelled: r.cancelled,
           output: output.length > MAX_OUTPUT ? `${output.slice(0, MAX_OUTPUT)}\n… output truncated at ${MAX_OUTPUT} characters` : output,
           ...(r.publish ? { published: { columns: r.publish.columns, ...capRows(r.publish.rows) } } : {}),
-          ...(r.model !== undefined ? { modelProposal: "The script proposed a new model; it waits for the user's Apply in the Scripts tab." } : {}),
+          ...(r.model !== undefined
+            ? { modelProposal: "The script proposed a new model; it waits for the user's Apply in the Scripts tab (or pass proposedAntimony to model.set).", proposedAntimony: r.model }
+            : {}),
         };
+      },
+
+      "scripts.proposal": async (a) => {
+        needProject();
+        const decision = arg.oneOf(a, "decision", ["apply", "discard"] as const, true)!;
+        if (get(proposalAtom) === null) bad("There is no proposed model from a script. Run one that calls apply_model() first.");
+        set(projectTabAtom, "Scripts");
+        if (decision === "discard") return { discarded: set(discardProposalAtom) };
+        const r = (await set(applyProposalAtom))!; // the Scripts tab's Apply
+        if (r.type === "failure") bad(`The proposed model did not load: ${r.message}`);
+        return { antimony: model() };
       },
 
       export: async (a) => {
         needProject();
-        const kind = arg.oneOf(a, "kind", Object.keys(EXPORT_EXT) as (keyof typeof EXPORT_EXT)[], true)!;
+        const kind = arg.oneOf(a, "kind", ENUMS.exportKinds, true)!;
         const filename = `${get(metadataAtom).name}.${EXPORT_EXT[kind]}`;
         if (kind === "antimony") return { filename, text: model() };
         if (kind === "csv") return { filename, text: convertColumnsToCsv(tableOf(get(simulationResultAtom))) };
-        // Same handlers and payload as the Export menu (nitro/export/logic.ts exportModel).
-        const out = await nitroCall<Record<string, string>>(`export.${kind}`, get(timeCourseParametersAtom), { model: model() });
-        return kind === "omex" ? { filename, base64: out.omex } : { filename, text: out[kind] };
+        const { data } = await fetchExport(kind, model(), get(metadataAtom).name, get(timeCourseParametersAtom)); // the Export menu
+        return kind === "omex" ? { filename, base64: data } : { filename, text: data };
       },
     };
 

@@ -4,6 +4,7 @@ import {
   timeToAgoText,
   biomodelsDateToEnglish,
   errorToDisplayString,
+  uniqueName,
 } from "../formatUtils";
 
 describe("timeToAgoText", () => {
@@ -64,5 +65,12 @@ describe("errorToDisplayString", () => {
     expect(errorToDisplayString({ test: true })).toContain("unknown");
     expect(errorToDisplayString(5)).toContain("unknown");
     expect(errorToDisplayString(false)).toContain("unknown");
+  });
+});
+
+describe("uniqueName", () => {
+  it("numbers the base name past the taken ones", () => {
+    expect(uniqueName("Starter Project", [])).toBe("Starter Project");
+    expect(uniqueName("Starter Project", ["Starter Project", "Starter Project 2"])).toBe("Starter Project 3");
   });
 });

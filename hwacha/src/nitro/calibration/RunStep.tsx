@@ -4,15 +4,15 @@ import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import * as echarts from "echarts/core";
 import type { ECharts } from "echarts/core";
 import "@/echartsSetup";
-import { nitroCall } from "@/nitro/engine";
-import { editorContentAtom } from "@/globals/model";
 import NumberBox from "@/components/input/NumberBox";
 import Select from "@/components/input/Select";
 import buttonStyles from "@/components/Button.module.css";
+import ChevronDownIcon from "@/assets/icons/ChevronDownIcon.svg?react";
 import styles from "./RunStep.module.css";
 import { useThemeColors } from "./results/theme";
-import { problemAtom, progressAtom, runLogAtom, runningAtom, runsAtom, selectedRunAtom, stepAtom } from "./state";
-import type { CalibrationProblem, FitOptions, FitProgress, FitResult, Method, Objective } from "./types";
+import { problemAtom, progressAtom, runLogAtom, runningAtom } from "./state";
+import { cancelFitAtom, runFitAtom, suggestParametersAtom } from "./commands";
+import type { CalibrationProblem, FitOptions, FitProgress, Method, Objective } from "./types";
 
 /**
  * Presets are a fixed, documented mapping (no hidden auto-selection):
@@ -30,6 +30,17 @@ export const PRESETS = {
   Ultra: { method: "ultra", options: { starts: 128, sampler: "sobol", maxiter: 2000, local: "trf" } },
 } as const satisfies Record<string, { method: Method; options: Omit<FitOptions, "seed"> }>;
 export type PresetName = keyof typeof PRESETS;
+
+/** One line per preset, shown under the buttons so the choice does not need the tooltip (Hick). */
+const PRESET_HINT: Record<PresetName, string> = {
+  Quick: "One local fit from the start values. Seconds; finds the nearest minimum only.",
+  Balanced: "Recommended. 20 local fits from spread-out starts; good for most models.",
+  Thorough: "Global search (differential evolution), then local refinement. Slower.",
+  Ultra: "Every global method plus 128 starts. Slowest; for rugged fits where runs disagree.",
+};
+
+/** When each fit started, keyed by its controller so the clock survives leaving and returning to this step. */
+const startedAt = new WeakMap<AbortController, number>();
 
 export const applyPreset = (p: CalibrationProblem, name: PresetName): CalibrationProblem => ({
   ...p,
@@ -104,15 +115,18 @@ const ConvergenceChart = ({ progress }: { progress: FitProgress[] }) => {
 
 const RunStep = () => {
   const [problem, setProblem] = useAtom(problemAtom);
-  const model = useAtomValue(editorContentAtom);
-  const [progress, setProgress] = useAtom(progressAtom);
-  const [running, setRunning] = useAtom(runningAtom);
-  const setRuns = useSetAtom(runsAtom);
-  const setSelected = useSetAtom(selectedRunAtom);
-  const setStep = useSetAtom(stepAtom);
+  const progress = useAtomValue(progressAtom);
+  const running = useAtomValue(runningAtom);
+  const runFit = useSetAtom(runFitAtom);
+  const cancelFit = useSetAtom(cancelFitAtom);
   const [advanced, setAdvanced] = useState(false);
-  const [log, setLog] = useAtom(runLogAtom);
-  const say = (line: string) => setLog((l) => [...l, `${new Date().toLocaleTimeString()}  ${line}`]);
+  const log = useAtomValue(runLogAtom);
+  const suggestParameters = useSetAtom(suggestParametersAtom);
+  // Skipped the Parameters step: fill in the suggested parameters (as that step would) so Run is not a dead end.
+  useEffect(() => {
+    if (problem.parameters.length === 0) suggestParameters().catch(() => {}); // on failure the blocker line still says what to do
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const preset = matchPreset(problem);
   const nFit = problem.parameters.filter((p) => p.fit).length;
@@ -121,59 +135,22 @@ const RunStep = () => {
   const setOptions = (patch: Partial<FitOptions>) => setProblem((p) => ({ ...p, options: { ...p.options, ...patch } }));
 
   const run = async () => {
-    const controller = new AbortController();
-    setRunning(controller);
-    setProgress([]);
-    setLog([]);
-    // Progress can arrive hundreds of times a second; buffer it and flush a few times a second so React keeps up.
-    let buffer: FitProgress[] = [];
-    const flush = () => {
-      if (buffer.length) {
-        const b = buffer;
-        buffer = [];
-        setProgress((p) => [...p, ...b]);
-      }
-    };
-    const timer = setInterval(flush, 200);
     try {
-      const v = await nitroCall<{ ok: boolean; errors: string[]; warnings: string[] }>("calib.validate", { problem }, { model });
-      v.warnings.forEach((w) => say(`warning: ${w}`));
-      if (!v.ok) {
-        v.errors.forEach((e) => say(`error: ${e}`));
-        say("Not started: fix the errors above.");
-        return;
-      }
-      // Per-point standard deviations make weighted least squares the right objective (and the CIs honest);
-      // plain SSE would weight a 0.01-sd point the same as a 0.5-sd one.
-      const hasSd = problem.experiments.some((e) => Object.values(e.observables).some((o) => o.sd?.some((x) => x != null && x > 0)));
-      const fitProblem = hasSd && problem.objective === "sse" ? { ...problem, objective: "wlsq" as const } : problem;
-      if (fitProblem !== problem) {
-        setProblem(fitProblem);
-        say("Your data has standard deviations, so the fit uses weighted least squares (choose another objective under Advanced).");
-      }
-      say(`Started ${fitProblem.method}, ${nFit} parameters, objective ${fitProblem.objective}.`);
-      const result = await nitroCall<FitResult>("calib.fit", { problem: fitProblem }, { model, signal: controller.signal, onProgress: (p) => buffer.push(p as FitProgress) });
-      flush();
-      // Fast fits finish before the first progress tick; always end the chart on the final cost.
-      setProgress((p) => [...p, { iter: (p.at(-1)?.iter ?? 0) + 1, best: result.cost, evals: result.nEvals }]);
-      say(`${result.status}: ${result.message} (cost ${result.cost}, ${result.nEvals} evaluations, ${result.nFailures} failed simulations, ${result.runtimeSec.toFixed(1)} s)`);
-      let id = 0;
-      setRuns((runs) => {
-        id = runs.length; // id == index, so either reading of selectedRunAtom works
-        return [...runs, { id, problem: fitProblem, result }];
-      });
-      setSelected(id);
-      setStep("Results");
-    } catch (e) {
-      flush();
-      say(`Failed: ${(e as Error).message}`);
-    } finally {
-      clearInterval(timer);
-      setRunning(null);
+      await runFit();
+    } catch {
+      // the command already wrote why to the run log
     }
   };
 
   const last = progress.at(-1);
+  const [clock, setClock] = useState<{ run: AbortController; sec: number } | null>(null);
+  useEffect(() => {
+    if (!running) return;
+    if (!startedAt.has(running)) startedAt.set(running, Date.now());
+    const h = setInterval(() => setClock({ run: running, sec: Math.round((Date.now() - startedAt.get(running)!) / 1000) }), 1000);
+    return () => clearInterval(h);
+  }, [running]);
+  const elapsed = `${clock && clock.run === running ? clock.sec : 0} s`;
 
   return (
     <div className={styles.step}>
@@ -194,9 +171,11 @@ const RunStep = () => {
         {!preset && <span className={styles.dim}>custom settings</span>}
         <span className={styles.spacer} />
         <button className={buttonStyles.ghost} onClick={() => setAdvanced((a) => !a)} aria-expanded={advanced} title="Show or hide every optimizer setting">
+          <ChevronDownIcon className={styles.chevron} width="1em" height="1em" aria-hidden />
           {advanced ? "Hide advanced" : "Advanced"}
         </button>
       </div>
+      {preset && <div className={styles.dim}>{PRESET_HINT[preset]}</div>}
 
       {advanced && (
         <div className={styles.advanced}>
@@ -227,7 +206,7 @@ const RunStep = () => {
 
       <div className={styles.row}>
         {running ? (
-          <button className={buttonStyles.default} onClick={() => running.abort()} title="Stop the fit; the best result so far is kept">
+          <button className={buttonStyles.default} onClick={() => cancelFit()} title="Stop the fit; the best result so far is kept">
             Cancel
           </button>
         ) : (
@@ -236,11 +215,15 @@ const RunStep = () => {
           </button>
         )}
         <span className={styles.dim}>
-          {blocker ?? (running ? (last ? `iteration ${last.iter}${last.start !== undefined ? `, start ${last.start + 1}` : ""}, ${last.evals} evaluations, best cost ${last.best.toPrecision(4)}` : "running...") : `${nFit} parameters, ${problem.experiments.length} experiment(s)`)}
+          {blocker ?? (running ? (last ? `${elapsed} · iteration ${last.iter}${last.start !== undefined ? `, start ${last.start + 1}` : ""}, ${last.evals} evaluations, best cost ${last.best.toPrecision(4)}` : `${elapsed} · starting…`) : `${nFit} parameters, ${problem.experiments.length} experiment(s)`)}
         </span>
       </div>
 
-      <ConvergenceChart progress={progress} />
+      {progress.length || running ? (
+        <ConvergenceChart progress={progress} />
+      ) : (
+        <p className={styles.dim}>The best cost is plotted here as the fit runs; when it finishes, Results opens.</p>
+      )}
 
       {log.length > 0 && (
         <pre className={styles.log}>{log.join("\n")}</pre>

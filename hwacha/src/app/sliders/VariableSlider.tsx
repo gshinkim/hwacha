@@ -90,6 +90,12 @@ const VariableSlider = memo(
             />
           </div>
           <div className={styles.trackRow}>
+            <label className={styles.srOnly} htmlFor={`${variable.name}-min`}>
+              {name} slider minimum
+            </label>
+            <label className={styles.srOnly} htmlFor={`${variable.name}-max`}>
+              {name} slider maximum
+            </label>
             <NumberBox
               className={styles.rangeBox}
               name={`${variable.name}-min`}
@@ -97,7 +103,10 @@ const VariableSlider = memo(
               onChange={(min) =>
                 onStateChange(variable, { ...sliderState, min })
               }
-              validator={(v) => v < sliderState.max}
+              validator={(v) =>
+                v < sliderState.max ||
+                `Must be below the maximum (${fmt(sliderState.max)})`
+              }
               disabled={disabled}
             />
             <div className={styles.track} onPointerUp={commit} onKeyUp={commit}>
@@ -108,6 +117,7 @@ const VariableSlider = memo(
                 value={sliderState.value}
                 onChange={(v) => onValueChange(variable, v, sliderState)}
                 disabled={disabled}
+                aria-label={variable.name}
               />
             </div>
             <NumberBox
@@ -117,7 +127,10 @@ const VariableSlider = memo(
               onChange={(max) =>
                 onStateChange(variable, { ...sliderState, max })
               }
-              validator={(v) => v > sliderState.min}
+              validator={(v) =>
+                v > sliderState.min ||
+                `Must be above the minimum (${fmt(sliderState.min)})`
+              }
               disabled={disabled}
             />
           </div>

@@ -25,4 +25,16 @@ for bad in ["../x.py", "/etc/passwd", ".hidden.py", "a/b.py", ""]:
 assert S.project_dir({"project": "../../etc"}).startswith(os.environ["HWACHA_PROJECTS"])
 S.delete(c, {**P, "name": "fit.py"})
 assert "fit.py" not in {f["name"] for f in S.files(c, P)["files"]}
+# deleting a project removes its whole folder, and nothing outside the projects directory
+root = os.environ["HWACHA_PROJECTS"]
+outside = pathlib.Path(root).parent / "keep_me"; outside.mkdir(exist_ok=True)
+os.symlink(outside, os.path.join(root, "link"))
+assert S.delete_project(c, P) == {"deleted": "7", "existed": True} and not os.path.exists(os.path.join(root, "7"))
+assert S.delete_project(c, P)["existed"] is False
+for bad in [{"project": ""}, {"project": "link"}]:
+    try: S.delete_project(c, bad); raise SystemExit(f"accepted {bad!r}")
+    except ValueError: pass
+assert outside.is_dir()
+S.delete_project(c, {"project": "../.."})  # sanitised to a child name; the parent survives
+assert os.path.isdir(root) and outside.is_dir()
 print("script files OK")

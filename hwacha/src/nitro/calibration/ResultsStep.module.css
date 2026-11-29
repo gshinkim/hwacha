@@ -72,14 +72,15 @@
 .mono { font-family: monospace; }
 
 .banner {
+  --tone: var(--color-info);
   padding: var(--spacing-2) var(--spacing-3);
   border-radius: var(--border-radius);
-  border-left: 3px solid var(--color-info);
-  background: var(--color-layer2-bg);
+  border: 1px solid color-mix(in oklch, var(--tone) 50%, transparent);
+  background: color-mix(in oklch, var(--tone) var(--opacity-translucent), var(--color-layer2-bg));
 }
-.banner.converged { border-left-color: var(--color-success); }
-.banner.maxiter, .banner.cancelled { border-left-color: var(--color-warning); }
-.banner.failed { border-left-color: var(--color-error); }
+.banner.converged { --tone: var(--color-success); }
+.banner.maxiter, .banner.cancelled { --tone: var(--color-warning); }
+.banner.failed { --tone: var(--color-error); }
 
 .badge {
   font-size: 10px;

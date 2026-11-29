@@ -32,8 +32,10 @@ Each tool sends one `bridge.call` to the engine at `ws://127.0.0.1:47137` (see "
 - If the engine is not running, the tool returns an error that tells the user to open Hwacha.app.
 - If the engine is running but no window is connected, the error says "The Hwacha app is not open".
 - If the window closes or reloads during a call, the call fails with a message that says so.
+- The desktop app requests background execution for its web view so MCP calls can be served while the Mac is awake. WebKit and macOS control scheduling. If a call times out while the window is covered, hidden, or minimized, or the screen is locked, unlock the screen if needed and bring Hwacha to the front.
 - When the client sends `_meta.progressToken`, the app's progress reports come back as `notifications/progress`.
-- `app_projects_delete` needs `confirm: true`. The server refuses it without that, before the call reaches the app. Ask the user first.
+- Permanent removals need `confirm: true`: `app_projects_delete`, `app_scripts_delete`, and `app_calibrate_data` with `remove: true`. The server refuses them without that, before the call reaches the app. Ask the user first. The app checks the id or name exists and names the valid ones when it does not.
+- Reversible changes need no confirm. `app_model_undo` is Cmd+Z in the model editor: it reverses `app_model_set`, `app_pathway_apply` and `app_calibrate_apply`. `app_sliders_reset` undoes `app_sliders_set`. `app_pathway_discard` drops a staged pathway edit. `app_projects_close` closes the project without deleting it.
 - `app_scripts_run` runs Python in the user's Scripts tab. The user sees the code and its output in the window.
 - MCP `notifications/cancelled` stops the wait. The action may still finish in the app.
 
@@ -43,12 +45,14 @@ Each tool sends one `bridge.call` to the engine at `ws://127.0.0.1:47137` (see "
 |---|---|---|
 | `app_status` | none | Report what the open Hwacha window shows: active project {id,name} or null, project tab, results tab, left panel, theme. Call this first to check the app is open. |
 | `app_projects_list` | none | List the projects saved in the Hwacha app (id, name, last updated). |
-| `app_projects_create` | `name?`, `antimony?`, `example?`, `biomodelsId?`, `simulate?` | Creates a project in the open Hwacha app and opens it, like File > New. Give at most one of antimony, example or biomodelsId. Returns {id,name}. |
+| `app_projects_create` | `name?`, `antimony?`, `sbml?`, `example?`, `biomodelsId?`, `simulate?` | Creates a project in the open Hwacha app and opens it, like File > New (or File > Import File for `sbml`). Give at most one of antimony, sbml, example or biomodelsId. Returns {id,name}. |
 | `app_projects_open` | `id?`, `name?` | Open an existing project by id or name, like picking it in the project list. |
 | `app_projects_rename` | `name` | Rename the active project. |
 | `app_projects_delete` | `id`, `confirm` | Permanently delete a project. Destructive: only call after the user said yes, and pass confirm:true. |
+| `app_projects_close` | none | Close the active project, like File > Close Project. It is saved first; nothing is deleted. |
 | `app_model_get` | none | Return the Antimony text in the app's model editor. |
 | `app_model_set` | `antimony` | Replace the model editor text (undoable in the editor). Returns {ok, errors?} with compile errors if any. |
+| `app_model_undo` | `redo?` | Undo (or redo) the last change in the model editor, like Cmd+Z: model_set, pathway and calibration apply, sliders copy to model, script proposal apply, typing. Returns the new Antimony and {ok, errors?}, or an error when there is nothing to undo. |
 | `app_examples_list` | none | List the built-in example models. |
 | `app_examples_load` | `name` | Load a built-in example model into the editor, like Examples > <name>. |
 | `app_biomodels_search` | `query` | Search BioModels from the app. Returns [{id,name}]. |
@@ -58,18 +62,24 @@ Each tool sends one `bridge.call` to the engine at `ws://127.0.0.1:47137` (see "
 | `app_sim_steady_state` | none | Compute the steady state in the app (Steady State tab): concentrations, eigenvalues, control coefficients, elasticities, Jacobian. |
 | `app_sim_scan` | `parameter`, `start`, `end`, `points`, `log?`, `mode`, `measure?` | Run a parameter scan in the app's Parameter Scan panel and plot it. Returns columns and rows. |
 | `app_sliders_set` | `values` | Move sliders to values and re-simulate, like dragging them. |
-| `app_sliders_copy_to_model` | none | Write the current slider values into the model text, like Copy to model. |
+| `app_sliders_reset` | `ids?` | Put sliders (default: all) back to their model values and re-simulate, like a slider's reset or Reset every slider. |
+| `app_sliders_copy_to_model` | none | Write the current slider values into the model text, like Copy to model (undoable). Returns the Antimony and {ok, errors?}. |
 | `app_calibrate_import` | `csv`, `name?` | Import experimental data into Calibrate > Data. Returns the experiment and suggested mapping. |
-| `app_calibrate_parameters` | `parameters?` | Read or change which parameters are fitted and their bounds/scale in Calibrate. |
+| `app_calibrate_data` | `id?`, `mapping?`, `conditions?`, `exclude?`, `missing?`, `undo?`, `rename?`, `remove?`, `confirm?` | No arguments: list the experiments in Calibrate > Data with their column mapping, conditions and transforms. `id` + `mapping` ({column: target or null}), `conditions` ({"init([S1])": 5}, null removes one), `exclude` (row numbers), `missing` (`keepGaps` / `dropMissingRows`), `undo: true` (last transform) or `rename`: edit it, all or nothing. `id` + `remove: true` + `confirm: true`: remove the experiment, like Remove experiment. |
+| `app_calibrate_parameters` | `parameters?`, `reset?` | Read or change which parameters are fitted and their value/bounds/scale in Calibrate. `reset: true` is Reset to suggested. |
 | `app_calibrate_run` | `preset?`, `method?`, `objective?` | Run a calibration in the app (shown in Calibrate > Results). Long: raise timeoutSec for Thorough/Ultra. Returns the fit result (estimates, CIs, cost, AIC/BIC). |
 | `app_calibrate_apply` | `run?` | Write fitted estimates into the model, like Apply to model. Only when the user asked for it. |
-| `app_validate_run` | `tools?`, `csv?` | Run model validation tools in the Validate tab. Returns one report per tool. |
+| `app_calibrate_export` | `kind`, `run?` | Export a calibration run like the Results step's buttons: `json`, `trajectories` (CSV) or `script` (Python). Returns {filename, text}. |
+| `app_validate_run` | `tools?`, `csv?` | Run model validation tools in the Validate tab, with its progress line and Cancel button. Returns one report per tool; nothing is stored if the project is switched meanwhile. |
 | `app_pathway_graph` | none | Return the pathway graph (species, reactions, edges) shown in the Pathway tab. |
-| `app_pathway_edit` | `ops` | Stage model edits in the Pathway tab; returns the diff and validation. Nothing changes until app_pathway_apply. |
-| `app_pathway_apply` | none | Apply the pending Pathway edit to the model, like pressing Apply. |
+| `app_pathway_edit` | `ops` | Stage model edits in the Pathway tab; returns the diff and validation. Nothing changes until app_pathway_apply. Ops: addSpecies, removeSpecies (`cascade: true` also removes its reactions), renameSpecies, addReaction, removeReaction, setRateLaw, setValue, annotate, unannotate, setLayout (fields in the tool schema). |
+| `app_pathway_apply` | none | Apply the pending Pathway edit to the model, like pressing Apply. Undo with app_model_undo. |
+| `app_pathway_discard` | none | Drop the pending Pathway edit, like Discard. |
 | `app_scripts_list` | none | List the project's Python scripts. |
 | `app_scripts_save` | `name`, `code` | Save a Python script in the Scripts tab. |
-| `app_scripts_run` | `name?`, `code?` | Run a saved script (name) or code in the Scripts tab; the user sees the output. Returns exitCode and output (at most 20k chars). |
+| `app_scripts_delete` | `name`, `confirm` | Permanently delete a file (script or output) from the project folder, like the file list's Delete. |
+| `app_scripts_proposal` | `decision` | Apply or discard the model a script proposed (`apply_model()`), like the Scripts tab's Apply / Discard. Apply only when the user asked. |
+| `app_scripts_run` | `name?`, `code?` | Run a saved script (name) or code in the Scripts tab; the user sees the output. Returns exitCode and output (at most 20k chars). A model the script proposes comes back as `proposedAntimony`; it waits for the user's Apply or Discard (or `app_scripts_proposal`). The Scripts tab's Stop button stops an AI run too. |
 | `app_scripts_read` | `name` | Read a script file or an image it produced. |
 | `app_export` | `kind` | Export the active project's model or results. Returns filename plus text or base64. |
 
@@ -98,7 +108,7 @@ From the calibration spec (section 19), these are not exposed yet: `inspect_data
 
 ## Safety
 
-- No shell tool. `script.*` (runs Python) and `ai.*` (spawns agent CLIs) are not exposed.
+- No shell tool. MCP excludes `script.*` and the entire `ai.*` prefix. Use the app's Chat panel for assistant turns, Skill routing, runtime inspection, router tests, and Max Effort.
 - File reads and writes are limited to `--root` (default: the current directory). Paths that resolve outside it are refused, including `..` and symlinks.
 - Model edits (`propose_parameter_update`, `pathway_edit`) return proposals. They never change the loaded model. A file is written only when the call passes `write: true`, and only under the root.
 

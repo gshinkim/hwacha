@@ -1,5 +1,3 @@
-// TODO: fix having <=1 number of values causing an error
-// TODO: make sure your min can't be more than max (and add validators for the rest of the stuff)
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 
 import styles from "./simulation.module.css";
@@ -131,16 +129,31 @@ const ParameterScanPanel = ({ visible }: ParameterScanPanelProps) => {
                 name="Min"
                 value={parameterScanOptions.min}
                 onChange={handleChangeFor("min")}
+                validator={(v) =>
+                  v >= parameterScanOptions.max
+                    ? `Min must be below Max (${parameterScanOptions.max})`
+                    : parameterScanOptions.useLogarithmicDistribution && v <= 0
+                      ? "Min must be above 0 on a log scale"
+                      : true
+                }
               />
               <NumericProperty
                 name="Max"
                 value={parameterScanOptions.max}
                 onChange={handleChangeFor("max")}
+                validator={(v) =>
+                  v > parameterScanOptions.min ||
+                  `Max must be above Min (${parameterScanOptions.min})`
+                }
               />
               <NumericProperty
                 name="Number of Values"
                 value={parameterScanOptions.numberOfValues}
                 onChange={handleChangeFor("numberOfValues")}
+                validator={(v) =>
+                  (Number.isInteger(v) && v >= 2 && v <= 1000) ||
+                  "Use a whole number, 2 to 1000 values"
+                }
               />
               <BooleanProperty
                 asideMode

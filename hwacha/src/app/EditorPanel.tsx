@@ -12,7 +12,6 @@ import {
   type EditorActionsDispatcher,
 } from "@/globals/editorActions";
 import {
-  addVariablePresetToModel,
   createLoadPresetCommandHandler,
   createLoadPresetProvider,
 } from "@/features/editor/presetComments";
@@ -52,11 +51,14 @@ const EditorPanel = () => {
   const areAnnotationsEnabledRef = useRef(false);
 
   const canWarnChangedRef = useRef(true); // used for debouncing the warning when a variable with a slider on changes
+  // true while the model-text writer edits the editor: it loads the text itself, so this change must not load it again
+  const writerEditRef = useRef(false);
   const onEditorChangeRef = useRef<() => Promise<void>>(async () => {});
   onEditorChangeRef.current = async () => {
     if (!editorRef.current) return;
 
     queueSemanticCheck();
+    if (writerEditRef.current) return;
 
     const result = await updateEditorContent({
       content: editorRef.current.getValue(),
@@ -131,7 +133,7 @@ const EditorPanel = () => {
         name: string,
         preset: Record<string, number>,
       ) => {
-        loadPresetAndSimulate(preset);
+        void loadPresetAndSimulate(preset);
         toast({
           type: "success",
           title: `Loaded ${name}`,
@@ -152,34 +154,43 @@ const EditorPanel = () => {
       );
 
       editorRef.current = editor;
+      // Monaco paints on the next animation frame, and WKWebView pauses those while the window is hidden or
+      // inactive, so a project reopened from the app bridge stayed blank. Paint the first frame now.
+      editor.render();
 
       // dispatcher setup
 
       const dispatcher: EditorActionsDispatcher = {
-        addPresetAsComment: (name, presets) => {
-          const [newContent, { line, column }] = addVariablePresetToModel(
-            editor.getValue(),
-            name,
-            presets,
-          );
-
-          editor.setValue(newContent);
-          editor.revealPositionInCenter({
-            lineNumber: line + 1,
-            column: 1,
-          });
+        select: (line, column) => {
+          editor.revealPositionInCenter({ lineNumber: line, column: 1 });
           editor.focus();
           editor.setSelection({
-            startLineNumber: line + 1,
-            endLineNumber: line + 1,
-            startColumn: column + 1,
+            startLineNumber: line,
+            endLineNumber: line,
+            startColumn: column,
             endColumn: 9999, // select the rest of the line
           });
         },
         setText: (text) => {
-          editor.pushUndoStop();
-          editor.executeEdits("bridge", [{ range: editor.getModel()!.getFullModelRange(), text }]);
-          editor.pushUndoStop();
+          writerEditRef.current = true;
+          try {
+            editor.pushUndoStop();
+            editor.executeEdits("writer", [{ range: editor.getModel()!.getFullModelRange(), text }]);
+            editor.pushUndoStop();
+          } finally {
+            writerEditRef.current = false;
+          }
+        },
+        undo: (redo) => {
+          const before = editor.getValue();
+          writerEditRef.current = true;
+          try {
+            editor.trigger("writer", redo ? "redo" : "undo", null);
+          } finally {
+            writerEditRef.current = false;
+          }
+          const after = editor.getValue();
+          return after === before ? null : after;
         },
       };
 

@@ -19,7 +19,7 @@ export const appendCapped = (lines: Line[], add: Line[], max = MAX_CONSOLE_LINES
   return all.length <= max ? all : [TRUNCATED, ...all.slice(all.length - max + 1)];
 };
 
-/** publish() table -> Results panel time course; first column is the x axis. null (NaN/Inf) stays a gap. */
+/** publish() table -\> Results panel time course; first column is the x axis. null (NaN/Inf) stays a gap. */
 export const toTimeCourse = ({ columns, rows }: NonNullable<ScriptResult["publish"]>): TimeCourseResult => ({
   type: "timeCourse",
   columns: columns.map((title, i) => ({ title, values: rows.map((r) => r[i] ?? NaN) })),

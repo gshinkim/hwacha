@@ -34,7 +34,25 @@ export interface ChatResult {
   provider: ProviderId;
   session?: string;
   cancelled?: boolean;
+  skills: RouterResult;
 }
+
+export interface RouterResult {
+  auto: [string, number][];
+  hint: [string, number][];
+  ms: number;
+  error?: string;
+}
+
+export interface AssistantRuntime {
+  skills: { name: string; description: string }[];
+  agent: string;
+  layla: { ready: boolean; home: string; missing: string[]; script: string };
+}
+
+export type RouterTestResult =
+  | { ok: true; ms: number; p: Record<string, number> }
+  | { ok: false; error: string };
 
 export interface ApiKeys {
   anthropic?: string | null;

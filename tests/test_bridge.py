@@ -90,6 +90,18 @@ try:
     assert "Antimony error at line 1" in tool(8, "app_model_set", {"antimony": "x"}, ok=False)
     assert "confirm:true" in tool(9, "app_projects_delete", {"id": "p1"}, ok=False)  # refused before reaching the app
     assert tool(10, "app_projects_delete", {"id": "p1", "confirm": True})["args"] == {"id": "p1", "confirm": True}
+    # every irreversible removal is refused before it reaches the app unless confirm:true; reversible ones pass through
+    for name, args in [("app_scripts_delete", {"name": "a.py"}), ("app_calibrate_data", {"id": "exp1", "remove": True})]:
+        assert "confirm:true" in tool(20, name, args, ok=False), name
+        assert tool(21, name, {**args, "confirm": True})["args"] == {**args, "confirm": True}, name
+    assert tool(22, "app_calibrate_data", {"id": "exp1", "mapping": {"S1_obs": None}})["action"] == "calibrate.data"
+    for name, action in [("app_projects_close", "projects.close"), ("app_model_undo", "model.undo"),
+                         ("app_sliders_reset", "sliders.reset"), ("app_pathway_discard", "pathway.discard"),
+                         ("app_scripts_proposal", "scripts.proposal"), ("app_calibrate_export", "calibrate.export")]:
+        assert tool(23, name)["action"] == action, name
+    assert set(names["app_calibrate_data"]["inputSchema"]["properties"]) >= {"id", "mapping", "conditions", "remove", "confirm",
+                                                                         "exclude", "missing", "undo", "rename"}
+    assert "reset" in names["app_calibrate_parameters"]["inputSchema"]["properties"]
 
     t0 = time.time()
     err = tool(11, "app_sim_time_course", {"end": 10, "timeoutSec": 1}, ok=False)

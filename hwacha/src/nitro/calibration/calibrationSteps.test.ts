@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyPreset, matchPreset, OBJECTIVES, PRESETS } from "./RunStep";
 import { editParam, rowIssues } from "./ParamsStep";
+import { stepDone } from "./CalibrationWorkspace";
 import type { CalibrationProblem, FitParameter } from "./types";
 
 const base: CalibrationProblem = {
@@ -38,5 +39,17 @@ describe("ParamsStep rows", () => {
     expect(editParam(k1, { value: 2 }).boundSource).toBe("heuristic");
     expect(editParam(k1, { fit: false }).boundSource).toBe("heuristic");
     expect(editParam(k1, { upper: 5 }).boundSource).toBe("user");
+  });
+});
+
+describe("Calibration step marks", () => {
+  it("marks a step done once what it produces exists, never Results", () => {
+    const empty = { datasets: [], fitted: 0, runs: [] };
+    for (const step of ["Data", "Parameters", "Run", "Results"] as const) expect(stepDone(step, empty)).toBe(false);
+    const full = { datasets: [{}], fitted: 2, runs: [{}] };
+    expect(stepDone("Data", full)).toBe(true);
+    expect(stepDone("Parameters", full)).toBe(true);
+    expect(stepDone("Run", full)).toBe(true);
+    expect(stepDone("Results", full)).toBe(false);
   });
 });

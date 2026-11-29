@@ -1,23 +1,12 @@
-import { useProjectActions } from "@/globals/project";
 import styles from "./NoActiveProjectPanel.module.css";
-import buttonStyles from "@/components/Button.module.css";
 
-import PlusIcon from "@/assets/icons/PlusIcon.svg?react";
-
+// With no project open the start screen (My Projects) is always in the centre pane and owns
+// the one "New Project" button; side panels only point at it instead of repeating it.
 const NoActiveProjectPanel = () => {
-  const { createNewProject, projectActionStatus } = useProjectActions();
-
   return (
     <div className={styles.panel}>
       <p className={styles.text}>No project open.</p>
-      <button
-        className={buttonStyles.primary}
-        onClick={() => createNewProject()}
-        disabled={projectActionStatus !== null}
-      >
-        <PlusIcon aria-hidden width="1em" height="1em" />
-        New Project
-      </button>
+      <p className={styles.text}>Open or create one under My Projects.</p>
     </div>
   );
 };

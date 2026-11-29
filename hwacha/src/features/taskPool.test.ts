@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { SocketTaskPool } from "./taskPool";
 
-/** Minimal WebSocket stand-in: first socket fails (engine not up yet), later ones open and echo {id, data}. */
+/** Minimal WebSocket stand-in: first socket fails (engine not up yet), later ones open and echo `{id, data}`. */
 class FakeSocket extends EventTarget {
   static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
   static made = 0;
@@ -15,7 +15,7 @@ class FakeSocket extends EventTarget {
     });
   }
   send(raw: string) {
-    const { id } = JSON.parse(raw);
+    const { id } = JSON.parse(raw) as { id: number };
     setTimeout(() => this.dispatchEvent(Object.assign(new Event("message"), { data: JSON.stringify({ id, data: "ran" }) })));
   }
   close() { this.readyState = FakeSocket.CLOSED; }

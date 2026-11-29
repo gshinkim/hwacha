@@ -16,7 +16,6 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 import roadrunner_nitro as rn
-import tellurium_nitro as te
 
 # bqbiol qualifier -> every Antimony keyword that means it (first is what we write)
 QUALIFIERS = {
@@ -415,10 +414,12 @@ class _SubCtx:
 
     def model(self):
         if self._rr is None:
-            self._rr = te.loada(self.source)
+            self._rr = self.fresh_model()
         return self._rr
 
     def fresh_model(self):
+        import tellurium_nitro as te
+
         return te.loada(self.source)
 
     def progress(self, data):
@@ -434,6 +435,8 @@ def validate(antimony, ctx=None):
                                     "findings": findings, "limitations": limitations,
                                     "runtimeSec": round(time.time() - t0, 4)}
     try:
+        import tellurium_nitro as te
+
         st = structure(antimony)
         rr = te.loada(antimony)
     except Exception as e:

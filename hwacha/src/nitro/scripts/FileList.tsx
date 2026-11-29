@@ -5,6 +5,7 @@ import IconButton from "@/components/IconButton";
 import PlusIcon from "@/assets/icons/PlusIcon.svg?react";
 import ResetIcon from "@/assets/icons/ResetIcon.svg?react";
 import TrashIcon from "@/assets/icons/TrashIcon.svg?react";
+import buttonStyles from "@/components/Button.module.css";
 import styles from "./ScriptWorkspace.module.css";
 
 export interface FileEntry { name: string; size: number; modified: number; kind: "script" | "output" }
@@ -35,9 +36,9 @@ const FileList = ({ files, dir, active, onOpen, onDelete, onNew, onRefresh }: Pr
           <div key={f.name} className={clsx(styles.fileRow, f.name === active && styles.fileActive)}>
             {confirm === f.name ? (
               <span className={styles.fileConfirm}>
-                Delete?{" "}
-                <button title={`Delete ${f.name} permanently`} onClick={() => { setConfirm(null); onDelete(f); }}>Delete</button>
-                <button title="Keep the file" onClick={() => setConfirm(null)}>Keep</button>
+                Delete {f.name}?
+                <button className={buttonStyles.default} title="Keep the file" autoFocus onClick={() => setConfirm(null)}>Keep</button>
+                <button className={buttonStyles.default} title={`Delete ${f.name} permanently`} onClick={() => { setConfirm(null); onDelete(f); }}>Delete</button>
               </span>
             ) : (
               <>

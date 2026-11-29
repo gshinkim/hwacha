@@ -9,8 +9,17 @@
 }
 
 .item-fail {
-  color: var(--color-layer1-fg-dim);
+  color: var(--color-error);
+  font-weight: 600;
   background-color: var(--color-layer3-bg);
+  min-width: 0;
+}
+
+.fail-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 60ch;
 }
 
 .error-icon {

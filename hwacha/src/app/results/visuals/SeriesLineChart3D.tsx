@@ -27,6 +27,16 @@ import { useChartColors } from "./chartColors";
 // just make them hover to see what the value is
 const MAX_TITLES_TO_SHOW = 12;
 
+// echarts-gl has no "orthogonal" projection (it wants "orthographic"), so the chart has always rendered
+// in perspective at the default camera distance (200) and orthographicSize does nothing. The camera's
+// field of view is vertical, so in a pane taller than wide the box and axis labels spill off the sides:
+// back the camera off in proportion to keep the same horizontal framing.
+const BASE_DISTANCE = 200;
+const distanceFor = (el: HTMLElement | null) =>
+  el && el.clientWidth > 0
+    ? BASE_DISTANCE * Math.max(1, el.clientHeight / el.clientWidth)
+    : BASE_DISTANCE;
+
 export interface SeriesLineChart3DProps {
   result: SimulationResult;
 }
@@ -48,6 +58,10 @@ const SeriesLineChart3D = ({ result }: SeriesLineChart3DProps) => {
     const updateSize = () => {
       if (containerRef.current && chartRef.current) {
         chartRef.current.resize();
+        // keep the box and its axis labels inside a tall, narrow pane
+        chartRef.current.setOption({
+          grid3D: { viewControl: { distance: distanceFor(containerRef.current) } },
+        });
       }
     };
 
@@ -181,6 +195,8 @@ const SeriesLineChart3D = ({ result }: SeriesLineChart3DProps) => {
             projection: "orthogonal",
         rotateMouseButton: "left", panMouseButton: "right", // right-drag moves the view (pan), left-drag rotates
             orthographicSize: 230,
+            distance: distanceFor(containerRef.current),
+            maxDistance: 1000, // default cap is 400, too close for a very tall pane
           },
         },
         series: series,

@@ -1,4 +1,22 @@
 /** Pure part of the app bridge (docs/CONTRACTS.md, "App bridge"): argument checks, row capping, dispatch. */
+import catalogue from "../../../../server/app_actions.json";
+import type { Method, Objective } from "@/nitro/calibration/types";
+import type { PresetName } from "@/nitro/calibration/RunStep";
+
+/** The static action catalogue (server/app_actions.json): server/mcp_server.py builds the app_* tools from it. */
+export const CATALOGUE = catalogue;
+const enumOf = <T extends string = string>(name: keyof typeof catalogue.defs) => (catalogue.defs[name] as { enum: string[] }).enum as T[];
+/** Allowed values the bridge checks, the same lists the MCP tool schemas advertise. */
+export const ENUMS = {
+  projectTabs: enumOf("projectTabs"),
+  resultsTabs: enumOf("resultsTabs"),
+  methods: enumOf<Method>("methods"),
+  objectives: enumOf<Objective>("objectives"),
+  presets: enumOf<PresetName>("presets"),
+  simModes: enumOf<"timeCourse" | "steadyState">("simModes"),
+  exportKinds: enumOf<"sbml" | "antimony" | "python" | "sedml" | "omex" | "csv">("exportKinds"),
+};
+export const EXPORT_EXT: Record<(typeof ENUMS.exportKinds)[number], string> = { sbml: "xml", python: "py", sedml: "sedml", omex: "omex", antimony: "ant", csv: "csv" };
 
 export type Args = Record<string, unknown>;
 export type Handler = (args: Args, progress: (p: Record<string, unknown>) => void, signal: AbortSignal) => Promise<unknown>;
@@ -46,10 +64,10 @@ export const arg = {
   },
 };
 
-/** projects.delete is irreversible: refuse unless the caller passed confirm:true. */
-export const deleteArgs = (a: Args) => {
-  const id = arg.str(a, "id", true)!;
-  if (a.confirm !== true) fail("Refusing to delete: pass confirm:true to delete this project. It cannot be undone.");
+/** Irreversible removals (projects.delete, scripts.delete, calibrate.data remove): refuse unless the caller passed confirm:true. */
+export const deleteArgs = (a: Args, key = "id", what = "this project") => {
+  const id = arg.str(a, key, true)!;
+  if (a.confirm !== true) fail(`Refusing to delete: pass confirm:true to delete ${what}. It cannot be undone.`);
   return id;
 };
 
@@ -61,7 +79,7 @@ export const capRows = <T>(rows: T[], max = MAX_ROWS): { rows: T[]; downsampled?
   return { rows: out, downsampled: `${rows.length} rows downsampled to ${max} evenly spaced rows` };
 };
 
-/** Run one pushed action. Unknown actions and every thrown error become {ok:false, error}. */
+/** Run one pushed action. Unknown actions and every thrown error become `{ok:false, error}`. */
 export const dispatch = async (
   handlers: Record<string, Handler>,
   action: string,

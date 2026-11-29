@@ -1,4 +1,4 @@
-/** Desktop-Iridium exports (server/features/export.py) and @simulate recording. */
+/** Desktop-Iridium exports (server/features/export.py) and `@simulate` recording. */
 import { nitroCall } from "@/nitro/engine";
 import { promptDownloadString, promptDownloadUrl } from "@/features/download";
 import type { EditableTimeCourseParameters } from "@/globals/settings";
@@ -33,8 +33,8 @@ const EXT: Record<ExportKind, string> = {
   omex: "omex",
 };
 
-/** Asks the engine for the export and downloads it as `<base>.<ext>`. */
-export const exportModel = async (
+/** The engine's export of `model` as text (omex: base64), named `<base>.<ext>`; the Export menu and the app bridge. */
+export const fetchExport = async (
   kind: ExportKind,
   model: string,
   base: string,
@@ -43,7 +43,18 @@ export const exportModel = async (
   const out = await nitroCall<Record<string, string>>(`export.${kind}`, tc, {
     model,
   });
-  const name = `${base}.${EXT[kind]}`;
+  return { filename: `${base}.${EXT[kind]}`, data: out[kind] };
+};
+
+/** Asks the engine for the export and downloads it as `<base>.<ext>`. */
+export const exportModel = async (
+  kind: ExportKind,
+  model: string,
+  base: string,
+  tc: EditableTimeCourseParameters,
+) => {
+  const { filename: name, data } = await fetchExport(kind, model, base, tc);
+  const out = { [kind]: data };
   if (kind !== "omex") return promptDownloadString(name, out[kind], EXT[kind]);
   const bytes = Uint8Array.from(atob(out.omex), (c) => c.charCodeAt(0));
   const url = URL.createObjectURL(

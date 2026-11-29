@@ -16,8 +16,9 @@ export const EditorPanel = () => {
 
   useEffect(() => {
     const dispatcher: EditorActionsDispatcher = {
-      addPresetAsComment: () => undefined,
       setText: () => undefined,
+      undo: () => null,
+      select: () => undefined,
     };
 
     setEditorActionsDispatcher(dispatcher);

@@ -26,7 +26,11 @@ import { promptDownloadString, promptDownloadUrl } from "@/features/download";
 const WIDTH = 800;
 const HEIGHT = 800;
 
-const DownloadPlotButton = () => {
+/** Icon-only by default; with `label` it renders as a full-size labelled button (the whole row is the target). */
+const DownloadPlotButton = ({
+  label,
+  className,
+}: { label?: string; className?: string } = {}) => {
   const result = useAtomValue(simulationResultAtom);
   const variableSettingss = useAtomValue(variableSettingssAtom);
   const palette = useAtomValue(paletteAtom);
@@ -142,9 +146,16 @@ const DownloadPlotButton = () => {
   return (
     <DropdownMenuRoot>
       <DropdownMenuTrigger>
-        <IconButton label="Download">
-          <DownloadIcon width="1em" height="1em" />
-        </IconButton>
+        {label ? (
+          <button className={className}>
+            <DownloadIcon width="1em" height="1em" aria-hidden />
+            {label}
+          </button>
+        ) : (
+          <IconButton label="Download">
+            <DownloadIcon width="1em" height="1em" />
+          </IconButton>
+        )}
       </DropdownMenuTrigger>
 
       <DropdownMenuContent>

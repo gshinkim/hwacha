@@ -1,6 +1,8 @@
 .dialog {
-  height: 60%;
-  aspect-ratio: 1 / 0.85;
+  /* size to the few settings there are; a fixed 60% height left a mostly empty box */
+  width: min(32rem, 90vw);
+  max-height: 80vh;
+  overflow-y: auto;
 }
 
 .panel-container {

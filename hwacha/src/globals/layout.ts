@@ -7,7 +7,7 @@ export type LeftPanel = (typeof ALL_LEFT_PANELS)[number];
 /** "Results" or the name of a workspace in src/nitro/workspaces/registry.tsx. */
 export type RightPanel = string;
 
-export type VeryRightPanel = "Plot Settings" | "Overlays" | "Chat";
+export type VeryRightPanel = "Plot Settings" | "Overlays";
 
 export type BottomPanel = "Sliders";
 
@@ -17,7 +17,6 @@ export const ALL_LEFT_PANELS = [
   "Parameter Scan",
   "History",
   "Examples",
-  "Chat",
 ];
 
 const DEFAULT_LEFT_PANEL: LeftPanel | null = "Time Course"; // Iridium opens on the time-course form
@@ -60,8 +59,6 @@ export const availableLeftPanelsAtom: Atom<LeftPanel[]> = atom((get) => {
     available.push("Examples");
   }
 
-  available.push("Chat");
-
   return available;
 });
 
@@ -81,9 +78,7 @@ export const currentBottomPanelAtom = atom<BottomPanel | null>("Sliders"); // sl
 export const currentVeryRightPanelAtom = atom(
   (get) => get(_currentVeryRightPanelAtom),
   (get, set, panel: VeryRightPanel | null) => {
-    if (panel === "Chat" || (panel === null && get(_currentVeryRightPanelAtom) === "Chat")) {
-      // the assistant docks beside everything; it never hides the analysis form
-    } else if (panel === null) {
+    if (panel === null) {
       // restore the left panel when closing
       set(_currentLeftPanelAtom, get(_lastLeftPanelAtom));
     } else {

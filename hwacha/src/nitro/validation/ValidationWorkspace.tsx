@@ -3,7 +3,7 @@
  * and shows each Report as a verdict row that expands to its findings and evidence.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { atom, useAtom, useAtomValue } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import clsx from "clsx";
 import * as monaco from "monaco-editor";
 import IconButton from "@/components/IconButton";
@@ -16,10 +16,20 @@ import WarningIcon from "@/assets/icons/WarningIcon.svg?react";
 import InfoIcon from "@/assets/icons/InfoIcon.svg?react";
 import SuccessIcon from "@/assets/icons/SuccessIcon.svg?react";
 import ChevronDownIcon from "@/assets/icons/ChevronDownIcon.svg?react";
-import { editorContentAtom } from "@/globals/model";
 import { nitroCall } from "@/nitro/engine";
 import { locate, parseData, type Finding, type Report, type ValData, type ValTool } from "./logic";
+import { reportsAtom, runValidationAtom, untickedToolsAtom, validationCsvAtom, stopValidationAtom, validationErrorAtom, validationProgressAtom } from "./commands";
+import { problemAtom } from "@/nitro/calibration/state";
+import type { Experiment } from "@/nitro/calibration/types";
 import styles from "./ValidationWorkspace.module.css";
+
+/** A Calibrate experiment as the wide CSV the Data box takes (time, one column per observable, X_sd columns). */
+export const experimentCsv = (e: Experiment) => {
+  const obs = Object.values(e.observables);
+  const head = ["time", ...obs.flatMap((o) => (o.sd ? [o.expr, `${o.expr}_sd`] : [o.expr]))];
+  const rows = e.time.map((t, k) => [t, ...obs.flatMap((o) => (o.sd ? [o.values[k], o.sd[k]] : [o.values[k]]))].map((v) => v ?? "").join(","));
+  return [head.join(","), ...rows].join("\n");
+};
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const SEVERITY_ICON = { error: ErrorIcon, warning: WarningIcon, info: InfoIcon };
@@ -74,7 +84,7 @@ const ReportRow = ({ r, name }: { r: Report; name: string }) => {
     .filter(([, n]) => n);
   return (
     <div className={clsx(styles.report, styles[`verdict${cap(r.verdict)}`])}>
-      <button className={styles.reportHead} onClick={() => setOpen(!open)} title={open ? "Hide findings" : "Show findings"}>
+      <button className={styles.reportHead} onClick={() => setOpen(!open)} aria-expanded={open} title={open ? "Hide findings" : "Show findings"}>
         <ChevronDownIcon className={clsx(styles.chevron, !open && styles.closed)} width="1em" height="1em" />
         <Icon width="1em" height="1em" aria-hidden />
         <span className={styles.verdict}>{r.verdict}</span>
@@ -92,7 +102,7 @@ const ReportRow = ({ r, name }: { r: Report; name: string }) => {
           ))}
         </ul>
       )}
-      {r.limitations.length > 0 && (
+      {open && r.limitations.length > 0 && (
         <ul className={styles.limitations} aria-label="Limitations">
           {r.limitations.map((l, i) => (
             <li key={i}>{l}</li>
@@ -103,31 +113,36 @@ const ReportRow = ({ r, name }: { r: Report; name: string }) => {
   );
 };
 
-// Module-level so a run, its progress and its reports survive closing or switching the workspace.
-export const reportsAtom = atom<Report[]>([]);
-const errorAtom = atom<string | null>(null);
-const progressAtom = atom<string | null>(null);
-const abortAtom = atom<AbortController | null>(null);
+// The state lives in ./commands (shared with the app bridge); re-exported for globals/saving.ts and tests.
+export { reportsAtom, untickedToolsAtom, validationCsvAtom } from "./commands";
+
+/** "Run all 7 tools" when everything is ticked, "Run 3 of 7 tools" otherwise, plain "Run" while nothing is. */
+export const runLabel = (selected: number, total: number) =>
+  selected === 0 ? "Run" : selected === total ? `Run all ${total} tool${total === 1 ? "" : "s"}` : `Run ${selected} of ${total} tools`;
 
 const ValidationWorkspace = ({ onClose }: { onClose: () => void }) => {
-  const model = useAtomValue(editorContentAtom);
   const [tools, setTools] = useState<ValTool[] | null>(null);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [csv, setCsv] = useState("");
-  const [reports, setReports] = useAtom(reportsAtom);
-  const [error, setError] = useAtom(errorAtom);
-  const [progress, setProgress] = useAtom(progressAtom);
-  const [abort, setAbort] = useAtom(abortAtom);
+  const [unticked, setUnticked] = useAtom(untickedToolsAtom);
+  const selected = { has: (id: string) => !unticked.includes(id) };
+  const [csv, setCsv] = useAtom(validationCsvAtom);
+  const reports = useAtomValue(reportsAtom);
+  const [error, setError] = useAtom(validationErrorAtom);
+  const progress = useAtomValue(validationProgressAtom);
+  const runValidation = useSetAtom(runValidationAtom);
+  const stopValidation = useSetAtom(stopValidationAtom);
+  const calibExps = useAtomValue(problemAtom).experiments.filter((e) => Object.keys(e.observables).length > 0);
+  const [calibIdx, setCalibIdx] = useState(0);
+  const calibExp = calibExps[calibIdx] ?? calibExps[0];
+  const [biobitTarget, setBiobitTarget] = useState("");
 
   const loadTools = useCallback(() => {
     setError(null);
     nitroCall<{ tools: ValTool[] }>("val.tools", {})
       .then((r) => {
         setTools(r.tools);
-        setSelected(new Set(r.tools.map((t) => t.id)));
       })
       .catch((e: Error) => setError(e.message));
-  }, []);
+  }, [setError]);
   useEffect(loadTools, [loadTools]);
 
   const parsed = useMemo((): { data?: ValData; error?: string } => {
@@ -138,42 +153,19 @@ const ValidationWorkspace = ({ onClose }: { onClose: () => void }) => {
       return { error: (e as Error).message };
     }
   }, [csv]);
+  const seriesNames = Object.keys(parsed.data?.series ?? {});
+  const target = seriesNames.includes(biobitTarget) ? biobitTarget : seriesNames[0]; // BioBit forecasts this series
 
   const run = async (ids: string[]) => {
-    const ctl = new AbortController();
-    setAbort(ctl);
-    setError(null);
-    setProgress("Starting…");
     try {
-      const r = await nitroCall<{ reports: Report[]; cancelled?: boolean }>(
-        "val.runAll",
-        { tools: ids, data: parsed.data ?? null },
-        {
-          model,
-          signal: ctl.signal,
-          onProgress: (p) => {
-            const { tool, done, total } = p as { tool?: string; done: number; total: number };
-            setProgress(tool ? `Running ${tool} (${done + 1}/${total})` : `${done}/${total} done`);
-          },
-        },
-      );
-      setReports(r.reports);
-      if (r.cancelled) setError("Cancelled: showing the tools that finished.");
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setProgress(null);
-      setAbort(null);
+      await runValidation({ tools: ids, data: parsed.data ?? null, options: target ? { biobit: { target } } : undefined });
+    } catch {
+      // the command already shows the error
     }
   };
 
   const toggle = (id: string, on: boolean) =>
-    setSelected((s) => {
-      const n = new Set(s);
-      if (on) n.add(id);
-      else n.delete(id);
-      return n;
-    });
+    setUnticked((u) => (on ? u.filter((x) => x !== id) : u.includes(id) ? u : [...u, id]));
 
   const names = Object.fromEntries((tools ?? []).map((t) => [t.id, t.name]));
   const needData = (tools ?? []).filter((t) => t.inputs.includes("data")).map((t) => t.name);
@@ -184,31 +176,25 @@ const ValidationWorkspace = ({ onClose }: { onClose: () => void }) => {
     <div className={styles.workspace}>
       <div className={clsx(tabStyles.topList, styles.header)}>
         <span className={styles.title}>Validate model</span>
+        {/* actionList is row-reverse: markup order is right-to-left on screen */}
         <div className={tabStyles.actionList}>
           <IconButton label="Close validation" onClick={onClose}>
             <CrossIcon width="1em" height="1em" />
           </IconButton>
-          {running && (
-            <button className={buttonStyles.default} onClick={() => abort?.abort()} title="Stop after the current tool">
-              Cancel
-            </button>
-          )}
-          <button
-            className={buttonStyles.default}
-            disabled={running || !tools?.length}
-            onClick={() => run(tools!.map((t) => t.id))}
-            title="Run every installed tool"
-          >
-            Run all
-          </button>
+          {/* one primary action: its label says what runs (all tools are ticked by default) */}
           <button
             className={buttonStyles.primary}
             disabled={running || !sel.length}
             onClick={() => run(sel)}
-            title={sel.length ? `Run ${sel.length} selected tool(s)` : "Select at least one tool"}
+            title={sel.length ? undefined : "Tick at least one tool"}
           >
-            Run selected
+            {runLabel(sel.length, tools?.length ?? 0)}
           </button>
+          {running && (
+            <button className={buttonStyles.default} onClick={() => stopValidation()} title="Stop after the current tool">
+              Cancel
+            </button>
+          )}
           {progress && <span className={styles.progress}>{progress}</span>}
         </div>
       </div>
@@ -241,6 +227,22 @@ const ValidationWorkspace = ({ onClose }: { onClose: () => void }) => {
           </ul>
 
           <h3 className={styles.section}>Data</h3>
+          {!csv.trim() && calibExp && (
+            <div className={styles.dataRow}>
+              <button className={buttonStyles.default} onClick={() => setCsv(experimentCsv(calibExp))} title="Fill the Data box with this Calibrate experiment">
+                Use Calibrate data{calibExps.length > 1 ? "" : ` (${calibExp.id})`}
+              </button>
+              {calibExps.length > 1 && (
+                <select aria-label="Calibrate experiment" value={calibIdx} onChange={(e) => setCalibIdx(Number(e.target.value))}>
+                  {calibExps.map((e, i) => (
+                    <option key={e.id} value={i}>
+                      {e.id}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
           <p className={styles.dim}>
             {needData.length ? `Used by ${needData.join(", ")}. ` : ""}Wide CSV/TSV: a time column, one column per
             species, optional X_sd columns. Empty cells are missing.
@@ -260,12 +262,32 @@ const ValidationWorkspace = ({ onClose }: { onClose: () => void }) => {
               {parsed.data.sd ? `, sd for ${Object.keys(parsed.data.sd).join(", ")}` : ""}
             </p>
           )}
+          {selected.has("biobit") && seriesNames.length > 0 && (
+            <label className={styles.dataRow}>
+              BioBit target
+              <select value={target} onChange={(e) => setBiobitTarget(e.target.value)}>
+                {seriesNames.map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+          )}
         </aside>
 
         <main className={styles.results}>
           {error && <p className={styles.error}>{error}</p>}
           {!reports.length && !error && (
-            <p className={styles.dim}>Select tools and press Run selected. Results appear here, one row per tool.</p>
+            <p className={styles.dim}>Tick the tools to run and press Run. Results appear here, one row per tool.</p>
+          )}
+          {reports.length > 0 && (
+            <p className={styles.dim} role="status">
+              {(["fail", "error", "inconclusive", "pass"] as const)
+                .map((v) => [v, reports.filter((r) => r.verdict === v).length] as const)
+                .filter(([, n]) => n)
+                .map(([v, n]) => `${n} ${v}`)
+                .join(" · ")}
+              {reports.some((r) => r.verdict === "inconclusive") && " — open an inconclusive row to see what it needs"}
+            </p>
           )}
           {reports.map((r, i) => (
             <ReportRow key={`${r.tool}-${i}`} r={r} name={names[r.tool] ?? r.tool} />

@@ -91,3 +91,11 @@ export const errorToDisplayString = (err: unknown): string => {
     return "an unknown error occurred";
   }
 };
+
+/** `base`, or `base 2`, `base 3`, ... whichever is first not in `taken`. */
+export const uniqueName = (base: string, taken: Iterable<string>) => {
+  const names = new Set(taken);
+  let name = base;
+  for (let n = 2; names.has(name); n++) name = `${base} ${n}`;
+  return name;
+};

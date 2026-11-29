@@ -7,8 +7,11 @@ export interface NumberBoxProps {
   value: number;
   disabled?: boolean;
   onChange: (newValue: number) => void;
-  /** checks for if the value the user is inputted is correct */
-  validator?: (value: number) => void;
+  /**
+   * Checks the value the user typed. Return true when valid; false (or nothing) to reject it;
+   * or a string to reject it and show that string as the reason next to the field.
+   */
+  validator?: (value: number) => boolean | string | void;
   className?: string;
 }
 
@@ -24,6 +27,8 @@ const NumberBox = ({
   // restore to original value if not
   const [workingValue, setWorkingValue] = useState(value.toString());
   const lastValueRef = useRef(value.toString());
+  // why the last entry was rejected; shown beside the field instead of a silent revert (Postel)
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setWorkingValue(value.toString());
@@ -35,18 +40,28 @@ const NumberBox = ({
 
   const handleWorkingChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setWorkingValue(e.target.value);
+    setError(null);
   };
 
   const handleBlur = (e: React.FocusEvent<HTMLInputElement>) => {
     const value = e.target.value;
     const numericValue = +value;
-    if (
-      value !== "" &&
-      !Number.isNaN(numericValue) &&
-      (!validator || validator(numericValue))
-    ) {
+    let reason: string | null = null;
+    if (value === "" || Number.isNaN(numericValue)) {
+      // type=number reports "1,000" or "abc" as "" with badInput set
+      reason = e.target.validity?.badInput
+        ? "Not a number (digits only, e.g. 1000 or 1e3)"
+        : "Enter a number";
+    } else if (validator) {
+      const result = validator(numericValue);
+      if (typeof result === "string") reason = result;
+      else if (!result) reason = "Value out of range";
+    }
+    if (reason === null) {
+      setError(null);
       onChange(numericValue);
     } else {
+      setError(`${reason}; kept ${lastValueRef.current}`);
       setWorkingValue(lastValueRef.current);
     }
   };
@@ -57,18 +72,28 @@ const NumberBox = ({
     }
   };
 
+  const errorId = `${name}-error`;
   return (
-    <input
-      id={name}
-      className={clsx(styles.box, className)}
-      type="number"
-      value={workingValue}
-      disabled={disabled}
-      onFocus={handleFocus}
-      onChange={handleWorkingChange}
-      onBlur={handleBlur}
-      onKeyDown={handleKeyDown}
-    />
+    <>
+      <input
+        id={name}
+        className={clsx(styles.box, className)}
+        type="number"
+        value={workingValue}
+        disabled={disabled}
+        aria-invalid={error !== null || undefined}
+        aria-describedby={error !== null ? errorId : undefined}
+        onFocus={handleFocus}
+        onChange={handleWorkingChange}
+        onBlur={handleBlur}
+        onKeyDown={handleKeyDown}
+      />
+      {error !== null && (
+        <span id={errorId} role="alert" className={styles.error}>
+          {error}
+        </span>
+      )}
+    </>
   );
 };
 

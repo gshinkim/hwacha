@@ -1,7 +1,7 @@
 import styles from "./AppErrorWrapperPage.module.css";
 import * as React from "react";
 
-const GITHUB_ISSUES_LINK = "https://github.com/sys-bio/WebIridium/issues";
+const GITHUB_ISSUES_LINK = "https://github.com/gshinkimchi/hwacha/issues";
 
 type Props = {
   children: React.ReactNode;
@@ -46,7 +46,7 @@ class AppErrorWrapperPage extends React.Component<Props, State> {
             <h1 className={styles.title}>Unexpected Error Occurred</h1>
 
             <p className={styles.message}>
-              Please create a GitHub issue for this on the sys-bio/WebIridium
+              Please create a GitHub issue for this on the gshinkimchi/hwacha
               repository if it has not yet been reported. Provide these logs:
             </p>
 

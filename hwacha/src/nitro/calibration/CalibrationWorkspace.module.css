@@ -22,3 +22,23 @@
   min-height: 0;
   overflow: auto;
 }
+
+/* step order and progress (Goal-Gradient): "1 Data ✓  2 Parameters  3 Run  4 Results" */
+.step-number {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.4em;
+  height: 1.4em;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-done] > .step-number {
+  border-color: var(--color-accent);
+}
+
+.step-done {
+  color: var(--color-success);
+}

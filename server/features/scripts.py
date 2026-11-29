@@ -22,10 +22,14 @@ IMAGE = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg
 MAX_READ = 4 * 1024 * 1024
 
 
+def _pid(payload):
+    """payload["project"] as a folder name; ids are app-generated, but sanitise anyway (trust boundary)."""
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", str(payload.get("project") or "default"))[:80].strip(".") or "default"
+
+
 def project_dir(payload):
-    """The folder for payload["project"]; ids are app-generated, but sanitise anyway (trust boundary)."""
-    pid = re.sub(r"[^A-Za-z0-9_.-]", "_", str(payload.get("project") or "default"))[:80].strip(".") or "default"
-    d = os.path.join(PROJECTS, pid)
+    """The folder for payload["project"], created if missing."""
+    d = os.path.join(PROJECTS, _pid(payload))
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -79,6 +83,20 @@ def save(ctx, payload):
 def delete(ctx, payload):
     os.remove(file_path(payload))
     return {"deleted": payload["name"]}
+
+
+def delete_project(ctx, payload):
+    """Remove a deleted project's whole script folder. Only ever a direct child of PROJECTS."""
+    if not payload.get("project"):
+        raise ValueError("Give the project id whose folder to delete.")
+    root = os.path.realpath(PROJECTS)
+    d = os.path.realpath(os.path.join(root, _pid(payload)))
+    if os.path.dirname(d) != root:
+        raise ValueError(f"Refusing to delete {d}: not a project folder inside {root}")
+    existed = os.path.isdir(d)
+    if existed:
+        shutil.rmtree(d)
+    return {"deleted": os.path.basename(d), "existed": existed}
 
 
 PYTHON = sys.executable  # the server's own Nitro-only Python, so scripts use the same engine
@@ -174,4 +192,5 @@ def run(ctx, payload):
         shutil.rmtree(job, ignore_errors=True)
 
 
-HANDLERS = {"script.run": run, "script.files": files, "script.read": read, "script.save": save, "script.delete": delete}
+HANDLERS = {"script.run": run, "script.files": files, "script.read": read, "script.save": save, "script.delete": delete,
+            "script.deleteProject": delete_project}

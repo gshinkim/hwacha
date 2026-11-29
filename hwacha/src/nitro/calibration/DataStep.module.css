@@ -4,6 +4,7 @@
   gap: var(--spacing-2);
   min-height: 0;
   height: 100%;
+  padding: var(--spacing-panel); /* same inset as the Parameters and Run steps */
   font-size: var(--font-size-small);
   color: var(--color-layer1-fg);
 }
@@ -31,7 +32,7 @@
   background-color: var(--color-button-bg);
   border: var(--border-button);
   border-radius: var(--border-radius);
-  padding: var(--spacing-1) var(--spacing-2);
+  padding: var(--spacing-2); /* same height as the shared Button used by the other steps */
   cursor: pointer;
   white-space: nowrap;
 
@@ -102,12 +103,12 @@
 .warn {
   padding: var(--spacing-1) var(--spacing-2);
   border-radius: var(--border-radius);
-  border-left: 3px solid var(--color-error);
+  border: 1px solid color-mix(in oklch, var(--color-error) 50%, transparent);
   background-color: color-mix(in oklch, var(--color-error) var(--opacity-translucent), transparent);
 }
 
 .warn {
-  border-left-color: var(--color-warning);
+  border-color: color-mix(in oklch, var(--color-warning) 50%, transparent);
   background-color: color-mix(in oklch, var(--color-warning) var(--opacity-translucent), transparent);
   margin-bottom: var(--spacing-1);
 }

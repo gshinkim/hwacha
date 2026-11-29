@@ -408,6 +408,12 @@ def parse_data(ctx, payload):
         if ci["role"] in ("measurement", "observableId") and ARBITRARY.search(ci["name"]):
             notes.append(f"'{ci['name']}' looks like arbitrary units (fluorescence/relative); map it through an "
                          "observable with scale/offset, not directly to a concentration.")
+    # rows carry numbers or null (ParsedData contract); text cells were only needed for the analysis above
+    for j, c in enumerate(columns):
+        bad = [r[j] for r in rows if isinstance(r[j], str)]
+        if bad:
+            notes.append(f"Column '{c}': {len(bad)} non-numeric value(s) (e.g. \"{bad[0]}\") treated as missing.")
+    rows = [[v if v is None or isinstance(v, float) else None for v in r] for r in rows]
     return {"columns": columns, "rows": rows, "layout": "long" if long else "wide", "timeColumn": time_col,
             "notes": notes, "columnInfo": info, "long": long, "sheets": sheets}
 

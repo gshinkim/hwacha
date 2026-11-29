@@ -15,6 +15,6 @@ export const installHoverNames = () => {
   sweep(document);
   new MutationObserver((records) => {
     for (const r of records)
-      for (const n of r.addedNodes) if (n instanceof HTMLElement) (n instanceof HTMLButtonElement ? name(n) : sweep(n));
+      for (const n of r.addedNodes) if (n instanceof HTMLButtonElement) name(n); else if (n instanceof HTMLElement) sweep(n);
   }).observe(document.body, { childList: true, subtree: true });
 };

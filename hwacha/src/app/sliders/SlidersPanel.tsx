@@ -11,7 +11,8 @@ import {
 
 import { variablesAtom, variableSettingssAtom } from "@/globals/model";
 import {
-  loadPresetAndSimulateAtom,
+  resetSlidersAndSimulateAtom,
+  setSliderValuesAndSimulateAtom,
   updateSliderAndSimulateAtom,
   variableSliderStatesAtom,
   type VariableSliderState,
@@ -59,7 +60,8 @@ const SlidersPanel = ({ onClose }: SlidersPanelProps) => {
   const variableSettingss = useAtomValue(variableSettingssAtom);
   const [states, setStates] = useAtom(variableSliderStatesAtom);
   const updateSliderAndSimulate = useSetAtom(updateSliderAndSimulateAtom);
-  const loadPresetAndSimulate = useSetAtom(loadPresetAndSimulateAtom);
+  const resetSlidersAndSimulate = useSetAtom(resetSlidersAndSimulateAtom);
+  const setSliderValuesAndSimulate = useSetAtom(setSliderValuesAndSimulateAtom);
   const parameterScanOptions = useAtomValue(parameterScanOptionsAtom);
   const simulationResult = useAtomValue(simulationResultAtom);
   const hasActiveProject = useAtomValue(hasActiveProjectAtom);
@@ -114,15 +116,11 @@ const SlidersPanel = ({ onClose }: SlidersPanelProps) => {
 
   const handleValueChange = useCallback(
     (variable: SettableVariable, value: number, base: VariableSliderState) => {
-      // typed values outside the track re-centre it instead of clamping
-      const outside = value < base.min || value > base.max;
-      setStates((old) => ({
-        ...old,
-        [variable.name]: outside ? rangeAround(value) : base,
-      }));
-      updateSliderAndSimulate({ id: variable.name, value });
+      // the shown track (possibly the virtual default-on one) is the base; outside it the command re-centres
+      setStates((old) => ({ ...old, [variable.name]: old[variable.name] ?? base }));
+      void setSliderValuesAndSimulate({ [variable.name]: value });
     },
-    [setStates, updateSliderAndSimulate],
+    [setStates, setSliderValuesAndSimulate],
   );
 
   const handleStateChange = useCallback(
@@ -137,7 +135,7 @@ const SlidersPanel = ({ onClose }: SlidersPanelProps) => {
         ...old,
         [variable.name]: rangeAround(variable.defaultValue),
       }));
-      updateSliderAndSimulate({
+      void updateSliderAndSimulate({
         id: variable.name,
         value: variable.defaultValue,
       });
@@ -147,11 +145,9 @@ const SlidersPanel = ({ onClose }: SlidersPanelProps) => {
 
   const setShown = useCallback(
     (vs: SettableVariable[], on: boolean) => {
-      for (const v of vs) {
-        // back to the model value (re-simulates), then drop the override
-        if (!on && states[v.name])
-          updateSliderAndSimulate({ id: v.name, value: v.defaultValue });
-      }
+      // back to the model value (one re-simulation), then the override is gone
+      const moved = vs.filter((v) => states[v.name]).map((v) => v.name);
+      if (!on && moved.length) void resetSlidersAndSimulate(moved);
       setStates((old) => {
         const next = { ...old };
         for (const v of vs) {
@@ -170,7 +166,7 @@ const SlidersPanel = ({ onClose }: SlidersPanelProps) => {
         return next;
       });
     },
-    [states, setStates, updateSliderAndSimulate],
+    [states, setStates, resetSlidersAndSimulate],
   );
 
   const handleRemove = useCallback(
@@ -288,7 +284,7 @@ const SlidersPanel = ({ onClose }: SlidersPanelProps) => {
             label="Reset every slider to its model value"
             onClick={() => {
               setHidden(new Set());
-              loadPresetAndSimulate({});
+              void resetSlidersAndSimulate();
             }}
           >
             <ResetIcon width="1em" height="1em" aria-hidden />

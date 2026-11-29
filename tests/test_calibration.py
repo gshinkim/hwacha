@@ -185,3 +185,45 @@ _est = {p["id"]: p["estimate"] for p in _r["parameters"]}
 assert sorted(round(v, 3) for v in _est.values()) == [0.15, 0.5], _est
 assert "ultra:" in _r["message"] and "global optimality not guaranteed" in _r["message"], _r["message"]
 print("ultra OK", _est)
+
+
+# batch path parity: the Rust batch evaluator gives the per-call RoadRunner observables (conditions, expression
+# observables, an event, an assignment rule, log10 + linear + fixed parameters, a fixed parameter in an initial
+# assignment, data not starting at t = 0, volume 2)
+_par = """model m()
+  compartment c = 2; species S1 in c, S2 in c;
+  J1: S1 -> S2; k1*S1; J2: S2 -> ; k2*S2;
+  x := 2*S2 + k1;
+  S1 = k0; S2 = 0; k0 = 10; k1 = 0.3; k2 = 0.1; k3 = 1;
+  at time > 5: k2 = k2*k3;
+end"""
+_t = [0.5, 1, 2, 4, 5, 6, 8, 12]
+_obs = {o: {"expr": o, "values": [1.0] * len(_t), "sd": None} for o in ("S1", "x", "S1 + 2*S2", "log(S2 + 1)", "J1")}
+_pp = {"experiments": [{"id": "a", "conditions": {}, "time": _t, "observables": _obs},
+                       {"id": "b", "conditions": {"init([S2])": 1.5}, "time": _t, "observables": _obs},
+                       {"id": "c", "conditions": {"[S2]": 0.5}, "time": [0] + _t, "observables":
+                        {o: {**v, "values": [1.0] * (len(_t) + 1)} for o, v in _obs.items()}}],
+       "parameters": [{"id": "k1", "value": 0.3, "lower": 0.01, "upper": 3, "scale": "log10"},
+                      {"id": "k2", "value": 0.1, "lower": 0.0, "upper": 1, "scale": "lin"},
+                      {"id": "k3", "value": 2.0, "fit": False}, {"id": "k0", "value": 8.0, "fit": False}],
+       "objective": "sse", "method": "trf"}
+_rr = te.loada(_par)
+assert not C.validate_problem(_pp, _rr)[0]
+_p = C.Problem(_pp, _rr)
+assert _p.model is not None, _p.batch_note
+_th = [_p.lo + u * (_p.hi - _p.lo) for u in np.random.default_rng(3).random((6, 2))]
+for _e in _p.exps:
+    for _x, _b in zip(_th, _p.simulate_many(_th, _e)):
+        _a = _p.simulate(_x, _e)
+        assert all(np.allclose(_b[k], _a[k], rtol=1e-8, atol=1e-10) for k in _a), (_e["id"], _x, _a, _b)
+_q = C.Problem(_pp, _rr)
+_q.model = None  # the per-call path, end to end: residuals and failure count match
+for _x, _r in zip(_th, _p.raw_residuals_many(_th)):
+    assert all(np.allclose(r1, r2, rtol=1e-8, atol=1e-10) for (_, _, r1), (_, _, r2) in zip(_r, _q.raw_residuals(_x)))
+assert _p.n_failures == _q.n_failures == 0 and _p.n_evals == _q.n_evals == len(_th)
+# a condition the batch model reads differently (S1 = amount, volume 2) falls back to the per-call path and says so
+_fb = {**_pp, "experiments": [{**_pp["experiments"][0], "conditions": {"S2": 4.0}}]}
+_p = C.Problem(_fb, _rr)
+assert _p.model is None and "differs" in _p.batch_note, _p.batch_note
+assert "per-call simulation" in C.run_fit({**_fb, "options": {"maxiter": 3}}, _rr)["message"]
+print("batch parity OK")

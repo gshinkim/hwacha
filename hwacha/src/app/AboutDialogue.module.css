@@ -7,6 +7,10 @@
   line-height: 1.45;
 }
 
+.emblem {
+  border-radius: 14px; /* same corner ratio as the macOS app icon */
+}
+
 .lead {
   margin: 0;
 }

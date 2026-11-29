@@ -1,5 +1,8 @@
+import { useState } from "react";
+import clsx from "clsx";
 import type { Metadata } from "@/features/savedData";
 import styles from "./ProjectItem.module.css";
+import buttonStyles from "@/components/Button.module.css";
 
 import ThreeDotsIcon from "@/assets/icons/ThreeDotsIcon.svg?react";
 import TrashIcon from "@/assets/icons/TrashIcon.svg?react";
@@ -39,11 +42,46 @@ const ProjectItem = ({
   onSelect,
   onDelete,
 }: ProjectItemProps) => {
+  // two-step delete, same idea as Close Project and the Scripts file list: the menu only asks
+  const [confirming, setConfirming] = useState(false);
+
+  if (confirming) {
+    return (
+      <div
+        className={clsx(styles.item, styles.confirm)}
+        role="alertdialog"
+        aria-label={`Delete project ${metadata.name}`}
+        onKeyDown={(e) => e.key === "Escape" && setConfirming(false)}
+      >
+        <span className={styles.confirmText}>
+          Delete “{metadata.name}”? This cannot be undone.
+        </span>
+        <button
+          className={buttonStyles.default}
+          autoFocus
+          onClick={() => setConfirming(false)}
+        >
+          Cancel
+        </button>
+        <button
+          className={clsx(buttonStyles.default, styles.danger)}
+          onClick={() => {
+            setConfirming(false);
+            onDelete();
+          }}
+        >
+          Delete
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className={styles.item}>
       <button className={styles.main} disabled={isLoading} onClick={onSelect}>
         <div
           className={styles.icon}
+          aria-hidden
           style={{
             background: getPropertyFromCssGradient(metadata.icon.color),
           }}
@@ -74,8 +112,9 @@ const ProjectItem = ({
             </DropdownMenuTrigger>
             <DropdownMenuContent>
               <DropdownMenuItem
-                name="Delete"
-                onSelect={onDelete}
+                name="Delete…"
+                destructive
+                onSelect={() => setConfirming(true)}
                 icon={<TrashIcon width="1em" height="1em" />}
               />
             </DropdownMenuContent>

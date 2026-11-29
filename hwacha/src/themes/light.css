@@ -43,8 +43,9 @@
   /* Specific-use Colors */
 
   --color-error: oklch(0.5123 0.1923 29.55);
-  --color-success: oklch(0.6497 0.1759 149.2);
+  /* status colours double as text (badges, notices, console): kept >= 4.5:1 on layer1/layer2 */
+  --color-success: oklch(0.5 0.13 149.2);
   --color-success-fg: oklch(1 0 0);
-  --color-warning: oklch(0.6975 0.1409 97.4);
-  --color-info: oklch(0.6356 0.1206 228.11);
+  --color-warning: oklch(0.52 0.11 90);
+  --color-info: oklch(0.5 0.1 228.11);
 }

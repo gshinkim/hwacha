@@ -16,3 +16,13 @@
   color: var(--color-disabled-fg);
   background-color: var(--color-disabled);
 }
+
+.box[aria-invalid="true"] {
+  border-color: var(--color-error);
+}
+
+.error {
+  flex-basis: 100%;
+  color: var(--color-error);
+  font-size: var(--font-size-small);
+}

@@ -31,6 +31,8 @@ json.dumps(bad, allow_nan=False)  # browser-safe JSON
 assert vc.run(Ctx(), {})["verdict"] == "error"
 assert vc.run(Ctx(), {"data": [pt("Z", 0, 1)]})["verdict"] == "error"
 assert vc.run(Ctx(), {"data": [{"species": "A", "time": 0, "value": 1}]})["verdict"] == "error"  # sd required
+bad_opts = vc.run(Ctx(), {"data": [pt("A", 0, 20)], "options": {"starts": "bad"}})
+assert bad_opts["verdict"] == "error" and "Bad ChronoCell options" in bad_opts["summary"], bad_opts
 print("ok:", ok["summary"], f"({ok['runtimeSec']}s)")
 print("ok:", bad["summary"], f"({bad['runtimeSec']}s)")
 for f in bad["findings"]: print("  ", f["severity"], f["where"], "-", f["message"])

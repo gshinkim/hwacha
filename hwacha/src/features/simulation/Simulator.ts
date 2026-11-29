@@ -9,7 +9,7 @@ export type SimulatorCapabilities = {
   readonly canRunStochastic?: boolean;
 };
 
-/** Gillespie SSA settings; replicate i uses seed + i, n > 1 returns the mean plus "X + sd" / "X - sd" columns. */
+/** Gillespie SSA settings; replicate i uses seed + i, n \> 1 returns the mean plus "X + sd" / "X - sd" columns. */
 export type StochasticOptions = {
   seed: number;
   replicates: number;

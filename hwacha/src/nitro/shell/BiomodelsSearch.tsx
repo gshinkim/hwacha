@@ -31,8 +31,8 @@ const BiomodelsSearch = () => {
   };
 
   return (
-    <div className={styles.search} ref={root} onFocus={() => setOpen(true)}>
-      <SearchBox name="biomodelsSearch" value={term} onChange={setTerm} placeholder="Search BioModels" />
+    <div className={styles.search} ref={root} onFocus={() => setOpen(true)} onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+      <SearchBox name="biomodelsSearch" value={term} onChange={(v) => { setTerm(v); setOpen(true); }} placeholder="Search BioModels" />
       {open && term.trim().length > 0 && (
         <div className={styles.searchResults} role="listbox" aria-label="BioModels results">
           {isLoading ? (

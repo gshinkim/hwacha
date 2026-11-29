@@ -139,7 +139,10 @@ const SteadyStateResultPanel = () => {
           max={100}
           step={1}
         />
-        <p>Value: {simulationResults.value}</p>
+        {/* rr.steadyState() returns the residual: the norm of the rates of change at the solution */}
+        <p title="Size of the rates of change at this point. Near 0 means a true steady state.">
+          Residual: {simulationResults.value}
+        </p>
         <Section title="Concentrations" columns={concentrationColumns} />
         <Section title="Eigenvalues" columns={eigenvalueColumns} />
         <Section title="Jacobian" columns={jacobianColumns} />

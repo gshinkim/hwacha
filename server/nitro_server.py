@@ -41,12 +41,23 @@ def _num(x):
     return x if math.isfinite(x) else None  # JSON has no NaN/Inf; the UI shows a gap
 
 
+def _rows(a):
+    """Array -> nested lists of floats, non-finite as None: _num per element, vectorized (500-species MCA: 2.6M)."""
+    a = np.asarray(a, dtype=float)
+    ok = np.isfinite(a)
+    if ok.all():
+        return a.tolist()
+    out = a.astype(object)
+    out[~ok] = None
+    return out.tolist()
+
+
 def _matrix(m):
     """NamedArray / ndarray -> {rows, columns, values} as WebIridium's SteadyStateResponseItem."""
     rows = list(getattr(m, "rownames", []) or [])
     cols = list(getattr(m, "colnames", []) or [])
     a = np.atleast_2d(np.asarray(m, dtype=float)) if np.size(m) else np.zeros((len(rows), len(cols)))
-    return {"rows": rows, "columns": cols, "values": [[_num(v) for v in r] for r in a]}
+    return {"rows": rows, "columns": cols, "values": _rows(a)}
 
 
 def _loada(source):
@@ -135,7 +146,7 @@ class Session:
         self._apply(rr, p.get("variableValues"), p.get("parameterScanOptions"))
         rr.timeCourseSelections = self._selectors(rr, sel)
         res = rr.simulate(float(p["startTime"]), float(p["endTime"]), int(p["numberOfPoints"]))
-        return {"type": "timeCourse", "columnNames": sel, "rows": [[_num(v) for v in r] for r in np.asarray(res)]}
+        return {"type": "timeCourse", "columnNames": sel, "rows": _rows(res)}
 
     def _gillespie(self, p, sel, source, ctx=None):
         """Gillespie SSA on a fixed grid. Replicate i uses seed + i on a fresh model (this engine only honours
@@ -170,7 +181,7 @@ class Session:
             cols += [f"{sel[k]} + sd" for k in idx] + [f"{sel[k]} - sd" for k in idx]
             data += [data[0][:, idx] + sd[:, idx], data[0][:, idx] - sd[:, idx]]
         rows = np.hstack(data)
-        return {"type": "timeCourse", "columnNames": cols, "rows": [[_num(v) for v in r] for r in rows],
+        return {"type": "timeCourse", "columnNames": cols, "rows": _rows(rows),
                 "replicates": n, "seed": seed, "cancelled": cancelled}
 
     def steady_state(self, rr, p):
@@ -277,7 +288,11 @@ class Bridge:
         except websockets.ConnectionClosed:
             raise RuntimeError(f"The Hwacha app closed while running {action}. {APP_CLOSED}")
         except TimeoutError:
-            raise TimeoutError(f"The Hwacha app did not finish {action} within {timeout:g} s.")
+            raise TimeoutError(
+                f"The Hwacha app did not finish {action} within {timeout:g} s. "
+                "The window may be hidden, minimized, or covered, or the screen may be locked. "
+                "Unlock the screen if needed and bring Hwacha to the front."
+            )
         finally:
             self.pending.pop(cid, None)
 
