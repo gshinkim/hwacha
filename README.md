@@ -3,7 +3,7 @@
 
 Hwacha is a Mac app for building and testing models of biological systems: chemical reactions, gene circuits, metabolic pathways. You write the model in a few lines of text, press **Simulate**, and see how every molecule changes over time. Drag a slider and the plot answers immediately.
 
-It is a new version of [Iridium](https://github.com/sys-bio/IridiumSimulator) from the Sauro Lab at the University of Washington, running on [RoadRunner Nitro](https://github.com/gshinkim/libroadrunner_nitro), a faster simulation engine. It keeps Iridium's layout and adds tools for fitting models to lab data, checking that a model is trustworthy, editing the pathway as a picture, running Python, and asking an AI assistant for help.
+It is a new version of [Iridium](https://github.com/sys-bio/IridiumSimulator) from the Sauro Lab at the University of Washington, running on [RoadRunner Nitro](https://github.com/gshinkimchi/libroadrunner_nitro), a faster simulation engine. It keeps Iridium's layout and adds tools for fitting models to lab data, checking that a model is trustworthy, editing the pathway as a picture, running Python, and asking an AI assistant for help.
 
 The name comes from the hwacha (화차), a Joseon-era cart that fired a hundred rocket-arrows at once. Hwacha does the same with simulations: fitting a model to data means running it hundreds of times, and Nitro is built to do that quickly.
 
@@ -27,13 +27,13 @@ Open the **Terminal** app and paste these lines one block at a time.
 2. Download Tellurium Nitro (it includes the source of the Nitro engine):
 
    ```sh
-   git clone https://github.com/gshinkim/tellurium-nitro.git
+   git clone https://github.com/gshinkimchi/tellurium-nitro.git
    ```
 
 3. Download Hwacha and build the app:
 
    ```sh
-   git clone https://github.com/gshinkim/hwacha.git
+   git clone https://github.com/gshinkimchi/hwacha.git
    cd hwacha
    scripts/setup-engine.sh ../tellurium-nitro   # Hwacha's own Python: Nitro engine only, no libroadrunner (1-3 min)
    (cd hwacha && npm ci)
