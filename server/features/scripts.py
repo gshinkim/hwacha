@@ -4,14 +4,82 @@ The script runs with the user's own privileges (no sandbox); the UI says so. Res
 job's temp dir (not stdout markers), so print() output can never be mistaken for a result.
 Design borrowed from Nitro Workbench src/python_runner.py.
 """
+import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+
+# Each project keeps its scripts and whatever they write (CSV, PNG, ...) in one real folder, so old runs can be reopened.
+PROJECTS = os.path.expanduser(os.environ.get("HWACHA_PROJECTS", "~/Library/Application Support/Hwacha/projects"))
+TEXT = {".py", ".txt", ".csv", ".tsv", ".json", ".ant", ".xml", ".sbml", ".md", ".log"}
+IMAGE = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml", ".gif": "image/gif"}
+MAX_READ = 4 * 1024 * 1024
+
+
+def project_dir(payload):
+    """The folder for payload["project"]; ids are app-generated, but sanitise anyway (trust boundary)."""
+    pid = re.sub(r"[^A-Za-z0-9_.-]", "_", str(payload.get("project") or "default"))[:80].strip(".") or "default"
+    d = os.path.join(PROJECTS, pid)
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def file_path(payload):
+    """A plain file name inside the project folder; no paths, no hidden files."""
+    name = str(payload.get("name") or "")
+    if not name or name != os.path.basename(name) or name.startswith(".") or "\\" in name:
+        raise ValueError(f"Invalid file name {name!r}")
+    return os.path.join(project_dir(payload), name)
+
+
+def files(ctx, payload):
+    d = project_dir(payload)
+    out = []
+    for e in os.scandir(d):
+        if e.is_file() and not e.name.startswith("."):
+            st = e.stat()
+            ext = os.path.splitext(e.name)[1].lower()
+            out.append({"name": e.name, "size": st.st_size, "modified": st.st_mtime,
+                        "kind": "script" if ext == ".py" else "output"})
+    out.sort(key=lambda f: (f["kind"] != "script", -f["modified"]))
+    return {"dir": d, "files": out}
+
+
+def read(ctx, payload):
+    p = file_path(payload)
+    ext = os.path.splitext(p)[1].lower()
+    size = os.path.getsize(p)
+    if size > MAX_READ:
+        return {"name": os.path.basename(p), "tooLarge": True, "size": size}
+    if ext in IMAGE:
+        with open(p, "rb") as f:
+            return {"name": os.path.basename(p), "image": f"data:{IMAGE[ext]};base64,{base64.b64encode(f.read()).decode()}"}
+    with open(p, "rb") as f:
+        raw = f.read()
+    if ext not in TEXT and b"\0" in raw[:4096]:
+        return {"name": os.path.basename(p), "binary": True, "size": size}
+    return {"name": os.path.basename(p), "text": raw.decode("utf-8", errors="replace")}
+
+
+def save(ctx, payload):
+    p = file_path(payload)
+    if not p.endswith(".py"):
+        raise ValueError("Scripts are saved as .py files.")
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(payload.get("code") or "")
+    return {"name": os.path.basename(p), "dir": os.path.dirname(p)}
+
+
+def delete(ctx, payload):
+    os.remove(file_path(payload))
+    return {"deleted": payload["name"]}
+
 
 PYTHON = "/opt/homebrew/bin/python3" if os.path.exists("/opt/homebrew/bin/python3") else sys.executable
 
@@ -66,7 +134,11 @@ def run(ctx, payload):
         for name, text in (("runner.py", RUNNER), ("script.py", code), ("model.ant", ctx.source or "")):
             with open(os.path.join(job, name), "w", encoding="utf-8") as f:
                 f.write(text)
-        proc = subprocess.Popen([PYTHON, "-I", "-u", os.path.join(job, "runner.py"), job], cwd=job,
+        if payload.get("name"):  # run = save, so the script list matches what ran
+            save(ctx, payload)
+        # cwd is the project folder: files the script writes stay there and show up in the file list
+        cwd = project_dir(payload) if payload.get("project") else job
+        proc = subprocess.Popen([PYTHON, "-I", "-u", os.path.join(job, "runner.py"), job], cwd=cwd,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
 
         def pump(stream, kind):
@@ -102,4 +174,4 @@ def run(ctx, payload):
         shutil.rmtree(job, ignore_errors=True)
 
 
-HANDLERS = {"script.run": run}
+HANDLERS = {"script.run": run, "script.files": files, "script.read": read, "script.save": save, "script.delete": delete}
