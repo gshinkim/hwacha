@@ -1,0 +1,51 @@
+{
+ "id": "mass_action_irrev",
+ "name": "Irreversible mass action",
+ "version": 1,
+ "enabled": true,
+ "generative": true,
+ "expression": "k * prod(Si^ai)",
+ "roles": {
+  "k": {
+   "kind": "parameter",
+   "semantics": "rate_constant",
+   "positive": true
+  },
+  "Si": {
+   "kind": "species",
+   "position": "substrate",
+   "cardinality": "n",
+   "exponent": "ai"
+  }
+ },
+ "naming_conventions": {
+  "k": [
+   "k",
+   "k1",
+   "kf",
+   "K"
+  ]
+ },
+ "applicability": {
+  "exponents_from": "stoichiometry"
+ },
+ "invariants": [
+  {
+   "type": "zero_at_any_zero",
+   "vars": [
+    "Si"
+   ]
+  },
+  {
+   "type": "nonnegative"
+  },
+  {
+   "type": "monotonic",
+   "vars": [
+    "Si"
+   ],
+   "direction": "increasing"
+  }
+ ],
+ "notes": "Exponents come from the reaction stoichiometry, not from the registry, so one entry checks first-, second- and third-order reactions."
+}

@@ -1,0 +1,68 @@
+{
+ "id": "mass_action_rev",
+ "name": "Reversible mass action",
+ "version": 1,
+ "enabled": true,
+ "generative": true,
+ "expression": "kf * prod(Si^ai) - kr * prod(Pj^bj)",
+ "roles": {
+  "kf": {
+   "kind": "parameter",
+   "semantics": "rate_constant",
+   "positive": true
+  },
+  "kr": {
+   "kind": "parameter",
+   "semantics": "rate_constant",
+   "positive": true
+  },
+  "Si": {
+   "kind": "species",
+   "position": "substrate",
+   "cardinality": "n",
+   "exponent": "ai"
+  },
+  "Pj": {
+   "kind": "species",
+   "position": "product",
+   "cardinality": "n",
+   "exponent": "bj"
+  }
+ },
+ "naming_conventions": {
+  "kf": [
+   "kf",
+   "kon",
+   "kplus",
+   "kforward"
+  ],
+  "kr": [
+   "kr",
+   "koff",
+   "kminus",
+   "kreverse"
+  ]
+ },
+ "applicability": {
+  "reactants": ">=1",
+  "products": ">=1",
+  "exponents_from": "stoichiometry"
+ },
+ "invariants": [
+  {
+   "type": "monotonic",
+   "vars": [
+    "Si"
+   ],
+   "direction": "increasing"
+  },
+  {
+   "type": "monotonic",
+   "vars": [
+    "Pj"
+   ],
+   "direction": "decreasing"
+  }
+ ],
+ "notes": "Exponents come from the reaction stoichiometry on both sides, so one entry checks A <-> B, A + B <-> C and 2A <-> B alike. k1 and k2 are deliberately NOT listed as direction conventions: a numeric suffix is a reaction index at least as often as a direction, and listing them made every model that writes k2 for the forward constant of reaction 2 report a transposition it had not made."
+}

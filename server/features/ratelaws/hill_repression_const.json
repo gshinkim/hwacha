@@ -1,0 +1,87 @@
+{
+ "id": "hill_repression_const",
+ "name": "Hill repression (constant numerator)",
+ "version": 1,
+ "enabled": true,
+ "expression": "Vm / (K^n + S^n)",
+ "roles": {
+  "Vm": {
+   "kind": "parameter",
+   "semantics": "rate_constant",
+   "positive": true
+  },
+  "K": {
+   "kind": "parameter",
+   "semantics": "half_saturation",
+   "positive": true
+  },
+  "n": {
+   "kind": "parameter",
+   "semantics": "cooperativity",
+   "positive": true
+  },
+  "S": {
+   "kind": "species",
+   "position": "substrate"
+  }
+ },
+ "naming_conventions": {
+  "Vm": [
+   "Vm",
+   "Vmax",
+   "k",
+   "k1",
+   "alpha"
+  ],
+  "K": [
+   "K",
+   "Km",
+   "Kd",
+   "Ki",
+   "K_half"
+  ],
+  "n": [
+   "n",
+   "h",
+   "nH",
+   "p"
+  ]
+ },
+ "sampling": {
+  "S": {
+   "scale": "log",
+   "range": [
+    "1e-3",
+    "1e3"
+   ],
+   "n": 64
+  },
+  "n": {
+   "scale": "linear",
+   "range": [
+    "1",
+    "4"
+   ],
+   "n": 4
+  }
+ },
+ "invariants": [
+  {
+   "type": "nonnegative"
+  },
+  {
+   "type": "monotonic",
+   "vars": [
+    "S"
+   ],
+   "direction": "decreasing"
+  },
+  {
+   "type": "limit",
+   "var": "S",
+   "to": "inf",
+   "equals": "0"
+  }
+ ],
+ "notes": "The numerator is a single rate constant, the denominator still carries K^n. Same function as hill_repression with Vm*K^n folded into one constant, which is how it is usually written when K was measured as a concentration."
+}

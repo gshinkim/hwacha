@@ -1,4 +1,4 @@
-"""Iridium Nitro engine server.
+"""Hwacha engine server.
 
 Speaks WebIridium's RoadRunner-server protocol (src/features/simulation/RoadrunnerServerSimulator.ts)
 over WebSocket on 127.0.0.1:47137, with Tellurium Nitro as the engine.
@@ -18,6 +18,7 @@ import asyncio
 import os
 import json
 import math
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -29,6 +30,10 @@ import websockets
 import features
 
 HOST, PORT = "127.0.0.1", 47137
+# Browsers always send Origin on a WebSocket handshake; any web page could otherwise reach script.run / ai.chat.
+# Allow loopback UI origins (launcher :47138, the app's WKWebView, vite dev on any port) and non-browser
+# clients (no Origin: tests, scripts). ponytail: any loopback port is trusted; add a per-launch token if that matters.
+ALLOWED_ORIGIN = re.compile(r"https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?")
 
 
 def _num(x):
@@ -50,54 +55,132 @@ class Session:
     def __init__(self):
         self.source = None
         self.rr = None
+        self.dirty_init = False
 
     def model(self, source):
         if source is not None and source != self.source:
             self.rr = te.loada(source)
             self.source = source
+            self.dirty_init = False
         if self.rr is None:
             raise RuntimeError("No model loaded.")
         return self.rr
 
-    @staticmethod
-    def _apply(rr, values, scan):
+    def _reset(self):
+        """resetAll keeps init(...) values set earlier, so a slider moved back to its default would stay applied.
+        Reload the model instead (te.loada of an unchanged text is cached and sub-millisecond)."""
+        if self.dirty_init:
+            self.rr, self.dirty_init = te.loada(self.source), False
+        else:
+            self.rr.resetAll()
+        return self.rr
+
+    def _apply(self, rr, values, scan):
         """variableValues keys are setNames: 'init([S1])' or a parameter id (see loadModel)."""
         items = dict(values or {})
         if scan:
             items[scan["varyingParameter"]] = scan["varyingParameterValue"]
         for name, v in items.items():
+            if rr is self.rr and name.startswith("init("):
+                self.dirty_init = True
             rr.setValue(name, float(v))
 
+    @staticmethod
+    def _rule_species(rr):
+        """Species set by assignment rules: roadrunner lists them neither as floating nor boundary."""
+        params = set(rr.getGlobalParameterIds())
+        return [s for s in rr.getAssignmentRuleIds() if s not in params and s not in rr.getCompartmentIds()]
+
     def load_model(self, rr, _payload):
+        rules = set(rr.getAssignmentRuleIds())
         return {
-            "floatingSpecies": {s: float(rr.getValue(f"[{s}]")) for s in rr.getFloatingSpeciesIds()},
+            "floatingSpecies": {s: float(rr.getValue(f"[{s}]")) for s in rr.getFloatingSpeciesIds() if s not in rules},
             "boundarySpecies": {s: float(rr.getValue(f"[{s}]")) for s in rr.getBoundarySpeciesIds()},
             "reactions": list(rr.getReactionIds()),
-            "parameters": {p: float(rr.getValue(p)) for p in rr.getGlobalParameterIds()},
+            "parameters": {p: float(rr.getValue(p)) for p in rr.getGlobalParameterIds() if p not in rules},
+            # additive fields: COPASI shows rate-rule parameters as "ODEs"; rule-defined values are read-only
+            "rateRules": list(rr.getRateRuleIds()),
+            "assignmentRules": [p for p in rr.getGlobalParameterIds() if p in rules],
+            "ruleSpecies": self._rule_species(rr),
         }
 
-    def time_course(self, rr, p):
-        if p.get("resetInitialConditions", True):
-            rr.resetAll()
-        self._apply(rr, p.get("variableValues"), p.get("parameterScanOptions"))
+    @staticmethod
+    def _selectors(rr, names):
+        """UI names -> roadrunner selectors. Bare species = concentration; "S1'" = d[S1]/dt like COPASI's S1.Rate."""
+        species = set(rr.getFloatingSpeciesIds()) | set(rr.getBoundarySpeciesIds())
+        out = []
+        for s in names:
+            if s in species:
+                out.append(f"[{s}]")
+            elif s.endswith("'") and s[:-1] in species:
+                out.append(f"[{s[:-1]}]'")
+            else:
+                out.append(s)
+        return out
+
+    def time_course(self, rr, p, ctx=None, source=None):
         sel = ["time"] + [s for s in p["selectionList"] if s != "time"]
-        # Bare species ids mean concentrations in Iridium; "S1'" is a rate of change, both valid selectors.
-        rr.timeCourseSelections = [f"[{s}]" if s in rr.getFloatingSpeciesIds() or s in rr.getBoundarySpeciesIds() else s for s in sel]
+        if p.get("stochastic"):
+            return self._gillespie(p, sel, source or self.source, ctx)
+        if p.get("resetInitialConditions", True):
+            rr = self._reset()
+        self._apply(rr, p.get("variableValues"), p.get("parameterScanOptions"))
+        rr.timeCourseSelections = self._selectors(rr, sel)
         res = rr.simulate(float(p["startTime"]), float(p["endTime"]), int(p["numberOfPoints"]))
         return {"type": "timeCourse", "columnNames": sel, "rows": [[_num(v) for v in r] for r in np.asarray(res)]}
 
+    def _gillespie(self, p, sel, source, ctx=None):
+        """Gillespie SSA on a fixed grid. Replicate i uses seed + i on a fresh model (this engine only honours
+        the seed on an integrator's first run). n > 1 returns the mean plus "X + sd" / "X - sd" species columns.
+        On ctx.cancelled it stops and returns the replicates done so far (replicates = that count)."""
+        st = p["stochastic"]
+        n, seed = int(st.get("replicates", 1)), int(st.get("seed", 0))
+        if not 1 <= n <= 1000:
+            raise ValueError("Replicates must be between 1 and 1000.")
+        if not p.get("resetInitialConditions", True):
+            raise ValueError("Stochastic runs start from the initial conditions; turn on 'Reset initial conditions'.")
+        runs = []
+        for i in range(n):
+            if ctx is not None and ctx.cancelled:
+                break
+            g = te.loada(source)
+            self._apply(g, p.get("variableValues"), p.get("parameterScanOptions"))
+            g.setIntegrator("gillespie")
+            g.integrator.variable_step_size = False
+            g.setSeed(seed + i)
+            g.timeCourseSelections = self._selectors(g, sel)
+            runs.append(np.asarray(g.simulate(float(p["startTime"]), float(p["endTime"]), int(p["numberOfPoints"])), dtype=float))
+        cancelled = len(runs) < n
+        if not runs:
+            raise RuntimeError("Cancelled before the first replicate finished.")
+        runs, n = np.stack(runs), len(runs)
+        cols, data = list(sel), [runs.mean(axis=0)]
+        if n > 1:
+            sd = runs.std(axis=0, ddof=1)
+            species = set(g.getFloatingSpeciesIds()) | set(g.getBoundarySpeciesIds())
+            idx = [k for k, s in enumerate(sel) if s in species]
+            cols += [f"{sel[k]} + sd" for k in idx] + [f"{sel[k]} - sd" for k in idx]
+            data += [data[0][:, idx] + sd[:, idx], data[0][:, idx] - sd[:, idx]]
+        rows = np.hstack(data)
+        return {"type": "timeCourse", "columnNames": cols, "rows": [[_num(v) for v in r] for r in rows],
+                "replicates": n, "seed": seed, "cancelled": cancelled}
+
     def steady_state(self, rr, p):
-        rr.resetAll()
+        rr = self._reset()
         self._apply(rr, p.get("variableValues"), p.get("parameterScanOptions"))
         value = rr.steadyState()
         ev = np.asarray(rr.getFullEigenValues()) if rr.getNumFloatingSpecies() else np.array([])
         ev = [[_num(z.real), _num(z.imag)] for z in np.atleast_1d(ev).astype(complex)]
-        mca = lambda f: _matrix(f()) if rr.getNumReactions() else {"rows": [], "columns": [], "values": []}
+        empty = {"rows": [], "columns": [], "values": []}
+        mca = lambda f: _matrix(f()) if rr.getNumReactions() and rr.getNumFloatingSpecies() else empty
+        # COPASI lists every species (floating, boundary, rule-defined) in its steady-state table
+        species = list(rr.getFloatingSpeciesIds()) + list(rr.getBoundarySpeciesIds())
+        conc = [(s, f"[{s}]") for s in species] + [(s, s) for s in self._rule_species(rr) if s not in species]
         return {
             "value": _num(value),
-            "concentrations": [{"name": s, "value": _num(rr.getValue(f"[{s}]"))} for s in rr.getFloatingSpeciesIds()],
+            "concentrations": [{"name": s, "value": _num(rr.getValue(k))} for s, k in conc],
             "eigenValues": ev,
-            "jacobian": _matrix(rr.getFullJacobian()),
+            "jacobian": _matrix(rr.getFullJacobian()) if rr.getNumFloatingSpecies() else empty,
             "concentrationControl": mca(rr.getScaledConcentrationControlCoefficientMatrix),
             "fluxControl": mca(rr.getScaledFluxControlCoefficientMatrix),
             "elasticities": mca(rr.getScaledElasticityMatrix),
@@ -107,9 +190,14 @@ class Session:
 
     def handle(self, msg, ctx):
         if msg["type"] in self.HANDLERS:
+            p = msg.get("payload") or {}
             with ctx.lock:  # the shared model is not thread-safe
                 rr = self.model(msg.get("internalState"))
-                return self.HANDLERS[msg["type"]](self, rr, msg.get("payload") or {})
+                if not (msg["type"] == "timeCourse" and p.get("stochastic")):
+                    return self.HANDLERS[msg["type"]](self, rr, p)
+                source = self.source
+            # Gillespie replicates are private models: run them outside the shared lock so other requests proceed
+            return self.time_course(None, p, ctx, source)
         if msg.get("internalState") is not None:
             with ctx.lock:
                 self.model(msg["internalState"])
@@ -145,27 +233,51 @@ class Ctx:
 
 
 async def serve_socket(ws):
+    origin = ws.request.headers.get("Origin")
+    if origin is not None and not ALLOWED_ORIGIN.fullmatch(origin):
+        await ws.close(1008, "origin not allowed")
+        return
     session, lock, tasks = Session(), __import__("threading").Lock(), {}
     loop = asyncio.get_running_loop()
-    send = lambda obj: asyncio.run_coroutine_threadsafe(ws.send(json.dumps(obj, default=_json_default)), loop)
+
+    def send(obj):  # progress frames: drop one that cannot be encoded rather than kill the job
+        try:
+            frame = _dumps(obj)
+        except (TypeError, ValueError) as e:
+            print(f"nitro: dropped progress frame: {e}", file=sys.stderr)
+            return
+        asyncio.run_coroutine_threadsafe(ws.send(frame), loop)
 
     async def run(msg):
         ctx = tasks[msg["id"]] = Ctx(session, lock, send, msg["id"])
         try:
-            out = {"id": msg["id"], "data": await asyncio.to_thread(session.handle, msg, ctx)}
+            # encode here so an unencodable result (unknown type, NaN) becomes an error, not a silent hang
+            frame = _dumps({"id": msg["id"], "data": await asyncio.to_thread(session.handle, msg, ctx)})
         except Exception as e:  # report every engine failure to the UI; never fabricate a result
-            out = {"id": msg.get("id", -1), "errorMessage": f"{type(e).__name__}: {e}"}
+            frame = _dumps({"id": msg.get("id", -1), "errorMessage": f"{type(e).__name__}: {e}"})
         finally:
             tasks.pop(msg["id"], None)
-        await ws.send(json.dumps(out, default=_json_default))
+        try:
+            await ws.send(frame)
+        except websockets.ConnectionClosed:
+            pass  # the UI went away; nothing to report to
 
-    async for raw in ws:
-        msg = json.loads(raw)
-        if msg.get("type") == "cancel":
-            if msg.get("id") in tasks:
-                tasks[msg["id"]].cancelled = True
-            continue
-        asyncio.create_task(run(msg))
+    try:
+        async for raw in ws:
+            msg = json.loads(raw)
+            if msg.get("type") == "cancel":
+                if msg.get("id") in tasks:
+                    tasks[msg["id"]].cancelled = True
+                continue
+            asyncio.create_task(run(msg))
+    finally:  # reload, tab close or crash: stop every job still running for this socket
+        for ctx in list(tasks.values()):
+            ctx.cancelled = True
+
+
+def _dumps(obj):
+    """Strict JSON: NaN/Infinity raise instead of producing frames the browser's JSON.parse rejects."""
+    return json.dumps(obj, default=_json_default, allow_nan=False)
 
 
 def _json_default(o):
@@ -178,7 +290,7 @@ def _json_default(o):
 
 async def main():
     async with websockets.serve(serve_socket, HOST, PORT, max_size=2**26):
-        print(f"Iridium Nitro engine on ws://{HOST}:{PORT}", flush=True)
+        print(f"Hwacha engine on ws://{HOST}:{PORT}", flush=True)
         await asyncio.Future()
 
 

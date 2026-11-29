@@ -1,0 +1,34 @@
+{
+ "id": "zero_order",
+ "name": "Zero order (constant rate)",
+ "version": 1,
+ "enabled": true,
+ "association_floor": 0.02,
+ "expression": "k",
+ "roles": {
+  "k": {
+   "kind": "parameter",
+   "semantics": "rate_constant",
+   "positive": true
+  }
+ },
+ "naming_conventions": {
+  "k": [
+   "k",
+   "k1",
+   "v",
+   "V",
+   "kf",
+   "vmax"
+  ]
+ },
+ "applicability": {
+  "reactants": ">=1"
+ },
+ "invariants": [
+  {
+   "type": "nonnegative"
+  }
+ ],
+ "notes": "A step running at a fixed rate -- a saturated enzyme, a controlled infusion. Often it is instead a substrate left out of the rate law by mistake, which is why S017 still reports the reactant that does not appear."
+}

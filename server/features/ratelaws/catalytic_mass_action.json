@@ -1,0 +1,60 @@
+{
+ "id": "catalytic_mass_action",
+ "association_floor": 0.08,
+ "name": "Catalytic mass action",
+ "version": 1,
+ "enabled": true,
+ "generative": true,
+ "expression": "k * prod(Ej) * prod(Si^ai)",
+ "roles": {
+  "k": {
+   "kind": "parameter",
+   "semantics": "rate_constant",
+   "positive": true
+  },
+  "Ej": {
+   "kind": "species",
+   "position": "modifier",
+   "cardinality": "n"
+  },
+  "Si": {
+   "kind": "species",
+   "position": "substrate",
+   "cardinality": "n",
+   "exponent": "ai"
+  }
+ },
+ "naming_conventions": {
+  "k": [
+   "k",
+   "kcat",
+   "ks",
+   "V",
+   "v",
+   "kf"
+  ]
+ },
+ "applicability": {
+  "modifiers": ">=1",
+  "exponents_from": "stoichiometry"
+ },
+ "invariants": [
+  {
+   "type": "zero_at_any_zero",
+   "vars": [
+    "Ej"
+   ]
+  },
+  {
+   "type": "nonnegative"
+  },
+  {
+   "type": "monotonic",
+   "vars": [
+    "Ej"
+   ],
+   "direction": "increasing"
+  }
+ ],
+ "notes": "The modifiers constraint is load-bearing: with no modifier this instantiates to plain mass action and the two laws would tie on every ordinary reaction."
+}

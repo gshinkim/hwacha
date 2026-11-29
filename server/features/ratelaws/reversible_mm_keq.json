@@ -1,0 +1,149 @@
+{
+ "id": "reversible_mm_keq",
+ "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+ "version": 1,
+ "enabled": true,
+ "expression": "(Vf/Ks)*(S - P/Keq)/(1 + S/Ks + P/Kp)",
+ "roles": {
+  "S": {
+   "kind": "species",
+   "position": "substrate"
+  },
+  "P": {
+   "kind": "species",
+   "position": "product"
+  },
+  "Vf": {
+   "kind": "parameter",
+   "semantics": "max_rate",
+   "positive": true
+  },
+  "Ks": {
+   "kind": "parameter",
+   "semantics": "half_saturation",
+   "positive": true
+  },
+  "Kp": {
+   "kind": "parameter",
+   "semantics": "half_saturation",
+   "positive": true
+  },
+  "Keq": {
+   "kind": "parameter",
+   "semantics": "equilibrium_constant",
+   "positive": true
+  }
+ },
+ "naming_conventions": {
+  "Vf": [
+   "Vf",
+   "Vmax",
+   "Vmaxf",
+   "V"
+  ],
+  "Ks": [
+   "Ks",
+   "Kms",
+   "KmS",
+   "Km",
+   "Ka"
+  ],
+  "Kp": [
+   "Kp",
+   "Kmp",
+   "KmP"
+  ],
+  "Keq": [
+   "Keq",
+   "keq",
+   "Ke",
+   "K_eq"
+  ]
+ },
+ "applicability": {
+  "reactants": "1",
+  "products": "1"
+ },
+ "sampling": {
+  "S": {
+   "scale": "log",
+   "range": [
+    "1e-3",
+    "1e3"
+   ],
+   "n": 48
+  },
+  "P": {
+   "scale": "log",
+   "range": [
+    "1e-3",
+    "1e1"
+   ],
+   "n": 4
+  },
+  "Ks": {
+   "scale": "log",
+   "range": [
+    "1e-1",
+    "1e1"
+   ],
+   "n": 3
+  },
+  "Kp": {
+   "scale": "log",
+   "range": [
+    "1e-1",
+    "1e1"
+   ],
+   "n": 3
+  },
+  "Vf": {
+   "scale": "log",
+   "range": [
+    "1e-1",
+    "1e1"
+   ],
+   "n": 3
+  },
+  "Keq": {
+   "scale": "log",
+   "range": [
+    "1e-1",
+    "1e1"
+   ],
+   "n": 3
+  }
+ },
+ "invariants": [
+  {
+   "type": "zero_at",
+   "point": {
+    "S": "0",
+    "P": "0"
+   }
+  },
+  {
+   "type": "zero_at",
+   "point": {
+    "S": "P/Keq"
+   }
+  },
+  {
+   "type": "monotonic",
+   "var": "S",
+   "direction": "increasing"
+  },
+  {
+   "type": "monotonic",
+   "var": "P",
+   "direction": "decreasing"
+  },
+  {
+   "type": "limit",
+   "var": "S",
+   "to": "inf",
+   "equals": "Vf"
+  }
+ ],
+ "notes": "The rate is zero exactly at S = P/Keq, which is what the equilibrium constant means and what the second invariant pins down. Written with Ks in the numerator prefactor, which is how the form is conventionally set out; Vf*(S - P/Keq)/(Ks*(1 + S/Ks + P/Kp)) is the same rate but a different tree, and is reported as a regrouping."
+}

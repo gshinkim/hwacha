@@ -1,0 +1,139 @@
+{
+ "id": "reversible_mm",
+ "name": "Reversible Michaelis-Menten",
+ "version": 1,
+ "enabled": true,
+ "expression": "(Vf*S/Ks - Vr*P/Kp)/(1 + S/Ks + P/Kp)",
+ "roles": {
+  "S": {
+   "kind": "species",
+   "position": "substrate"
+  },
+  "P": {
+   "kind": "species",
+   "position": "product"
+  },
+  "Vf": {
+   "kind": "parameter",
+   "semantics": "max_rate",
+   "positive": true
+  },
+  "Vr": {
+   "kind": "parameter",
+   "semantics": "max_rate",
+   "positive": true
+  },
+  "Ks": {
+   "kind": "parameter",
+   "semantics": "half_saturation",
+   "positive": true
+  },
+  "Kp": {
+   "kind": "parameter",
+   "semantics": "half_saturation",
+   "positive": true
+  }
+ },
+ "naming_conventions": {
+  "Vf": [
+   "Vf",
+   "Vmaxf",
+   "Vfwd"
+  ],
+  "Vr": [
+   "Vr",
+   "Vmaxr",
+   "Vrev"
+  ],
+  "Ks": [
+   "Ks",
+   "Kms",
+   "KmS"
+  ],
+  "Kp": [
+   "Kp",
+   "Kmp",
+   "KmP"
+  ]
+ },
+ "sampling": {
+  "S": {
+   "scale": "log",
+   "range": [
+    "1e-3",
+    "1e3"
+   ],
+   "n": 48
+  },
+  "P": {
+   "scale": "log",
+   "range": [
+    "1e-3",
+    "1e1"
+   ],
+   "n": 4
+  },
+  "Ks": {
+   "scale": "log",
+   "range": [
+    "1e-1",
+    "1e1"
+   ],
+   "n": 3
+  },
+  "Kp": {
+   "scale": "log",
+   "range": [
+    "1e-1",
+    "1e1"
+   ],
+   "n": 3
+  },
+  "Vf": {
+   "scale": "log",
+   "range": [
+    "1e-1",
+    "1e1"
+   ],
+   "n": 3
+  },
+  "Vr": {
+   "scale": "log",
+   "range": [
+    "1e-1",
+    "1e1"
+   ],
+   "n": 3
+  }
+ },
+ "applicability": {
+  "reactants": "1",
+  "products": "1"
+ },
+ "invariants": [
+  {
+   "type": "zero_at",
+   "point": {
+    "S": "0",
+    "P": "0"
+   }
+  },
+  {
+   "type": "monotonic",
+   "var": "S",
+   "direction": "increasing"
+  },
+  {
+   "type": "monotonic",
+   "var": "P",
+   "direction": "decreasing"
+  },
+  {
+   "type": "limit",
+   "var": "S",
+   "to": "inf",
+   "equals": "Vf"
+  }
+ ],
+ "notes": "Runs backwards when the product is in excess, so it declares no non-negativity."
+}

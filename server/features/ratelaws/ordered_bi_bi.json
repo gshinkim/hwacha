@@ -1,0 +1,62 @@
+{
+ "id": "ordered_bi_bi",
+ "name": "Ordered bi-bi",
+ "version": 1,
+ "enabled": true,
+ "expression": "Vm*A*B/(KiA*KmB + KmB*A + KmA*B + A*B)",
+ "roles": {
+  "A": {
+   "kind": "species",
+   "position": "substrate"
+  },
+  "B": {
+   "kind": "species",
+   "position": "substrate"
+  },
+  "Vm": {
+   "kind": "parameter",
+   "semantics": "max_rate",
+   "positive": true
+  },
+  "KiA": {
+   "kind": "parameter",
+   "semantics": "dissociation",
+   "positive": true
+  },
+  "KmA": {
+   "kind": "parameter",
+   "semantics": "half_saturation",
+   "positive": true
+  },
+  "KmB": {
+   "kind": "parameter",
+   "semantics": "half_saturation",
+   "positive": true
+  }
+ },
+ "applicability": {
+  "reactants": "2",
+  "products": ">=1"
+ },
+ "invariants": [
+  {
+   "type": "zero_at_any_zero",
+   "vars": [
+    "A",
+    "B"
+   ]
+  },
+  {
+   "type": "nonnegative"
+  },
+  {
+   "type": "monotonic",
+   "vars": [
+    "A",
+    "B"
+   ],
+   "direction": "increasing"
+  }
+ ],
+ "notes": "Two substrates binding in a fixed order."
+}

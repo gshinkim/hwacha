@@ -1,0 +1,92 @@
+{
+ "id": "hill_repression",
+ "name": "Hill repression",
+ "version": 1,
+ "enabled": true,
+ "expression": "Vm*K^n/(K^n + S^n)",
+ "roles": {
+  "S": {
+   "kind": "species",
+   "position": "substrate"
+  },
+  "Vm": {
+   "kind": "parameter",
+   "semantics": "max_rate",
+   "positive": true
+  },
+  "K": {
+   "kind": "parameter",
+   "semantics": "half_saturation",
+   "positive": true
+  },
+  "n": {
+   "kind": "parameter",
+   "semantics": "cooperativity",
+   "positive": true
+  }
+ },
+ "naming_conventions": {
+  "n": [
+   "n",
+   "h",
+   "nH"
+  ],
+  "K": [
+   "K",
+   "Kd",
+   "Ki"
+  ]
+ },
+ "sampling": {
+  "S": {
+   "scale": "log",
+   "range": [
+    "1e-3",
+    "1e3"
+   ],
+   "n": 64
+  },
+  "n": {
+   "scale": "linear",
+   "range": [
+    "1",
+    "4"
+   ],
+   "n": 4
+  }
+ },
+ "applicability": {
+  "reactants": "1",
+  "products": ">=1"
+ },
+ "invariants": [
+  {
+   "type": "nonnegative",
+   "domain": {
+    "S": [
+     "0",
+     "inf"
+    ]
+   }
+  },
+  {
+   "type": "monotonic",
+   "var": "S",
+   "direction": "decreasing"
+  },
+  {
+   "type": "limit",
+   "var": "S",
+   "to": "inf",
+   "equals": "0"
+  },
+  {
+   "type": "value_at",
+   "point": {
+    "S": "K"
+   },
+   "equals": "Vm/2"
+  }
+ ],
+ "notes": "Falls with the repressor rather than rising with it."
+}

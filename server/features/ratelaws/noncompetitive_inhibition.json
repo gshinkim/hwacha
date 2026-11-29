@@ -1,0 +1,92 @@
+{
+ "id": "noncompetitive_inhibition",
+ "name": "Non-competitive inhibition",
+ "version": 1,
+ "enabled": true,
+ "expression": "Vm*S/((Km + S)*(1 + I/Ki))",
+ "roles": {
+  "S": {
+   "kind": "species",
+   "position": "substrate"
+  },
+  "I": {
+   "kind": "species",
+   "position": "inhibitor"
+  },
+  "Vm": {
+   "kind": "parameter",
+   "semantics": "max_rate",
+   "positive": true
+  },
+  "Km": {
+   "kind": "parameter",
+   "semantics": "half_saturation",
+   "positive": true
+  },
+  "Ki": {
+   "kind": "parameter",
+   "semantics": "dissociation",
+   "positive": true
+  }
+ },
+ "naming_conventions": {
+  "Vm": [
+   "Vm",
+   "Vmax"
+  ],
+  "Km": [
+   "Km",
+   "KM"
+  ],
+  "Ki": [
+   "Ki",
+   "KI",
+   "Kin"
+  ]
+ },
+ "applicability": {
+  "reactants": "1",
+  "products": ">=1"
+ },
+ "invariants": [
+  {
+   "type": "zero_at",
+   "point": {
+    "S": "0"
+   }
+  },
+  {
+   "type": "nonnegative",
+   "domain": {
+    "S": [
+     "0",
+     "inf"
+    ]
+   }
+  },
+  {
+   "type": "monotonic",
+   "var": "S",
+   "direction": "increasing"
+  },
+  {
+   "type": "monotonic",
+   "var": "I",
+   "direction": "decreasing"
+  },
+  {
+   "type": "limit",
+   "var": "S",
+   "to": "inf",
+   "equals": "Vm/(1 + I/Ki)"
+  },
+  {
+   "type": "value_at",
+   "point": {
+    "S": "Km"
+   },
+   "equals": "Vm/(2*(1 + I/Ki))"
+  }
+ ],
+ "notes": "The inhibition term multiplies the whole denominator, so the half-saturation point stays at Km while the ceiling falls -- which is what tells it apart from the uncompetitive form."
+}

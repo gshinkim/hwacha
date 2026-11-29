@@ -1,0 +1,54 @@
+{
+ "id": "modifier_proportional",
+ "association_floor": 0.08,
+ "name": "Modifier-proportional (zero order in substrate)",
+ "version": 1,
+ "enabled": true,
+ "generative": true,
+ "expression": "k * prod(Ej)",
+ "roles": {
+  "k": {
+   "kind": "parameter",
+   "semantics": "rate_constant",
+   "positive": true
+  },
+  "Ej": {
+   "kind": "species",
+   "position": "modifier",
+   "cardinality": "n"
+  }
+ },
+ "naming_conventions": {
+  "k": [
+   "k",
+   "kcat",
+   "ks",
+   "V",
+   "v",
+   "kf"
+  ]
+ },
+ "applicability": {
+  "reactants": ">=1",
+  "modifiers": ">=1"
+ },
+ "invariants": [
+  {
+   "type": "zero_at_any_zero",
+   "vars": [
+    "Ej"
+   ]
+  },
+  {
+   "type": "nonnegative"
+  },
+  {
+   "type": "monotonic",
+   "vars": [
+    "Ej"
+   ],
+   "direction": "increasing"
+  }
+ ],
+ "notes": "reactants >= 1 is load-bearing: with no substrate this is catalytic mass action exactly, and the two would tie on every synthesis reaction."
+}

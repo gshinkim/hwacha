@@ -1,0 +1,112 @@
+{
+ "id": "michaelis_menten_irrev",
+ "name": "Irreversible Michaelis-Menten",
+ "version": 1,
+ "enabled": true,
+ "expression": "Vm * S / (Km + S)",
+ "roles": {
+  "S": {
+   "kind": "species",
+   "position": "substrate",
+   "cardinality": "1"
+  },
+  "Vm": {
+   "kind": "parameter",
+   "semantics": "max_rate",
+   "positive": true
+  },
+  "Km": {
+   "kind": "parameter",
+   "semantics": "half_saturation",
+   "positive": true
+  }
+ },
+ "naming_conventions": {
+  "Vm": [
+   "Vm",
+   "Vmax",
+   "V_max",
+   "vmax",
+   "Vf"
+  ],
+  "Km": [
+   "Km",
+   "KM",
+   "K_m",
+   "km",
+   "Ks"
+  ],
+  "S": [
+   "S",
+   "s",
+   "Sub",
+   "A"
+  ]
+ },
+ "applicability": {
+  "reactants": "1",
+  "products": ">=1"
+ },
+ "invariants": [
+  {
+   "type": "zero_at",
+   "point": {
+    "S": "0"
+   }
+  },
+  {
+   "type": "nonnegative",
+   "domain": {
+    "S": [
+     "0",
+     "inf"
+    ]
+   }
+  },
+  {
+   "type": "monotonic",
+   "var": "S",
+   "direction": "increasing"
+  },
+  {
+   "type": "limit",
+   "var": "S",
+   "to": "inf",
+   "equals": "Vm"
+  },
+  {
+   "type": "value_at",
+   "point": {
+    "S": "Km"
+   },
+   "equals": "Vm/2"
+  }
+ ],
+ "sampling": {
+  "S": {
+   "scale": "log",
+   "range": [
+    "1e-3",
+    "1e3"
+   ],
+   "n": 64
+  },
+  "Vm": {
+   "scale": "log",
+   "range": [
+    "1e-2",
+    "1e2"
+   ],
+   "n": 6
+  },
+  "Km": {
+   "scale": "log",
+   "range": [
+    "1e-2",
+    "1e2"
+   ],
+   "n": 6
+  }
+ },
+ "notes": "The saturating form. Km is the substrate concentration at half the maximal rate, which is what the value_at invariant asserts."
+}

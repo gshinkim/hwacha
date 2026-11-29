@@ -1,0 +1,85 @@
+{
+ "id": "competitive_inhibition",
+ "name": "Competitive inhibition",
+ "version": 1,
+ "enabled": true,
+ "expression": "Vm*S/(Km*(1 + I/Ki) + S)",
+ "roles": {
+  "S": {
+   "kind": "species",
+   "position": "substrate"
+  },
+  "I": {
+   "kind": "species",
+   "position": "inhibitor"
+  },
+  "Vm": {
+   "kind": "parameter",
+   "semantics": "max_rate",
+   "positive": true
+  },
+  "Km": {
+   "kind": "parameter",
+   "semantics": "half_saturation",
+   "positive": true
+  },
+  "Ki": {
+   "kind": "parameter",
+   "semantics": "dissociation",
+   "positive": true
+  }
+ },
+ "naming_conventions": {
+  "Vm": [
+   "Vm",
+   "Vmax"
+  ],
+  "Km": [
+   "Km",
+   "KM"
+  ],
+  "Ki": [
+   "Ki",
+   "KI",
+   "Kic"
+  ]
+ },
+ "applicability": {
+  "reactants": "1",
+  "products": ">=1"
+ },
+ "invariants": [
+  {
+   "type": "zero_at",
+   "point": {
+    "S": "0"
+   }
+  },
+  {
+   "type": "nonnegative",
+   "domain": {
+    "S": [
+     "0",
+     "inf"
+    ]
+   }
+  },
+  {
+   "type": "monotonic",
+   "var": "S",
+   "direction": "increasing"
+  },
+  {
+   "type": "monotonic",
+   "var": "I",
+   "direction": "decreasing"
+  },
+  {
+   "type": "limit",
+   "var": "S",
+   "to": "inf",
+   "equals": "Vm"
+  }
+ ],
+ "notes": "The inhibitor raises the apparent Km and leaves Vm alone, which is what the limit invariant pins down."
+}

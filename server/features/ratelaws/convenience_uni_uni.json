@@ -1,0 +1,88 @@
+{
+ "id": "convenience_uni_uni",
+ "name": "Convenience kinetics (one substrate, one product)",
+ "version": 1,
+ "enabled": true,
+ "expression": "E*(kf*S/Ks - kr*P/Kp)/(1 + S/Ks + P/Kp)",
+ "roles": {
+  "E": {
+   "kind": "species",
+   "position": "modifier"
+  },
+  "S": {
+   "kind": "species",
+   "position": "substrate"
+  },
+  "P": {
+   "kind": "species",
+   "position": "product"
+  },
+  "kf": {
+   "kind": "parameter",
+   "semantics": "rate_constant",
+   "positive": true
+  },
+  "kr": {
+   "kind": "parameter",
+   "semantics": "rate_constant",
+   "positive": true
+  },
+  "Ks": {
+   "kind": "parameter",
+   "semantics": "half_saturation",
+   "positive": true
+  },
+  "Kp": {
+   "kind": "parameter",
+   "semantics": "half_saturation",
+   "positive": true
+  }
+ },
+ "naming_conventions": {
+  "E": [
+   "E",
+   "Et",
+   "Enz"
+  ],
+  "kf": [
+   "kf",
+   "kcatF",
+   "kcat_f"
+  ],
+  "kr": [
+   "kr",
+   "kcatR",
+   "kcat_r"
+  ]
+ },
+ "applicability": {
+  "reactants": "1",
+  "products": "1"
+ },
+ "invariants": [
+  {
+   "type": "zero_at",
+   "point": {
+    "E": "0"
+   }
+  },
+  {
+   "type": "zero_at",
+   "point": {
+    "S": "0",
+    "P": "0"
+   }
+  },
+  {
+   "type": "monotonic",
+   "var": "S",
+   "direction": "increasing"
+  },
+  {
+   "type": "monotonic",
+   "var": "P",
+   "direction": "decreasing"
+  }
+ ],
+ "notes": "Scales linearly with the enzyme, which is what the zero_at E invariant pins down and what separates it from reversible_mm."
+}

@@ -1,6 +1,6 @@
 reference/
 build/
-iridium-nitro/
+hwacha/
 libroadrunner_nitro/
 __pycache__/
 *.pyc

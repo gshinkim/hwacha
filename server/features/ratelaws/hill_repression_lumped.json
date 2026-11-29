@@ -1,0 +1,87 @@
+{
+ "id": "hill_repression_lumped",
+ "name": "Hill repression (lumped half-saturation)",
+ "version": 1,
+ "enabled": true,
+ "expression": "Vm / (Km + S^n)",
+ "roles": {
+  "Vm": {
+   "kind": "parameter",
+   "semantics": "max_rate",
+   "positive": true
+  },
+  "Km": {
+   "kind": "parameter",
+   "semantics": "half_saturation",
+   "positive": true
+  },
+  "n": {
+   "kind": "parameter",
+   "semantics": "cooperativity",
+   "positive": true
+  },
+  "S": {
+   "kind": "species",
+   "position": "substrate"
+  }
+ },
+ "naming_conventions": {
+  "Vm": [
+   "Vm",
+   "Vmax",
+   "V_max",
+   "VM",
+   "alpha"
+  ],
+  "Km": [
+   "Km",
+   "K",
+   "Kd",
+   "Ki",
+   "K_half"
+  ],
+  "n": [
+   "n",
+   "h",
+   "nH",
+   "p"
+  ]
+ },
+ "sampling": {
+  "S": {
+   "scale": "log",
+   "range": [
+    "1e-3",
+    "1e3"
+   ],
+   "n": 64
+  },
+  "n": {
+   "scale": "linear",
+   "range": [
+    "1",
+    "4"
+   ],
+   "n": 4
+  }
+ },
+ "invariants": [
+  {
+   "type": "nonnegative"
+  },
+  {
+   "type": "monotonic",
+   "vars": [
+    "S"
+   ],
+   "direction": "decreasing"
+  },
+  {
+   "type": "limit",
+   "var": "S",
+   "to": "inf",
+   "equals": "0"
+  }
+ ],
+ "notes": "No S in the numerator, which is what makes it decreasing. Km stands for the whole of K^n."
+}

@@ -1,0 +1,95 @@
+{
+ "id": "hill_activation_lumped",
+ "name": "Hill activation (lumped half-saturation)",
+ "version": 1,
+ "enabled": true,
+ "expression": "Vm * S^n / (Km + S^n)",
+ "roles": {
+  "Vm": {
+   "kind": "parameter",
+   "semantics": "max_rate",
+   "positive": true
+  },
+  "Km": {
+   "kind": "parameter",
+   "semantics": "half_saturation",
+   "positive": true
+  },
+  "n": {
+   "kind": "parameter",
+   "semantics": "cooperativity",
+   "positive": true
+  },
+  "S": {
+   "kind": "species",
+   "position": "substrate"
+  }
+ },
+ "naming_conventions": {
+  "Vm": [
+   "Vm",
+   "Vmax",
+   "V_max",
+   "VM"
+  ],
+  "Km": [
+   "Km",
+   "K",
+   "Kd",
+   "Ka",
+   "K_half"
+  ],
+  "n": [
+   "n",
+   "h",
+   "nH",
+   "p"
+  ]
+ },
+ "applicability": {
+  "reactants": "1"
+ },
+ "sampling": {
+  "S": {
+   "scale": "log",
+   "range": [
+    "1e-3",
+    "1e3"
+   ],
+   "n": 64
+  },
+  "n": {
+   "scale": "linear",
+   "range": [
+    "1",
+    "4"
+   ],
+   "n": 4
+  }
+ },
+ "invariants": [
+  {
+   "type": "zero_at_any_zero",
+   "vars": [
+    "S"
+   ]
+  },
+  {
+   "type": "nonnegative"
+  },
+  {
+   "type": "monotonic",
+   "vars": [
+    "S"
+   ],
+   "direction": "increasing"
+  },
+  {
+   "type": "limit",
+   "var": "S",
+   "to": "inf",
+   "equals": "Vm"
+  }
+ ],
+ "notes": "Km stands for the whole of K^n, which is what is usually fitted and tabulated. Same function as hill_activation, written the way most papers write it."
+}
