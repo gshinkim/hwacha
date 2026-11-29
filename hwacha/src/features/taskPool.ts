@@ -354,6 +354,7 @@ type SocketInfo = {
 
 export class SocketTaskPool extends TaskPool<SocketInfo> {
   #socketInfo: SocketInfo | null;
+  #url: string | null = null;
 
   constructor(options: TaskPoolOptions = {}) {
     super(options);
@@ -361,6 +362,7 @@ export class SocketTaskPool extends TaskPool<SocketInfo> {
   }
 
   connect(url: string) {
+    this.#url = url;
     if (this.#socketInfo) {
       this.#socketInfo.socket.close();
       this._terminateAllTasks(new Error("Connection closed."));
@@ -419,6 +421,13 @@ export class SocketTaskPool extends TaskPool<SocketInfo> {
   }
 
   _getAvailableRunner(): SocketInfo | null {
+    // Engine was not up yet at app start, or restarted: open a fresh socket; queued tasks start on "open".
+    const s = this.#socketInfo?.socket;
+    if (s && s.readyState >= WebSocket.CLOSING && this.#url) {
+      this.#socketInfo = null;
+      this.connect(this.#url);
+      return null;
+    }
     if (this.#socketInfo?.socket?.readyState !== WebSocket.CONNECTING) {
       return this.#socketInfo;
     }
@@ -427,10 +436,11 @@ export class SocketTaskPool extends TaskPool<SocketInfo> {
 
   _delegateTask(task: Task<SocketInfo>, socketInfo: SocketInfo): void {
     if (socketInfo.socket.readyState === WebSocket.CLOSED) {
-      this._terminateTask(task, new Error("WebSocket connecting..."));
+      this._terminateTask(task, new Error("WebSocket closed."));
       return;
     } else if (socketInfo.socket.readyState !== WebSocket.OPEN) {
-      this._terminateTask(task, new Error("WebSocket closed."));
+      this._terminateTask(task, new Error("WebSocket connecting..."));
+      return;
     }
 
     socketInfo.socket.send(

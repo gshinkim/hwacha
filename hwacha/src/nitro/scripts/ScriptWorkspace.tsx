@@ -20,9 +20,9 @@ import styles from "./ScriptWorkspace.module.css";
 
 // Module-level so a run, its output and the draft survive closing the workspace.
 const codeAtom = atomWithStorage("nitro.script.code", EXAMPLES[0].code);
-const consoleAtom = atom<Line[]>([]);
-const proposalAtom = atom<string | null>(null);
-const publishedAtom = atom(false);
+export const consoleAtom = atom<Line[]>([]);
+export const proposalAtom = atom<string | null>(null);
+export const publishedAtom = atom(false);
 const runAtom = atom<AbortController | null>(null);
 const fileNameAtom = atom("script.py");
 

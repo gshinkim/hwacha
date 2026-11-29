@@ -174,6 +174,11 @@ const _createNewProjectAtom = atom(
       shouldSimulateImmediately?: boolean;
     },
   ) => {
+    // Save and release the open project first, or its lock leaks and it can't be deleted until relaunch.
+    if (get(activeProjectFileAtom) !== null) {
+      await set(saveFullProjectAtom);
+      closeCurrentProjectRaw();
+    }
     const [id, data] = params
       ? await newProjectRaw(params.name, params.code)
       : await newProjectRaw();

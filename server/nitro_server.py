@@ -29,7 +29,7 @@ import websockets
 
 import features
 
-HOST, PORT = "127.0.0.1", 47137
+HOST, PORT = "127.0.0.1", int(os.environ.get("HWACHA_PORT", 47137))  # env override for tests
 # Browsers always send Origin on a WebSocket handshake; any web page could otherwise reach script.run / ai.chat.
 # Allow loopback UI origins (launcher :47138, the app's WKWebView, vite dev on any port) and non-browser
 # clients (no Origin: tests, scripts). ponytail: any loopback port is trusted; add a per-launch token if that matters.
@@ -232,6 +232,64 @@ class Ctx:
         self._send({"id": self.id, "progress": data})
 
 
+APP_CLOSED = ("The Hwacha app is not open. Open Hwacha.app (or run scripts/dev.sh and open the page) and try again.")
+
+
+class Bridge:
+    """App bridge (docs/CONTRACTS.md): callers send bridge.call, the server pushes it to the app socket that last sent
+    bridge.hello, and resolves the call with the app's bridge.reply. All state lives on the event loop thread."""
+
+    def __init__(self):
+        self.app, self.pending, self.next = None, {}, 0  # pending: callId -> (future, caller progress fn, app ws)
+
+    async def call(self, msg, progress):
+        p = msg.get("payload") or {}
+        action = p.get("action")
+        if not isinstance(action, str) or not action:
+            raise ValueError("bridge.call needs payload.action")
+        if self.app is None:
+            raise RuntimeError(APP_CLOSED)
+        timeout = min(max(float(p.get("timeoutSec") or 120), 0.1), 3600)
+        self.next += 1
+        cid, app, fut = self.next, self.app, asyncio.get_running_loop().create_future()
+        self.pending[cid] = (fut, progress, app)
+        try:
+            await app.send(_dumps({"bridge": cid, "action": action, "args": p.get("args") or {}}))
+            return await asyncio.wait_for(fut, timeout)
+        except websockets.ConnectionClosed:
+            raise RuntimeError(f"The Hwacha app closed while running {action}. {APP_CLOSED}")
+        except TimeoutError:
+            raise TimeoutError(f"The Hwacha app did not finish {action} within {timeout:g} s.")
+        finally:
+            self.pending.pop(cid, None)
+
+    def reply(self, p):
+        fut = self.pending.get(p.get("call"), (None,))[0]
+        if fut is None or fut.done():
+            raise KeyError(f"No pending bridge call {p.get('call')!r} (it timed out or was already answered).")
+        if p.get("ok"):
+            fut.set_result(p.get("result"))
+        else:
+            fut.set_exception(RuntimeError(str(p.get("error") or "The app reported a failure without a message.")))
+        return {"ok": True}
+
+    async def progress(self, p):
+        entry = self.pending.get(p.get("call"))
+        if entry:  # awaited, not queued, so it reaches the caller before the reply that follows it
+            await entry[1](p.get("progress"))
+        return {"ok": True}
+
+    def closed(self, ws):
+        if self.app is ws:
+            self.app = None
+        for cid, (fut, _, app) in list(self.pending.items()):
+            if app is ws and not fut.done():
+                fut.set_exception(RuntimeError(f"The Hwacha app closed (or reloaded) during call {cid}. {APP_CLOSED}"))
+
+
+BRIDGE = Bridge()
+
+
 async def serve_socket(ws):
     origin = ws.request.headers.get("Origin")
     if origin is not None and not ALLOWED_ORIGIN.fullmatch(origin):
@@ -262,15 +320,38 @@ async def serve_socket(ws):
         except websockets.ConnectionClosed:
             pass  # the UI went away; nothing to report to
 
+    async def bridge(msg):
+        t, p = msg["type"], msg.get("payload") or {}
+        try:
+            if t == "bridge.hello":
+                BRIDGE.app, data = ws, {"ok": True}
+            elif t == "bridge.call":
+                data = await BRIDGE.call(msg, lambda prog: ws.send(_dumps({"id": msg.get("id"), "progress": prog})))
+            elif t == "bridge.progress":
+                data = await BRIDGE.progress(p)
+            else:
+                data = BRIDGE.reply(p)
+            frame = _dumps({"id": msg.get("id"), "data": data})
+        except Exception as e:  # bridge failures are messages, never a hang
+            frame = _dumps({"id": msg.get("id"), "errorMessage": str(e) or type(e).__name__})
+        try:
+            await ws.send(frame)
+        except websockets.ConnectionClosed:
+            pass
+
     try:
         async for raw in ws:
             msg = json.loads(raw)
+            if msg.get("type") in ("bridge.hello", "bridge.call", "bridge.reply", "bridge.progress"):
+                asyncio.create_task(bridge(msg))
+                continue
             if msg.get("type") == "cancel":
                 if msg.get("id") in tasks:
                     tasks[msg["id"]].cancelled = True
                 continue
             asyncio.create_task(run(msg))
     finally:  # reload, tab close or crash: stop every job still running for this socket
+        BRIDGE.closed(ws)
         for ctx in list(tasks.values()):
             ctx.cancelled = True
 

@@ -4,7 +4,7 @@
  * and "Apply to model" writes it with updateEditorContentAtom. A docked AI chat turns proposals into pending diffs too.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useAtomValue, useSetAtom } from "jotai";
+import { atom, useAtom, useAtomValue, useSetAtom } from "jotai";
 import buttonStyles from "@/components/Button.module.css";
 import IconButton from "@/components/IconButton";
 import CrossIcon from "@/assets/icons/CrossIcon.svg?react";
@@ -19,7 +19,9 @@ import styles from "./PathwayWorkspace.module.css";
 import { fitView, lineDiff, nextId, placeNodes, type EditResult, type Op, type PathwayGraph, type Pos, type Report } from "./logic";
 
 type Tool = "select" | "species" | "reaction";
-type Pending = { antimony: string; validation: Report | null; source: "edit" | "ai" };
+export type Pending = { antimony: string; validation: Report | null; source: "edit" | "ai" };
+/** The unapplied edit; an atom so the app bridge (src/nitro/bridge) can put an AI edit here for the user to see. */
+export const pathwayPendingAtom = atom<Pending | null>(null);
 
 const VERDICT_CLASS: Record<string, string> = { pass: styles.pass, fail: styles.fail, error: styles.fail, inconclusive: styles.warn };
 
@@ -28,7 +30,7 @@ const PathwayWorkspace = ({ onClose }: { onClose: () => void }) => {
   const updateEditor = useSetAtom(updateEditorContentAtom);
   const setRightPanel = useSetAtom(currentRightPanelAtom);
 
-  const [pending, setPending] = useState<Pending | null>(null);
+  const [pending, setPending] = useAtom(pathwayPendingAtom);
   const base = pending?.antimony ?? editor;
   const [graph, setGraph] = useState<PathwayGraph | null>(null);
   const [graphError, setGraphError] = useState<string | null>(null);

@@ -129,72 +129,147 @@ SBML, Antimony, a Python/Tellurium script, SED-ML, a COMBINE archive (.omex), CS
 
 ## Let an AI use Hwacha for you (MCP)
 
-MCP (Model Context Protocol) is a standard way for an AI assistant to use an app's tools. Hwacha comes with an MCP server, so Claude Code or Codex can work inside Hwacha the way you would: create a project, type a model, press Simulate, move sliders, fit data, and run the checks. Everything happens in your open Hwacha window, so you can watch it work and take over at any time.
+MCP (Model Context Protocol) is a standard way for an AI assistant to use an app's tools. Hwacha comes with an MCP server, so Claude Code or Codex can work inside Hwacha the way you would: create a project, type a model, press Simulate, move sliders, fit data, and run the checks.
+
+You ask in plain words. The assistant picks the tools. When Hwacha.app is open, everything happens in its window, so you can watch it work and take over at any time.
 
 ### Set it up
 
-On the Mac where Hwacha was built, this is already done. On another Mac, after installing Hwacha, run once in Terminal (replace `<path-to-hwacha>` with where you cloned it):
+On the Mac where Hwacha was built, this is already done: both Claude Code and Codex have a server called `hwacha`.
+
+On another Mac, install Hwacha first. Then run these two lines once in Terminal. Replace `<path-to-hwacha>` with the folder you cloned Hwacha into.
 
 ```sh
 claude mcp add --scope user hwacha -- /opt/homebrew/bin/python3 <path-to-hwacha>/server/mcp_server.py --root "$HOME/Library/Application Support/Hwacha/projects"
 codex mcp add hwacha -- /opt/homebrew/bin/python3 <path-to-hwacha>/server/mcp_server.py --root "$HOME/Library/Application Support/Hwacha/projects"
 ```
 
-Check it with `claude mcp list` (it should say **Connected**) or `codex mcp list`. Then open **Hwacha.app** and ask the assistant in plain words.
+You only need the line for the assistant you use. Check it with `claude mcp list` (it should say **Connected**) or `codex mcp list`. Then open **Hwacha.app** and start a new Claude Code or Codex session.
 
 ### What the AI can do
 
-Tools whose names start with `app_` work in the open Hwacha window: the results appear on screen, exactly as if you had clicked. Example requests are things you could type to Claude or Codex.
+Tools whose names start with `app_` work in the open Hwacha window. The results appear on screen, exactly as if you had clicked. The requests in the right-hand column are examples of what you could type to Claude or Codex. You do not need to name the tool.
 
 **Projects**
 | Tool | What it does | You could ask |
 |---|---|---|
 | `app_status` | Says which project, tab and panel are open. | "What's open in Hwacha right now?" |
 | `app_projects_list` | Lists your saved projects. | "Show me my Hwacha projects." |
-| `app_projects_create` | Makes a new project (blank, from your model text, an example or a BioModels id) and opens it. | "Make a new project called Glycolysis test with a three-step pathway." |
+| `app_projects_create` | Makes a new project and opens it, like File > New. It can start blank, from model text, from an example or from a BioModels id. | "Make a new project called Glycolysis test with a three-step pathway." |
 | `app_projects_open` | Opens a project by name or id. | "Open my Lac operon project." |
 | `app_projects_rename` | Renames the open project. | "Rename this project to Draft 2." |
-| `app_projects_delete` | Deletes a project. Refuses unless the request confirms it. | "Delete the E2E test project, yes I'm sure." |
+| `app_projects_delete` | Deletes a project for good. It is refused unless the request confirms it. | "Delete the E2E test project, yes I'm sure." |
 
-**Model, examples and BioModels**
+**Model**
 | Tool | What it does | You could ask |
 |---|---|---|
 | `app_model_get` | Reads the model text in the editor. | "Explain what this model does." |
-| `app_model_set` | Replaces the model text, as if you typed it. You can undo it in the editor. | "Add a degradation reaction for B with rate 0.1." |
-| `app_examples_list`, `app_examples_load` | Lists or loads the built-in example models. | "Load the Lorenz attractor example." |
-| `app_biomodels_search`, `app_biomodels_open` | Searches BioModels and opens a model as a new project. | "Find a published glycolysis model and open it." |
+| `app_model_set` | Replaces the model text, as if you typed it, and reports any errors. You can undo it in the editor. | "Add a degradation reaction for B with rate 0.1." |
 
-**Simulate and explore**
+**Examples and BioModels**
 | Tool | What it does | You could ask |
 |---|---|---|
-| `app_sim_time_course` | Runs a time course and plots it (optionally stochastic, with replicates). | "Simulate 0 to 50 with 500 points." |
-| `app_sim_steady_state` | Finds the steady state with eigenvalues, Jacobian and control coefficients, shown in the Steady State tab. | "Is this system stable, and which reaction controls the flux?" |
-| `app_sim_scan` | Sweeps one parameter and plots the result. | "Scan k1 from 0.01 to 10 on a log scale and plot the peak of B." |
-| `app_sliders_set` | Moves sliders and re-simulates. | "Set k2 to 0.5 and show me the plot." |
-| `app_sliders_copy_to_model` | Writes the slider values into the model. | "Keep these slider values in the model." |
+| `app_examples_list` | Lists the built-in example models. | "Which example models does Hwacha have?" |
+| `app_examples_load` | Loads an example into the editor, like Examples > name. | "Load the Lorenz attractor example." |
+| `app_biomodels_search` | Searches the BioModels database. | "Find published glycolysis models on BioModels." |
+| `app_biomodels_open` | Downloads a BioModels model and opens it as a new project. | "Open BIOMD0000000012 as a new project." |
 
-**Calibrate, validate, pathway, scripts**
+**Simulate**
 | Tool | What it does | You could ask |
 |---|---|---|
-| `app_calibrate_import` | Loads a data table into Calibrate and maps columns to the model. | "Use the data in ~/Downloads/run3.csv." |
-| `app_calibrate_parameters` | Chooses which parameters to fit and their ranges. | "Fit only k1 and k2, between 0.001 and 10." |
-| `app_calibrate_run` | Runs a fit (Quick, Balanced, Thorough or Ultra) and shows the results with confidence intervals. | "Fit the model with Ultra and tell me how sure we can be." |
-| `app_calibrate_apply` | Writes the fitted values into the model, the same as pressing Apply. | "Apply that fit." |
-| `app_validate_run` | Runs the checks (BioProof, BioReceipt, ChronoCell, ModelMRI, BioBit, rate laws, structure). | "Check this model for contradictions and dead reactions." |
-| `app_pathway_graph`, `app_pathway_edit`, `app_pathway_apply` | Reads the network, proposes edits shown as a reviewable change in the Pathway tab, and applies them. | "Add an inhibitor of J1 and show me the change before applying it." |
-| `app_scripts_list`, `app_scripts_save`, `app_scripts_run`, `app_scripts_read` | Manages and runs Python scripts in the project's folder. | "Write a script that scans k1 and saves a CSV, then run it." |
-| `app_export` | Exports SBML, Antimony, Python, SED-ML, a COMBINE archive or CSV. | "Export this as SBML." |
-| `app_ui_show` | Switches tabs and panels, shows or hides sliders and chat, changes the theme. | "Show me the 3D view in dark mode." |
+| `app_sim_time_course` | Runs a time course and plots it. It can also run stochastic simulations with replicates. | "Simulate from 0 to 50 with 500 points." |
 
-**Without the app open**
-The tools without the `app_` prefix (`load_model`, `simulate`, `steady_state`, `mca`, `parameter_scan`, `import_dataset`, `run_local_fit`, `run_multistart_fit`, `run_global_fit`, `run_hybrid_fit`, `get_fit_results`, `validate_calibration_problem`, `export_calibration_problem`, `propose_parameter_update`, plus every engine feature by name such as `val_run_all` or `calib_fit`) run the same engine in the background. Use them for batch work. Their results do not appear in the window. See [docs/MCP.md](docs/MCP.md).
+**Sliders**
+| Tool | What it does | You could ask |
+|---|---|---|
+| `app_sliders_set` | Moves sliders and re-simulates, like dragging them. | "Set k2 to 0.5 and show me the plot." |
+| `app_sliders_copy_to_model` | Writes the current slider values into the model text. | "Keep these slider values in the model." |
+
+**Steady state and control**
+| Tool | What it does | You could ask |
+|---|---|---|
+| `app_sim_steady_state` | Finds the steady state and shows it in the Steady State tab, with eigenvalues, Jacobian, elasticities and control coefficients. | "Is this system stable, and which reaction controls the flux?" |
+
+**Parameter scan**
+| Tool | What it does | You could ask |
+|---|---|---|
+| `app_sim_scan` | Sweeps one parameter in the Parameter Scan panel and plots the result, as time courses or steady states. | "Scan k1 from 0.01 to 10 on a log scale and plot the steady state of B." |
+
+**Calibrate (fit the model to data)**
+| Tool | What it does | You could ask |
+|---|---|---|
+| `app_calibrate_import` | Loads a data table into Calibrate > Data and suggests which column matches which species. The assistant passes the table as text, so it reads the file first. | "Use the data in run3.csv for calibration." |
+| `app_calibrate_parameters` | Shows or changes which parameters are fitted, with their ranges and scale. | "Fit only k1 and k2, between 0.001 and 10." |
+| `app_calibrate_run` | Runs a fit (Quick, Balanced, Thorough or Ultra, or a named method) and shows estimates, confidence intervals, cost and AIC/BIC in Calibrate > Results. | "Fit the model with Balanced and tell me how sure we can be." |
+| `app_calibrate_apply` | Writes the fitted values into the model, the same as pressing Apply. | "Apply that fit to the model." |
+
+**Validate**
+| Tool | What it does | You could ask |
+|---|---|---|
+| `app_validate_run` | Runs the checks in the Validate tab (BioProof, BioReceipt, ChronoCell, ModelMRI, BioBit, rate laws, structure), or only the ones you name. | "Check this model for contradictions and dead reactions." |
+
+**Pathway**
+| Tool | What it does | You could ask |
+|---|---|---|
+| `app_pathway_graph` | Reads the network shown in the Pathway tab: species, reactions and links. | "Which species have no reaction producing them?" |
+| `app_pathway_edit` | Stages edits as a reviewable change in the Pathway tab. Nothing changes yet. | "Add an inhibitor of J1 and show me the change." |
+| `app_pathway_apply` | Applies the staged change to the model, like pressing Apply. | "Looks good, apply it." |
+
+**Scripts**
+| Tool | What it does | You could ask |
+|---|---|---|
+| `app_scripts_list` | Lists the project's Python scripts and the files they made. | "What scripts does this project have?" |
+| `app_scripts_save` | Saves a Python script in the Scripts tab. | "Write a script that scans k1 and saves a CSV." |
+| `app_scripts_run` | Runs a saved script, or new code, in the Scripts tab. You see the code and its output. | "Run that script." |
+| `app_scripts_read` | Reads a script, or an image a script produced. | "Show me the plot the script saved." |
+
+**Export**
+| Tool | What it does | You could ask |
+|---|---|---|
+| `app_export` | Exports the open project as SBML, Antimony, a Python script, SED-ML, a COMBINE archive (.omex) or CSV results. | "Export this model as SBML." |
+
+**Window**
+| Tool | What it does | You could ask |
+|---|---|---|
+| `app_ui_show` | Switches project tabs, results tabs and left panels, shows or hides the sliders and the chat, and changes the theme. | "Show me the 3D view in dark mode." |
+
+**Without the app open (headless tools)**
+
+These tools run the same engine in the background. They work when Hwacha.app is closed, and their results do not appear in the window. They hold their own model, separate from the window. Use them for batch work, or when you only want numbers. Files they read or write must be in the projects folder.
+
+| Tool | What it does | You could ask |
+|---|---|---|
+| `load_model`, `get_model` | Loads a model from text or from an Antimony or SBML file in the projects folder, or reads back the loaded one. | "Without opening Hwacha, load model.xml from my projects folder." |
+| `inspect_model`, `model_info` | Lists species, reactions, parameters and the stoichiometry matrix. | "How many reactions does this model have?" |
+| `simulate` | Runs a time course and returns the numbers. | "Simulate it to t=100 and tell me the peak of B." |
+| `steady_state`, `mca` | Finds the steady state, or only the control coefficients and elasticities. | "Give me the flux control coefficients." |
+| `parameter_scan` | Sweeps one parameter, as steady states or time courses. | "How does steady-state C change as k2 goes from 0.1 to 1?" |
+| `import_dataset`, `calib_parse_data`, `calib_suggest_mapping` | Reads a CSV, TSV, JSON or Excel file and suggests how its columns match the model. | "Read data.xlsx and tell me which columns match the model." |
+| `calib_suggest_parameters` | Suggests which parameters to fit and starting ranges. | "Which parameters should I fit?" |
+| `validate_calibration_problem`, `calib_validate` | Checks a fitting setup for mistakes before running it. | "Is this fit set up correctly?" |
+| `run_local_fit`, `run_multistart_fit`, `run_global_fit`, `run_hybrid_fit`, `calib_fit` | Fits parameters with a local, multistart, global or hybrid method. | "Run a multistart fit with 20 starts in the background." |
+| `get_fit_results` | Returns the results of an earlier fit from the same session. | "Show the results of the last fit." |
+| `propose_parameter_update` | Writes the model text with new parameter values and shows the difference. It saves a file only when asked. | "Show me the model with the fitted values, but don't save it." |
+| `export_calibration_problem`, `calib_script` | Saves the fitting setup as JSON, or as a Python script that reproduces the fit. | "Save this fit as a script I can rerun." |
+| `val_tools`, `val_run_all` | Lists the validation checks, or runs them all. | "Run every validation check." |
+| `val_bioproof_run`, `val_bioreceipt_run`, `val_chronocell_run`, `val_modelmri_run`, `val_biobit_run`, `val_ratelaws_run`, `val_structure_run` | Runs one validation check. | "Only check the rate laws." |
+| `pathway_graph`, `pathway_edit`, `pathway_validate_edit` | Reads the network, or proposes and checks an edit. The edit comes back as a proposal and is never applied. | "Propose adding a feedback loop from C to J1." |
+| `pathway_search_annotation`, `pathway_suggest_annotations` | Looks up ChEBI, UniProt or GO terms for species. | "Suggest ChEBI annotations for my species." |
+| `export_sbml`, `export_python`, `export_sedml`, `export_omex`, `export_metadata_parse` | Exports SBML, Python, SED-ML or a COMBINE archive, or reads export metadata. | "Make a COMBINE archive of this model." |
+| `core_ping` | Checks that the engine answers. | "Is the Hwacha engine working?" |
+
+[docs/MCP.md](docs/MCP.md) lists every tool with its inputs.
 
 ### Limits and safety
-- The `app_` tools need Hwacha.app to be open. If it is closed, the assistant is told to ask you to open it.
-- The assistant can read and write files only inside `~/Library/Application Support/Hwacha/projects`. It has no tool to run shell commands.
-- Deleting a project needs an explicit confirmation in the request.
-- Every number comes from the simulation engine. Fits never claim to have found the best possible answer.
+- The `app_` tools need Hwacha.app to be open. If it is closed, the assistant is told to ask you to open it. The headless tools work without it.
+- If Hwacha is open in more than one window (for example the app and a browser tab from `scripts/dev.sh`), the assistant works in the window you clicked into last.
+- The assistant can read and write files only inside `~/Library/Application Support/Hwacha/projects`. It has no tool to run shell commands. Python runs only through the Scripts tab, where you see the code and its output.
+- Deleting a project needs an explicit confirmation in the request. Without it, the server refuses before the app is reached.
+- Every number the tools return comes from the simulation engine. If the assistant quotes a number, ask which tool produced it.
+- A fit that converges has met the optimizer's criteria. That does not prove it found the best possible answer (the global optimum), and Hwacha never claims it did.
+- Long fits can run past the default two-minute wait. Ask for a longer wait with Thorough or Ultra.
 - Your model text goes to the AI provider you use (Anthropic for Claude, OpenAI for Codex), like any message to them.
+- To check the whole path for real, open Hwacha.app, click into its window, and run `python3 tests/e2e_mcp_app.py`. It creates two test projects, uses every feature like a person would, and deletes them again.
 
 ## For developers
 

@@ -79,3 +79,44 @@ Every `run` returns a Report:
 
 ### MCP (`server/mcp_server.py`)
 stdio JSON-RPC MCP server exposing selected `features.HANDLERS` + simulation as tools with JSON schemas. No shell tool. Model edits return proposals, never write files outside a chosen project dir.
+
+## App bridge (AI drives the open Hwacha window like a person)
+
+The MCP server (or any local client) asks the **running app** to do things through the engine server. Everything the
+AI does is visible in the window and uses the same atoms/actions as clicks, so projects it creates appear in the app.
+
+Wire protocol (all on ws://127.0.0.1:47137, same envelope as CONTRACTS above):
+1. App registers: on every socket open, `src/nitro/bridge/` sends `{"type":"bridge.hello","id":n,"payload":{"client":"hwacha-app","version":1}}`. Server answers `{"ok":true}` and remembers that socket as *the app* (latest hello wins; drop it on close).
+2. Caller → server: `{"type":"bridge.call","id":n,"payload":{"action":"<name>","args":{...},"timeoutSec":120}}`.
+3. Server → app (push, not a reply): `{"bridge":<callId>,"action":"<name>","args":{...}}` where callId is a server-unique int.
+4. App → server: `{"type":"bridge.reply","id":m,"payload":{"call":<callId>,"ok":true,"result":{...}}}` or `{"call":<callId>,"ok":false,"error":"..."}`. Server answers the reply itself with `{"ok":true}` and resolves step 2 with `data=result` or `errorMessage=error`.
+5. No app registered → step 2 fails immediately with errorMessage `"The Hwacha app is not open. Open Hwacha.app (or run scripts/dev.sh and open the page) and try again."`. Timeout → errorMessage naming the action.
+Optional progress: app may send `{"type":"bridge.progress","id":m,"payload":{"call":<callId>,"progress":{...}}}`; server forwards as progress on the step-2 request.
+
+Actions (args → result). Every action returns JSON; numbers come from the engine; anything not done says so.
+| action | args | result |
+|---|---|---|
+| app.status | {} | {project:{id,name}\|null, projectTab, resultsTab, leftPanel, theme, engine:"connected"} |
+| projects.list | {} | {projects:[{id,name,updated}]} |
+| projects.create | {name?, antimony?, example?, biomodelsId?, simulate?:true} | {id,name} — opens it, like File > New |
+| projects.open | {id? , name?} | {id,name} |
+| projects.rename | {name} | {id,name} (active project) |
+| projects.delete | {id, confirm:true} | {deleted:id} — refuses without confirm:true |
+| model.get | {} | {antimony} |
+| model.set | {antimony} | {ok, errors?} — replaces editor text (undoable in editor) |
+| examples.list / examples.load | {} / {name} | {examples:[names]} / {name} |
+| biomodels.search / biomodels.open | {query} / {id} | {results:[{id,name}]} / {id,name} (opens as new project) |
+| ui.show | {projectTab?:"Model"\|"Pathway"\|"Calibrate"\|"Validate"\|"Scripts", resultsTab?:"Plotting"\|"Text View"\|"3D"\|"Steady State", leftPanel?:"Time Course"\|"Steady State"\|"Parameter Scan"\|"History", sliders?:bool, chat?:bool, theme?:string} | app.status |
+| sim.timeCourse | {start?,end?,points?,selections?,stochastic?,seed?,replicates?} | {columns:[...], rows:[[...]] (≤ 2000 rows, downsampled and says so), plotted:true} |
+| sim.steadyState | {} | {concentrations, eigenValues, fluxControl, concentrationControl, elasticities, jacobian} |
+| sim.scan | {parameter, start, end, points, log?, mode:"timeCourse"\|"steadyState", measure?} | {columns, rows} |
+| sliders.set | {values:{id:number}} | {values, plotted:true} — moves sliders, re-simulates |
+| sliders.copyToModel | {} | {antimony} |
+| calibrate.import | {csv, name?} | {experiment, mapping:[...]} — appears in Calibrate > Data |
+| calibrate.parameters | {parameters?:[{id,fit?,lower?,upper?,scale?}]} | {parameters} |
+| calibrate.run | {preset?:"Quick"\|"Balanced"\|"Thorough"\|"Ultra", method?, objective?} | FitResult (contract above, minus trajectories) — shown in Calibrate > Results |
+| calibrate.apply | {run?} | {antimony} — same as Apply to model (AI was asked by the user) |
+| validate.run | {tools?:[ids], csv?} | {reports:[Report]} — shown in Validate tab |
+| pathway.graph / pathway.edit / pathway.apply | {} / {ops} / {} | graph / {diff, validation} pending in Pathway tab / {antimony} |
+| scripts.list / scripts.save / scripts.run / scripts.read | {} / {name,code} / {name?,code?} / {name} | files / saved / {exitCode, output (≤ 20k chars), published?} / {text\|image} |
+| export | {kind:"sbml"\|"antimony"\|"python"\|"sedml"\|"omex"\|"csv"} | {filename, text\|base64} |

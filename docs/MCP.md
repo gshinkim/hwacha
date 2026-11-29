@@ -22,7 +22,60 @@ args = ["<path-to-hwacha>/server/mcp_server.py", "--root", "/path/to/project"]
 
 Or run `codex mcp add hwacha -- /opt/homebrew/bin/python3 <path-to-hwacha>/server/mcp_server.py --root /path/to/project`.
 
-## Tools
+## App tools: drive the open Hwacha window
+
+The `app_*` tools work the way a person uses the app. They create and open projects, edit the model, move sliders, simulate, calibrate, validate, run scripts and export. Everything happens in the open window. Projects the AI creates show up in the project list like any other.
+
+Each tool sends one `bridge.call` to the engine at `ws://127.0.0.1:47137` (see "App bridge" in `docs/CONTRACTS.md`). The engine forwards it to the app window and returns the app's answer.
+
+- Every `app_*` tool takes an optional `timeoutSec` (default 120, max 3600). Raise it for `app_calibrate_run` with the Thorough or Ultra preset.
+- If the engine is not running, the tool returns an error that tells the user to open Hwacha.app.
+- If the engine is running but no window is connected, the error says "The Hwacha app is not open".
+- If the window closes or reloads during a call, the call fails with a message that says so.
+- When the client sends `_meta.progressToken`, the app's progress reports come back as `notifications/progress`.
+- `app_projects_delete` needs `confirm: true`. The server refuses it without that, before the call reaches the app. Ask the user first.
+- `app_scripts_run` runs Python in the user's Scripts tab. The user sees the code and its output in the window.
+- MCP `notifications/cancelled` stops the wait. The action may still finish in the app.
+
+`?` marks an optional argument.
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `app_status` | none | Report what the open Hwacha window shows: active project {id,name} or null, project tab, results tab, left panel, theme. Call this first to check the app is open. |
+| `app_projects_list` | none | List the projects saved in the Hwacha app (id, name, last updated). |
+| `app_projects_create` | `name?`, `antimony?`, `example?`, `biomodelsId?`, `simulate?` | Creates a project in the open Hwacha app and opens it, like File > New. Give at most one of antimony, example or biomodelsId. Returns {id,name}. |
+| `app_projects_open` | `id?`, `name?` | Open an existing project by id or name, like picking it in the project list. |
+| `app_projects_rename` | `name` | Rename the active project. |
+| `app_projects_delete` | `id`, `confirm` | Permanently delete a project. Destructive: only call after the user said yes, and pass confirm:true. |
+| `app_model_get` | none | Return the Antimony text in the app's model editor. |
+| `app_model_set` | `antimony` | Replace the model editor text (undoable in the editor). Returns {ok, errors?} with compile errors if any. |
+| `app_examples_list` | none | List the built-in example models. |
+| `app_examples_load` | `name` | Load a built-in example model into the editor, like Examples > <name>. |
+| `app_biomodels_search` | `query` | Search BioModels from the app. Returns [{id,name}]. |
+| `app_biomodels_open` | `id` | Download a BioModels model and open it as a new project. |
+| `app_ui_show` | `projectTab?`, `resultsTab?`, `leftPanel?`, `sliders?`, `chat?`, `theme?` | Switch tabs, panels or theme in the window, like clicking them. Returns app status. |
+| `app_sim_time_course` | `start?`, `end?`, `points?`, `selections?`, `stochastic?`, `seed?`, `replicates?` | Run a time course in the app and plot it. Returns columns and rows (at most 2000 rows; says so when downsampled). |
+| `app_sim_steady_state` | none | Compute the steady state in the app (Steady State tab): concentrations, eigenvalues, control coefficients, elasticities, Jacobian. |
+| `app_sim_scan` | `parameter`, `start`, `end`, `points`, `log?`, `mode`, `measure?` | Run a parameter scan in the app's Parameter Scan panel and plot it. Returns columns and rows. |
+| `app_sliders_set` | `values` | Move sliders to values and re-simulate, like dragging them. |
+| `app_sliders_copy_to_model` | none | Write the current slider values into the model text, like Copy to model. |
+| `app_calibrate_import` | `csv`, `name?` | Import experimental data into Calibrate > Data. Returns the experiment and suggested mapping. |
+| `app_calibrate_parameters` | `parameters?` | Read or change which parameters are fitted and their bounds/scale in Calibrate. |
+| `app_calibrate_run` | `preset?`, `method?`, `objective?` | Run a calibration in the app (shown in Calibrate > Results). Long: raise timeoutSec for Thorough/Ultra. Returns the fit result (estimates, CIs, cost, AIC/BIC). |
+| `app_calibrate_apply` | `run?` | Write fitted estimates into the model, like Apply to model. Only when the user asked for it. |
+| `app_validate_run` | `tools?`, `csv?` | Run model validation tools in the Validate tab. Returns one report per tool. |
+| `app_pathway_graph` | none | Return the pathway graph (species, reactions, edges) shown in the Pathway tab. |
+| `app_pathway_edit` | `ops` | Stage model edits in the Pathway tab; returns the diff and validation. Nothing changes until app_pathway_apply. |
+| `app_pathway_apply` | none | Apply the pending Pathway edit to the model, like pressing Apply. |
+| `app_scripts_list` | none | List the project's Python scripts. |
+| `app_scripts_save` | `name`, `code` | Save a Python script in the Scripts tab. |
+| `app_scripts_run` | `name?`, `code?` | Run a saved script (name) or code in the Scripts tab; the user sees the output. Returns exitCode and output (at most 20k chars). |
+| `app_scripts_read` | `name` | Read a script file or an image it produced. |
+| `app_export` | `kind` | Export the active project's model or results. Returns filename plus text or base64. |
+
+## Headless tools (fallback when the app is closed)
+
+These tools run in the MCP server's own engine. They do not show in the app window. Use them when Hwacha.app is not open, or for batch work that the user does not need to watch.
 
 | Tool | What it does |
 |---|---|
@@ -52,10 +105,11 @@ From the calibration spec (section 19), these are not exposed yet: `inspect_data
 ## Protocol notes
 
 - `initialize` answers with `2025-06-18`. If the client asks for `2025-03-26` or `2024-11-05`, it answers with that version.
+- App tools connect to `ws://127.0.0.1:$HWACHA_PORT` (default 47137). The engine reads the same variable.
 - Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`, `notifications/cancelled`.
 - Each `tools/call` runs in its own thread, so `ping` and cancellation still work during a long fit. Engine access is serialized by the shared model lock.
 - When the client sends `_meta.progressToken`, long tools (fits, scans) send `notifications/progress`. The handler's progress object is in `message` as JSON.
 - Results come back as JSON text content. With protocol `2025-06-18` they also come back as `structuredContent`. Tool failures return `isError: true` with the message.
 - stdout carries only protocol messages. Logs and any stray prints go to stderr.
 
-Test: `python3 tests/test_mcp.py`.
+Tests: `python3 tests/test_mcp.py` (headless tools) and `python3 tests/test_bridge.py` (app tools against a fake app window).

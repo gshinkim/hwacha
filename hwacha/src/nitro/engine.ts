@@ -17,6 +17,47 @@ let opening: Promise<WebSocket> | null = null;
 let nextId = 1_000_000; // keep clear of WebIridium's pool ids on its own socket
 const pending = new Map<number, Pending>();
 
+/** A server push asking the app to do something (docs/CONTRACTS.md, App bridge step 3). */
+export interface BridgePush { bridge: number; action: string; args?: Record<string, unknown> }
+let bridgeHandler: ((push: BridgePush) => void) | null = null;
+let retryMs = 1000;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Fire-and-forget frame (bridge.hello/reply/progress); the server's {ok:true} answer has no pending entry and is dropped. */
+const sendRaw = (type: string, payload: unknown) => {
+  try { socket?.send(JSON.stringify({ type, id: nextId++, payload })); } catch { /* socket gone; reconnect re-registers */ }
+};
+
+/** Bridge reply or progress for one pushed call. */
+export const bridgeSend = (type: "bridge.reply" | "bridge.progress", payload: Record<string, unknown>) => sendRaw(type, payload);
+
+/**
+ * Keep one engine socket open from now on (reconnect with 1 s..30 s backoff) and route bridge pushes to `handler`.
+ * Every (re)connect sends bridge.hello so the server knows this window is the app. Returns a stop function.
+ */
+export const startBridge = (handler: (push: BridgePush) => void) => {
+  bridgeHandler = handler;
+  const hello = () => {
+    if (socket?.readyState === WebSocket.OPEN) sendRaw("bridge.hello", { client: "hwacha-app", version: 1 });
+    else void open().catch(() => { /* onclose schedules the retry */ });
+  };
+  hello();
+  // Latest hello wins on the server: with the app and a dev tab both open, the window the user last focused gets the AI.
+  window.addEventListener("focus", hello);
+  return () => {
+    bridgeHandler = null;
+    clearTimeout(retryTimer);
+    window.removeEventListener("focus", hello);
+  };
+};
+
+const scheduleReconnect = () => {
+  if (!bridgeHandler) return;
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(() => void open().catch(() => { /* retried from onclose */ }), retryMs);
+  retryMs = Math.min(30_000, retryMs * 2);
+};
+
 const open = (): Promise<WebSocket> => {
   if (socket?.readyState === WebSocket.OPEN) return Promise.resolve(socket);
   if (opening) return opening;
@@ -25,6 +66,8 @@ const open = (): Promise<WebSocket> => {
     ws.onopen = () => {
       socket = ws;
       opening = null;
+      retryMs = 1000;
+      if (bridgeHandler) sendRaw("bridge.hello", { client: "hwacha-app", version: 1 });
       resolve(ws);
     };
     ws.onerror = () => {
@@ -32,13 +75,14 @@ const open = (): Promise<WebSocket> => {
       reject(new Error("Nitro engine is not running (ws://127.0.0.1:47137)."));
     };
     ws.onclose = () => {
-      socket = null;
+      if (socket === ws) socket = null;
       for (const p of pending.values()) p.reject(new Error("Nitro engine connection closed."));
       pending.clear();
+      scheduleReconnect();
     };
     ws.onmessage = (ev) => {
       const raw = String(ev.data);
-      let msg: { id: number; data?: unknown; progress?: unknown; errorMessage?: string };
+      let msg: { id: number; data?: unknown; progress?: unknown; errorMessage?: string; bridge?: number };
       try {
         msg = JSON.parse(raw);
       } catch {
@@ -48,6 +92,7 @@ const open = (): Promise<WebSocket> => {
         for (const [k, p] of pending) if (Number.isNaN(id) || k === id) (pending.delete(k), p.reject(err));
         return;
       }
+      if (typeof msg.bridge === "number") return bridgeHandler?.(msg as unknown as BridgePush);
       const p = pending.get(msg.id);
       if (!p) return;
       if ("progress" in msg) return p.onProgress?.(msg.progress);

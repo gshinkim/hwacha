@@ -29,6 +29,7 @@ import ExampleBar from "@/nitro/shell/ExampleBar";
 import { useIridiumStartup } from "@/nitro/shell/useIridiumStartup";
 import AppMenubar from "./AppMenubar";
 import AppStatusBar from "./AppStatusBar";
+import AppBridge from "@/nitro/bridge/AppBridge";
 import { ToastProvider } from "@/components/Toast";
 import { TooltipProvider } from "@/components/Tooltip";
 import { DatabaseInitializer } from "./DatabaseInitializer";
@@ -97,6 +98,7 @@ const AppContent = () => {
 
   return (
     <div className={styles.app}>
+      <AppBridge />
       <AppMenubar />
       <Toolbar />
 

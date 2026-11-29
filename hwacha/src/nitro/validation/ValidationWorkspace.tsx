@@ -104,7 +104,7 @@ const ReportRow = ({ r, name }: { r: Report; name: string }) => {
 };
 
 // Module-level so a run, its progress and its reports survive closing or switching the workspace.
-const reportsAtom = atom<Report[]>([]);
+export const reportsAtom = atom<Report[]>([]);
 const errorAtom = atom<string | null>(null);
 const progressAtom = atom<string | null>(null);
 const abortAtom = atom<AbortController | null>(null);

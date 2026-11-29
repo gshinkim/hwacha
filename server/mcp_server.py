@@ -94,6 +94,122 @@ DESCRIPTIONS = {
 }
 
 
+# ---------- app bridge: drive the open Hwacha window (docs/CONTRACTS.md "App bridge") ----------
+ENGINE_URL = f"ws://127.0.0.1:{int(os.environ.get('HWACHA_PORT', 47137))}"
+S, B, N, I = {"type": "string"}, {"type": "boolean"}, {"type": "number"}, {"type": "integer"}
+STRS = {"type": "array", "items": S}
+PROJECT_TABS = {"enum": ["Model", "Pathway", "Calibrate", "Validate", "Scripts"]}
+RESULTS_TABS = {"enum": ["Plotting", "Text View", "3D", "Steady State"]}
+LEFT_PANELS = {"enum": ["Time Course", "Steady State", "Parameter Scan", "History"]}
+FIT_PARAM = obj({"id": S, "fit": B, "lower": N, "upper": N, "scale": {"enum": ["log10", "lin"]}}, ["id"])
+SHOWN = " Runs in the open Hwacha window; the user sees it happen."
+# action -> (input properties, required, description). Tool name: app_<action>, '.' -> '_', camelCase -> snake_case.
+APP_ACTIONS = {
+    "app.status": ({}, [], "Report what the open Hwacha window shows: active project {id,name} or null, project tab, "
+                   "results tab, left panel, theme. Call this first to check the app is open."),
+    "projects.list": ({}, [], "List the projects saved in the Hwacha app (id, name, last updated)."),
+    "projects.create": ({"name": S, "antimony": {"type": "string", "description": "Model text; default: empty model."},
+                         "example": {"type": "string", "description": "Name from app_examples_list to start from."},
+                         "biomodelsId": {"type": "string", "description": "BioModels id, e.g. BIOMD0000000012."},
+                         "simulate": {"type": "boolean", "default": True, "description": "Run a time course after opening."}},
+                        [], "Creates a project in the open Hwacha app and opens it, like File > New. Give at most one "
+                        "of antimony, example or biomodelsId. Returns {id,name}."),
+    "projects.open": ({"id": S, "name": S}, [], "Open an existing project by id or name, like picking it in the project list."),
+    "projects.rename": ({"name": S}, ["name"], "Rename the active project."),
+    "projects.delete": ({"id": S, "confirm": {"const": True, "description": "Must be true. Ask the user before deleting."}},
+                        ["id", "confirm"], "Permanently delete a project. Destructive: only call after the user said "
+                        "yes, and pass confirm:true."),
+    "model.get": ({}, [], "Return the Antimony text in the app's model editor."),
+    "model.set": ({"antimony": S}, ["antimony"], "Replace the model editor text (undoable in the editor). Returns "
+                  "{ok, errors?} with compile errors if any."),
+    "examples.list": ({}, [], "List the built-in example models."),
+    "examples.load": ({"name": S}, ["name"], "Load a built-in example model into the editor, like Examples > <name>."),
+    "biomodels.search": ({"query": S}, ["query"], "Search BioModels from the app. Returns [{id,name}]."),
+    "biomodels.open": ({"id": S}, ["id"], "Download a BioModels model and open it as a new project."),
+    "ui.show": ({"projectTab": PROJECT_TABS, "resultsTab": RESULTS_TABS, "leftPanel": LEFT_PANELS,
+                 "sliders": {"type": "boolean", "description": "Show or hide the sliders panel."},
+                 "chat": {"type": "boolean", "description": "Show or hide the AI chat panel."},
+                 "theme": {"type": "string", "description": "Light, Dark, Very Dark, Monokai or Catpuccin."}},
+                [], "Switch tabs, panels or theme in the window, like clicking them. Returns app status."),
+    "sim.timeCourse": ({"start": N, "end": N, "points": {"type": "integer", "minimum": 2},
+                        "selections": {**STRS, "description": "Ids to plot; default: the app's current selection."},
+                        "stochastic": B, "seed": I, "replicates": {"type": "integer", "minimum": 1, "maximum": 1000}},
+                       [], "Run a time course in the app and plot it. Returns columns and rows (at most 2000 rows; "
+                       "says so when downsampled)."),
+    "sim.steadyState": ({}, [], "Compute the steady state in the app (Steady State tab): concentrations, eigenvalues, "
+                        "control coefficients, elasticities, Jacobian."),
+    "sim.scan": ({"parameter": S, "start": N, "end": N, "points": {"type": "integer", "minimum": 2}, "log": B,
+                  "mode": {"enum": ["timeCourse", "steadyState"]}, "measure": S},
+                 ["parameter", "start", "end", "points", "mode"], "Run a parameter scan in the app's Parameter Scan "
+                 "panel and plot it. Returns columns and rows."),
+    "sliders.set": ({"values": {"type": "object", "additionalProperties": N, "description": "{id: value}"}}, ["values"],
+                    "Move sliders to values and re-simulate, like dragging them."),
+    "sliders.copyToModel": ({}, [], "Write the current slider values into the model text, like Copy to model."),
+    "calibrate.import": ({"csv": {"type": "string", "description": "CSV text; first column time."}, "name": S}, ["csv"],
+                         "Import experimental data into Calibrate > Data. Returns the experiment and suggested mapping."),
+    "calibrate.parameters": ({"parameters": {"type": "array", "items": FIT_PARAM}}, [],
+                             "Read or change which parameters are fitted and their bounds/scale in Calibrate."),
+    "calibrate.run": ({"preset": {"enum": ["Quick", "Balanced", "Thorough", "Ultra"]}, "method": {
+                          "enum": ["trf", "lm", "lbfgsb", "nelder", "de", "dual_annealing", "multistart", "hybrid"]},
+                       "objective": {"enum": ["sse", "wlsq", "gauss_nll"]}}, [],
+                      "Run a calibration in the app (shown in Calibrate > Results). Long: raise timeoutSec for "
+                      "Thorough/Ultra. Returns the fit result (estimates, CIs, cost, AIC/BIC)."),
+    "calibrate.apply": ({"run": {"type": "integer", "description": "Run index; default latest."}}, [],
+                        "Write fitted estimates into the model, like Apply to model. Only when the user asked for it."),
+    "validate.run": ({"tools": {**STRS, "description": "Validation tool ids; default all."}, "csv": S}, [],
+                     "Run model validation tools in the Validate tab. Returns one report per tool."),
+    "pathway.graph": ({}, [], "Return the pathway graph (species, reactions, edges) shown in the Pathway tab."),
+    "pathway.edit": ({"ops": {"type": "array", "items": OBJ, "description": "Ops as in docs/CONTRACTS.md pathway.edit."}},
+                     ["ops"], "Stage model edits in the Pathway tab; returns the diff and validation. Nothing changes "
+                     "until app_pathway_apply."),
+    "pathway.apply": ({}, [], "Apply the pending Pathway edit to the model, like pressing Apply."),
+    "scripts.list": ({}, [], "List the project's Python scripts."),
+    "scripts.save": ({"name": S, "code": S}, ["name", "code"], "Save a Python script in the Scripts tab."),
+    "scripts.run": ({"name": S, "code": S}, [], "Run a saved script (name) or code in the Scripts tab; the user sees "
+                    "the output. Returns exitCode and output (at most 20k chars)."),
+    "scripts.read": ({"name": S}, ["name"], "Read a script file or an image it produced."),
+    "export": ({"kind": {"enum": ["sbml", "antimony", "python", "sedml", "omex", "csv"]}}, ["kind"],
+               "Export the active project's model or results. Returns filename plus text or base64."),
+}
+TIMEOUT = {"type": "number", "minimum": 1, "maximum": 3600, "default": 120,
+           "description": "Seconds to wait for the app (default 120, max 3600)."}
+NO_ENGINE = (f"Cannot reach the Hwacha engine at {ENGINE_URL}. Ask the user to open Hwacha.app (or run scripts/dev.sh "
+             "and open the page), then try again. The headless tools (simulate, load_model, ...) work without the app "
+             "but do not show in its window.")
+
+
+def app_tool_name(action):
+    return "app_status" if action == "app.status" else "app_" + tool_name(action)
+
+
+def bridge_call(action, args, ctx):
+    """One bridge.call over a fresh socket to the engine; progress frames go to ctx.progress."""
+    from websockets.sync.client import connect
+    args = dict(args)
+    timeout = args.pop("timeoutSec", 120)
+    if action == "projects.delete" and args.get("confirm") is not True:
+        raise PermissionError("projects.delete needs confirm:true. Ask the user first.")
+    try:
+        with connect(ENGINE_URL, open_timeout=3, max_size=2**26) as ws:
+            ws.send(json.dumps({"type": "bridge.call", "id": 1,
+                                "payload": {"action": action, "args": args, "timeoutSec": timeout}}))
+            while True:
+                try:
+                    m = json.loads(ws.recv(timeout=1))
+                except TimeoutError:
+                    if ctx.cancelled:  # ponytail: stops waiting only; the app keeps running the action
+                        raise RuntimeError(f"Cancelled waiting for {action}; it may still finish in the app.")
+                    continue
+                if "progress" in m:
+                    ctx.progress(m)
+                elif "errorMessage" in m:
+                    raise RuntimeError(m["errorMessage"])
+                else:
+                    return m.get("data")
+    except (OSError, TimeoutError) as e:  # refused / no engine listening (open_timeout)
+        raise ConnectionError(NO_ENGINE) from e
+
+
 class Server:
     def __init__(self, root, out=PROTOCOL_OUT):
         self.root = pathlib.Path(root).resolve()
@@ -158,7 +274,9 @@ class Server:
             self.protocol = asked if asked in SUPPORTED else PROTOCOL
             return {"protocolVersion": self.protocol, "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {"name": "hwacha", "title": "Hwacha", "version": "0.1.0"},
-                    "instructions": "Load a model with load_model (Antimony text or a file under the root), then "
+                    "instructions": "If the Hwacha app is open, prefer the app_* tools: they work in the user's window "
+                                    "like a person would (create projects, edit the model, simulate, calibrate, "
+                                    "validate). Start with app_status. Otherwise load a model with load_model (Antimony text or a file under the root), then "
                                     "simulate, analyse or calibrate. Model edits come back as proposals."}
         if method == "ping":
             return {}
@@ -295,6 +413,13 @@ class Server:
                 continue
             self.add(tool_name(h), SCHEMAS.get(h, OBJ), DESCRIPTIONS.get(h, f"Hwacha handler {h}."),
                      lambda a, c, fn=fn: fn(c, a))
+        for n, (schema, desc, fn) in self.tools.items():
+            self.tools[n] = (schema, desc + " Headless: does not show in the Hwacha app window (app_* tools do); "
+                             "use it when the app is closed.", fn)
+
+        for action, (props, req, desc) in APP_ACTIONS.items():
+            self.add(app_tool_name(action), obj({**props, "timeoutSec": TIMEOUT}, req), desc + SHOWN,
+                     lambda a, c, action=action: bridge_call(action, a, c))
 
     def t_load(self, a, ctx):
         if a.get("path"):
