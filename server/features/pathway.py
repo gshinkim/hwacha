@@ -4,7 +4,7 @@ Structure is read from the SBML that roadrunner_nitro.antimony_to_sbml produces 
 quickmodeleditor/sbml.py). Edits are careful text edits, so comments and Iridium metadata survive.
 Annotations are Antimony CV-term lines (`S1 identity "http://identifiers.org/chebi/CHEBI:17234"`); qualifier
 names are the MIRIAM bqbiol names (as in PathwayAnnotator), `is` written as Antimony's `identity`.
-Node positions live in a comment `/* @layout {"S1": {"x": 0, "y": 0}} */` so they round-trip.
+Imported Layout and Render packages and node position overrides are stored in Antimony comments.
 """
 import difflib
 import json
@@ -16,6 +16,8 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 import roadrunner_nitro as rn
+
+from . import pathway_layout, pathway_render
 
 # bqbiol qualifier -> every Antimony keyword that means it (first is what we write)
 QUALIFIERS = {
@@ -55,7 +57,10 @@ def _annotations(el):
 
 def structure(antimony):
     """Antimony -> {species:{id:{compartment,boundary,annotations}}, reactions:{id:{reactants,products,modifiers}}}."""
-    root = ET.fromstring(rn.antimony_to_sbml(antimony))
+    return _structure(ET.fromstring(rn.antimony_to_sbml(antimony)))
+
+
+def _structure(root):
     species, reactions, params = {}, {}, set()
     for s in _all(root, "species"):
         species[s.get("id")] = {"compartment": s.get("compartment"), "annotations": _annotations(s),
@@ -187,7 +192,8 @@ def _reaction_span(text, rid):
 def layout_of(text):
     mt = _LAYOUT.search(text)
     try:
-        return json.loads(mt.group(1)) if mt else {}
+        value = json.loads(mt.group(1)) if mt else {}
+        return value if isinstance(value, dict) else {}
     except ValueError:
         return {}
 
@@ -221,6 +227,10 @@ def _remove_species(t, op, st):
     if left:
         line = t.count("\n", 0, left[0]) + 1
         raise ValueError(f"{sid} is still referred to (line {line}, e.g. a rule or event); edit that by hand first")
+    lay = layout_of(t)
+    if sid in lay:
+        del lay[sid]
+        t = _write_layout(t, lay)
     return t
 
 
@@ -264,7 +274,7 @@ def _rename_species(t, op, st):
     if old in lay:
         lay[new] = lay.pop(old)
         t = _write_layout(t, lay)
-    return t
+    return pathway_layout.rename_species(t, old, new)
 
 
 def _add_reaction(t, op, st):
@@ -364,7 +374,10 @@ def _set_layout(t, op, st):
         if p is None:
             lay.pop(k, None)
         else:
-            lay[k] = {"x": float(p["x"]), "y": float(p["y"])}
+            x, y = float(p["x"]), float(p["y"])
+            if not (math.isfinite(x) and math.isfinite(y)):
+                raise ValueError("layout positions must be finite")
+            lay[k] = {"x": x, "y": y}
     return _write_layout(t, lay)
 
 
@@ -507,9 +520,11 @@ def _source(ctx, payload):
 
 def graph(ctx, payload):
     src = _source(ctx, payload)
-    st, lay = structure(src), layout_of(src)
+    root = ET.fromstring(rn.antimony_to_sbml(src))
+    st = _structure(root)
+    layouts, layout, glyphs, centers, edge_glyphs = pathway_layout.prepare(root, src, layout_of(src))
     nodes, edges = [], []
-    pos = lambda i: {"x": lay[i]["x"], "y": lay[i]["y"]} if isinstance(lay.get(i), dict) else {}
+    pos = lambda i: {k: centers[i][k] for k in ("x", "y")}
     for s, d in st["species"].items():
         nodes.append({"id": s, "kind": "boundary" if d["boundary"] else "species", "label": s,
                       "compartment": d["compartment"], "annotations": d["annotations"], **pos(s)})
@@ -518,7 +533,14 @@ def graph(ctx, payload):
         edges += [{"source": x, "target": r, "role": "reactant", "stoich": n} for x, n in d["reactants"]]
         edges += [{"source": r, "target": x, "role": "product", "stoich": n} for x, n in d["products"]]
         edges += [{"source": x, "target": r, "role": "modifier", "stoich": 0} for x in d["modifiers"]]
-    return {"nodes": nodes, "edges": edges}
+    return {"nodes": nodes, "edges": edges,
+            "drawing": pathway_render.drawing(root, layouts, layout, glyphs, edge_glyphs, edges)}
+
+
+def export_sbml(sbml, source):
+    root = ET.fromstring(sbml)
+    layouts, *_ = pathway_layout.prepare(root, source, layout_of(source or ""))
+    return pathway_layout.write_sbml(root, layouts)
 
 
 def edit(ctx, payload):

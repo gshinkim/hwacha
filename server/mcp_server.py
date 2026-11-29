@@ -374,7 +374,8 @@ class Server:
             text = q.read_text()
             if q.suffix.lower() in (".xml", ".sbml") or text.lstrip().startswith("<"):
                 import tellurium_nitro as te
-                text = te.sbmlToAntimony(text)
+                from features.pathway_layout import preserve
+                text = preserve(te.sbmlToAntimony(text), text)
         elif a.get("antimony"):
             text = a["antimony"]
         else:

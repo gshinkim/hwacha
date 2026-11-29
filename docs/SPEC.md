@@ -442,7 +442,7 @@ Hwacha keeps at most about 25 entries and drops the oldest. To avoid filling the
 
 ## 11. The Pathway tab
 
-The **Pathway** tab shows the model as a diagram. Species are circles (boundary species have dashed outlines), reactions are small squares, and arrows connect them. Use it to see the structure of a model you did not write, or to make structural edits without typing.
+The **Pathway** tab shows the model as an editable diagram. If an SBML file or a model from BioModels has a drawing, the tab uses its first SBML Layout for positions, sizes, reaction curves, and labels. SBML Render supplies colors, shapes, fonts, and line styles. Hwacha arranges models without a drawing automatically, using circles for species, dashed outlines for boundary species, and small squares for reactions.
 
 Edits in this tab never change the model right away. They go to a **pending edit** that you review and then apply or discard.
 
@@ -450,7 +450,8 @@ Edits in this tab never change the model right away. They go to a **pending edit
 
 - Drag the empty board to pan; scroll to zoom. **Fit** fits the whole pathway in view, and the percentage button resets zoom to 100%.
 - Click a node to select it; Shift- or Command-click to select several. The **Inspector** on the right shows the selected node. When several are selected it shows the last one and lists the others.
-- Drag a node to move it. Positions are saved in the model text as a comment of the form `/* @layout … */`, so they survive export and import.
+- Drag a node to move it. The move follows the usual Apply and Discard workflow. Hwacha stores imported drawing data and position edits in Antimony comments when you save the model.
+- **Download as SBML** saves the applied diagram as SBML Layout and Render. Reopen that SBML to recover the drawing, including the positions you edited.
 
 ### 11.2 Editing
 

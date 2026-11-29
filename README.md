@@ -1,6 +1,6 @@
 # Hwacha <img width="150" height="100" alt="Crimson Triangle Sunburst Emblem" src="https://github.com/user-attachments/assets/315b9fe7-a5f5-4c71-9ff5-b3f74c57bc84" />
 
-Hwacha is a Mac app for building and testing mathematical models of biological systems, such as chemical reactions, gene circuits and metabolic pathways. It is for scientists and students who want to write a model, see how it behaves, compare it with lab data and check whether it can be trusted.
+Hwacha is a desktop app for building and testing mathematical models of biological systems, such as chemical reactions, gene circuits and metabolic pathways. It is for scientists and students who want to write a model, see how it behaves, compare it with lab data and check whether it can be trusted.
 
 If you opened this page from **Help > Help** in the app, this is the app's help page. Start with [Your first five minutes](#your-first-five-minutes).
 
@@ -18,37 +18,17 @@ If you opened this page from **Help > Help** in the app, this is the app's help 
 
 Hwacha follows [Iridium](https://github.com/sys-bio/IridiumSimulator) from the Sauro Lab at the University of Washington, and its interface is a fork of WebIridium. It runs on [RoadRunner Nitro](https://github.com/gshinkimchi/libroadrunner_nitro), a simulation engine written in Rust.
 
-## Get it running on a Mac
+## Download
 
-You need a Mac with Apple Silicon (M1 or later), macOS 13 or newer, and [Homebrew](https://brew.sh), which installs the other tools. Open the **Terminal** app and paste these blocks one at a time.
+Choose a file from the [latest GitHub Release](https://github.com/gshinkimchi/hwacha/releases/latest). The desktop downloads include Python and the Nitro engine.
 
-1. Install Python, Node and Rust (Rust builds the engine), plus Apple's command-line tools:
+- **macOS 13 or newer (Apple Silicon)** — Open the `.dmg` and drag **Hwacha** into **Applications**.
+- **Windows (x64)** — Double-click the `-setup.exe` and follow the installer. If SmartScreen asks, choose **More info → Run anyway** for the download you got from the release page.
+- **Linux (x86_64)** — Make the `.AppImage` executable in its file properties and open it, or install the `.deb` on a Debian-based system.
 
-   ```sh
-   brew install python node rust
-   xcode-select --install   # skip if already installed
-   ```
+The Mac build is ad-hoc signed and has no Apple notarization. On first launch, right-click **Hwacha** in **Applications** and choose **Open**. On recent macOS versions, look for **Open Anyway** under **System Settings → Privacy & Security** after attempting to open it. If the release download is still blocked, run `xattr -cr /Applications/Hwacha.app` in Terminal and open it again.
 
-2. Download Tellurium Nitro and Hwacha side by side, then set up the engine. You only do this once. The simulation engine itself is built (with Rust) from the `libroadrunner_nitro` folder inside Hwacha; the `tellurium-nitro` download supplies only its Python layer.
-
-   ```sh
-   git clone https://github.com/gshinkimchi/tellurium-nitro.git
-   git clone https://github.com/gshinkimchi/hwacha.git
-   cd hwacha
-   scripts/setup-engine.sh ../tellurium-nitro   # Hwacha's own Python, Nitro engine only (1-3 min)
-   ```
-
-3. Build the app and open it:
-
-   ```sh
-   (cd hwacha && npm ci)
-   scripts/package-mac.sh
-   open build/Hwacha.app
-   ```
-
-   The app is `build/Hwacha.app`, with the crimson triangle-and-rays icon. The first time, macOS may say it is from an unidentified developer. Right-click **Hwacha.app**, choose **Open**, then **Open** again.
-
-To update later, run `git pull`, then `scripts/package-mac.sh` again. If the engine source (`libroadrunner_nitro`) or tellurium-nitro changed, run `scripts/setup-engine.sh ../tellurium-nitro` again too.
+See [RUN.md](docs/RUN.md) to build from source.
 
 ## Your first five minutes
 
@@ -139,7 +119,7 @@ Run all or selected checks in **Validate**. Each result gives a verdict, finding
 | Rate law check | Whether reaction formulas match known kinetic forms and pass their checks. |
 | Structural checks | Dead species and reactions, unused parameters, negative values and a stiffness heuristic. |
 
-ChronoCell and the BioProof CLI are optional external tools under `HWACHA_DAVIDSON` (default `~/Desktop/davidson`). ChronoCell is loaded only when its check runs, and macOS still asks for permission if that folder is protected.
+ChronoCell and the BioProof CLI are optional external tools. Set `HWACHA_DAVIDSON` to point to their source folder. ChronoCell is loaded only when its check runs, and macOS asks for permission if that folder is protected. See [RUN.md](docs/RUN.md) for the default paths.
 
 ### Scripts
 
@@ -179,6 +159,7 @@ See [MCP setup and tool reference](docs/MCP.md) for Claude Code and Codex setup,
 | `server/` | The Python engine server (WebSocket on `127.0.0.1:47137`) and feature modules in `server/features/`. |
 | `server/mcp_server.py` | MCP server. |
 | `packaging/macos/` | The native Mac window (Swift + WKWebView). |
+| `packaging/tauri/` | The native Windows and Linux window (Tauri). |
 | `scripts/` | `setup-engine.sh` makes Hwacha's Python environment, `package-mac.sh` builds the app, `dev.sh` runs it with live reload. |
 | `tests/` | 20 Python test files. Run `python3 tests/test_<name>.py` for each module. |
 | `docs/` | [RUN.md](docs/RUN.md), [CALIBRATION.md](docs/CALIBRATION.md), [MCP.md](docs/MCP.md), [CONTRACTS.md](docs/CONTRACTS.md), [BENCHMARKS.md](docs/BENCHMARKS.md), [PRD.html](docs/PRD.html). |

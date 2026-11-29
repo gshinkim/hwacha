@@ -10,6 +10,6 @@ V="$HOME/Library/Application Support/Hwacha/python"
 /opt/homebrew/bin/python3 -m venv "$V"
 "$V/bin/pip" install -q --upgrade pip
 "$V/bin/pip" install -q "$ROOT/libroadrunner_nitro"   # roadrunner_nitro (Rust; 1-3 minutes the first time)
-"$V/bin/pip" install -q "$TN" websockets
+"$V/bin/pip" install -q "$TN" -r "$ROOT/server/requirements.txt"
 "$V/bin/pip" uninstall -y -q libroadrunner 2>/dev/null || true
 "$V/bin/python3" -c "import importlib.util as u, tellurium_nitro as te; assert u.find_spec('roadrunner') is None, 'libroadrunner is installed'; print('Nitro engine only:', te.turbo())"

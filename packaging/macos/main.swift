@@ -4,9 +4,6 @@ import AppKit
 import WebKit
 
 let uiPort: UInt16 = 47138, enginePort: UInt16 = 47137
-// Hwacha's own Python: tellurium-nitro + RoadRunner Nitro and no libroadrunner (scripts/setup-engine.sh).
-let python = FileManager.default.homeDirectoryForCurrentUser
-    .appendingPathComponent("Library/Application Support/Hwacha/python/bin/python3").path
 let uiURL = URL(string: "http://127.0.0.1:\(uiPort)/hwacha/")!
 let logURL = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Logs/IridiumNitro.log")
@@ -99,13 +96,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
             web.load(URLRequest(url: uiURL)); return
         }
         let res = Bundle.main.resourceURL!
+        let bundledPython = res.appendingPathComponent("python/bin/python3").path
+        let developmentPython = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Hwacha/python/bin/python3").path
+        let python = FileManager.default.fileExists(atPath: bundledPython) ? bundledPython : developmentPython
         guard FileManager.default.isExecutableFile(atPath: python) else {
             showStatus("Hwacha's engine is not installed", detail: "Run scripts/setup-engine.sh in the Hwacha folder, then reopen Hwacha."); return
         }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: python)
-        p.arguments = ["-u", res.appendingPathComponent("server/launcher.py").path,
+        p.arguments = ["-EsBu", "-X", "utf8", res.appendingPathComponent("server/launcher.py").path,
                        "--dist", res.appendingPathComponent("dist").path, "--watch-parent"]
+        try? FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: logURL.path, contents: nil)
         if let log = try? FileHandle(forWritingTo: logURL) { p.standardOutput = log; p.standardError = log }
         p.terminationHandler = { [weak self] proc in

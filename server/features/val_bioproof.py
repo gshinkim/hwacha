@@ -9,16 +9,19 @@ with a non-zero exact residual c . N[:, j] exists (the witness is in the evidenc
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 from fractions import Fraction
 from math import gcd, lcm
+from user_paths import davidson_dir
 
 TOOL = {"id": "bioproof", "name": "BioProof conservation proofs",
         "question": "Which linear conservation laws does the reaction network provably obey?",
         "inputs": ["model"], "status": "port"}
 
-BIOPROOF_BIN = os.environ.get("BIOPROOF_BIN", os.path.join(os.path.expanduser(os.environ.get("HWACHA_DAVIDSON", "~/Desktop/davidson")), "bioproof", "target", "release", "bioproof"))
+BIOPROOF_NAME = "bioproof.exe" if sys.platform == "win32" else "bioproof"
+BIOPROOF_BIN = os.environ.get("BIOPROOF_BIN", str(davidson_dir() / "bioproof" / "target" / "release" / BIOPROOF_NAME))
 
 
 def _frac(v):

@@ -63,7 +63,20 @@ const PathwayWorkspace = ({ onClose }: { onClose: () => void }) => {
     let stale = false;
     const t = setTimeout(() => {
       nitroCall<PathwayGraph>("pathway.graph", { antimony: base }, { model: base })
-        .then((g) => { if (!stale) { setGraph(g); setGraphError(null); } })
+        .then((g) => {
+          if (stale) return;
+          setGraph(g);
+          setGraphError(null);
+          setDrag((previous) => {
+            if (!previous.size) return previous;
+            const next = new Map(previous);
+            for (const { id, x, y } of g.nodes) {
+              const p = next.get(id);
+              if (p && p.x === x && p.y === y) next.delete(id);
+            }
+            return next;
+          });
+        })
         .catch((e: unknown) => { if (!stale) setGraphError(e instanceof Error ? e.message : String(e)); });
     }, 350);
     return () => { stale = true; clearTimeout(t); };
@@ -77,8 +90,8 @@ const PathwayWorkspace = ({ onClose }: { onClose: () => void }) => {
 
   const fit = useCallback(() => {
     const r = svgRef.current?.getBoundingClientRect();
-    if (r) setView(fitView(pos, r.width, r.height));
-  }, [pos]);
+    if (r) setView(fitView(pos, r.width, r.height, graph?.drawing));
+  }, [graph, pos]);
 
   useEffect(() => {
     if (!fitted.current && graph && graph.nodes.length) { fitted.current = true; fit(); }
@@ -94,8 +107,10 @@ const PathwayWorkspace = ({ onClose }: { onClose: () => void }) => {
     setError(null);
     try {
       await stageEdit({ ops });
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -119,13 +134,20 @@ const PathwayWorkspace = ({ onClose }: { onClose: () => void }) => {
 
   const discard = () => { discardPending(); setDrag(new Map()); setError(null); };
 
+  const clearDrag = (id: string, expected?: Pos) => setDrag((previous) => {
+    if (!previous.has(id) || (expected && previous.get(id) !== expected)) return previous;
+    const next = new Map(previous);
+    next.delete(id);
+    return next;
+  });
+
   const ids = graph?.nodes.map((n) => n.id) ?? [];
   const compartment = graph?.nodes.find((n) => n.kind !== "reaction" && n.compartment)?.compartment ?? undefined;
 
   const boardClick = (p: Pos) => {
     if (tool === "species") {
+      if (busy) return;
       const id = nextId("S", ids);
-      setDrag((d) => new Map(d).set(id, p));
       void edit([
         { op: "addSpecies", id, ...(compartment ? { compartment } : {}), initial: 0 },
         { op: "setLayout", positions: { [id]: p } },
@@ -141,11 +163,11 @@ const PathwayWorkspace = ({ onClose }: { onClose: () => void }) => {
   const nodeClick = (id: string, additive: boolean) => {
     const node = graph?.nodes.find((n) => n.id === id);
     if (tool === "reaction" && node && node.kind !== "reaction") {
+      if (busy) return;
       if (!armed) return setArmed(id);
       const rid = nextId("J", ids), k = `k_${rid}`;
       const a = pos.get(armed)!, b = pos.get(id)!;
-      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      setDrag((d) => new Map(d).set(rid, mid));
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + (armed === id ? 46 : 0) };
       void edit([
         { op: "addReaction", id: rid, reactants: [armed], products: [id], rate: `${k}*${armed}` },
         { op: "setValue", id: k, value: 0.1 },
@@ -204,9 +226,15 @@ const PathwayWorkspace = ({ onClose }: { onClose: () => void }) => {
         <div className={styles.boardWrap}>
           {graph ? (
             <Board graph={graph} pos={pos} view={view} setView={setView} selection={selection} armed={armed}
-              placing={tool !== "select"} svgRef={svgRef}
+              placing={tool !== "select"} busy={busy} svgRef={svgRef}
               onDrag={(id, p) => setDrag((d) => new Map(d).set(id, p))}
-              onDrop={(id, p) => void edit([{ op: "setLayout", positions: { [id]: p } }])}
+              onDragCancel={clearDrag}
+              onDrop={(id, p) => {
+                setDrag((d) => new Map(d).set(id, p));
+                void edit([{ op: "setLayout", positions: { [id]: p } }]).then((ok) => {
+                  if (!ok) clearDrag(id, p);
+                });
+              }}
               onNodeClick={nodeClick} onBoardClick={boardClick} />
           ) : (
             <div className={styles.empty}>{graphError ? `Could not build the graph: ${graphError}` : "Loading pathway…"}</div>

@@ -28,6 +28,48 @@ export interface PathwayEdge {
 export interface PathwayGraph {
   nodes: PathwayNode[];
   edges: PathwayEdge[];
+  drawing?: {
+    nodes: Record<string, Geometry>;
+    edges: Geometry[];
+    labels: (Geometry & { text: string; node: string | null })[];
+    compartments: Geometry[];
+    gradients: Record<string, { kind: "linear" | "radial"; attrs: Record<string, number>; spread: "pad" | "reflect" | "repeat"; stops: { offset: number; color: string }[] }>;
+    markers: Record<string, { box: Box; shapes: RenderShape[]; rotate: boolean }>;
+    background: string | null;
+  };
+}
+
+export type Box = Pos & { width: number; height: number };
+export type CurveSegment = { start: Pos; end: Pos; basePoint1?: Pos; basePoint2?: Pos };
+export type Paint = string | { gradient: string };
+export interface RenderStyle {
+  stroke?: Paint;
+  fill?: Paint;
+  strokeWidth?: number;
+  strokeDasharray?: number[];
+  fontFamily?: string;
+  fontSize?: number;
+  fontWeight?: string;
+  fontStyle?: string;
+  textAnchor?: string;
+  verticalAnchor?: string;
+  fillRule?: string;
+  startHead?: string;
+  endHead?: string;
+}
+export interface RenderShape {
+  kind: "g" | "rectangle" | "ellipse" | "polygon" | "curve" | "text";
+  style: RenderStyle;
+  transform?: string;
+  attrs?: Record<string, number | string>;
+  text?: string;
+  children?: RenderShape[];
+}
+export interface Geometry {
+  box?: Box;
+  curve?: CurveSegment[];
+  style?: RenderStyle;
+  shapes?: RenderShape[];
 }
 
 export interface Finding {
@@ -189,9 +231,9 @@ export const autoLayout = (g: PathwayGraph): Map<string, Pos> => {
 
 /** Server positions where given, auto layout for the rest. */
 export const placeNodes = (g: PathwayGraph): Map<string, Pos> => {
-  const auto = autoLayout(g);
+  const auto = g.nodes.some((n) => n.x == null || n.y == null) ? autoLayout(g) : undefined;
   return new Map(
-    g.nodes.map((n) => [n.id, n.x != null && n.y != null ? { x: n.x, y: n.y } : auto.get(n.id) ?? { x: 0, y: 0 }]),
+    g.nodes.map((n) => [n.id, n.x != null && n.y != null ? { x: n.x, y: n.y } : auto?.get(n.id) ?? { x: 0, y: 0 }]),
   );
 };
 
@@ -244,8 +286,27 @@ export type View = { x: number; y: number; k: number };
 
 export const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
-export const fitView = (pos: Map<string, Pos>, w: number, h: number): View => {
+export const fitView = (pos: Map<string, Pos>, w: number, h: number, drawing?: PathwayGraph["drawing"]): View => {
   const pts = [...pos.values()];
+  if (drawing) {
+    const add = (geometry: Geometry, dx = 0, dy = 0) => {
+      if (geometry.box) {
+        const { x, y, width, height } = geometry.box;
+        pts.push({ x: x + dx, y: y + dy }, { x: x + dx + width, y: y + dy + height });
+      }
+      for (const segment of geometry.curve ?? []) {
+        for (const p of [segment.start, segment.end, segment.basePoint1, segment.basePoint2]) {
+          if (p) pts.push({ x: p.x + dx, y: p.y + dy });
+        }
+      }
+    };
+    for (const [id, geometry] of Object.entries(drawing.nodes)) {
+      const p = pos.get(id);
+      const b = geometry.box;
+      add(geometry, b && p ? p.x - b.x - b.width / 2 : 0, b && p ? p.y - b.y - b.height / 2 : 0);
+    }
+    for (const geometry of [...drawing.edges, ...drawing.labels, ...drawing.compartments]) add(geometry);
+  }
   if (!pts.length) return { x: w / 2, y: h / 2, k: 1 };
   const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
   const minX = Math.min(...xs) - 50, maxX = Math.max(...xs) + 50, minY = Math.min(...ys) - 50, maxY = Math.max(...ys) + 50;

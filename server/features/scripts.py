@@ -14,9 +14,12 @@ import sys
 import tempfile
 import threading
 import time
+from pathlib import PureWindowsPath
+
+from user_paths import data_dir
 
 # Each project keeps its scripts and whatever they write (CSV, PNG, ...) in one real folder, so old runs can be reopened.
-PROJECTS = os.path.expanduser(os.environ.get("HWACHA_PROJECTS", "~/Library/Application Support/Hwacha/projects"))
+PROJECTS = os.path.expanduser(os.environ.get("HWACHA_PROJECTS", str(data_dir() / "projects")))
 TEXT = {".py", ".txt", ".csv", ".tsv", ".json", ".ant", ".xml", ".sbml", ".md", ".log"}
 IMAGE = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml", ".gif": "image/gif"}
 MAX_READ = 4 * 1024 * 1024
@@ -38,6 +41,9 @@ def file_path(payload):
     """A plain file name inside the project folder; no paths, no hidden files."""
     name = str(payload.get("name") or "")
     if not name or name != os.path.basename(name) or name.startswith(".") or "\\" in name:
+        raise ValueError(f"Invalid file name {name!r}")
+    if os.name == "nt" and (PureWindowsPath(name).is_reserved() or name.endswith((".", " "))
+                            or any(c in '<>:"|?*' or ord(c) < 32 for c in name)):
         raise ValueError(f"Invalid file name {name!r}")
     return os.path.join(project_dir(payload), name)
 
@@ -156,8 +162,10 @@ def run(ctx, payload):
             save(ctx, payload)
         # cwd is the project folder: files the script writes stay there and show up in the file list
         cwd = project_dir(payload) if payload.get("project") else job
-        proc = subprocess.Popen([PYTHON, "-I", "-u", os.path.join(job, "runner.py"), job], cwd=cwd,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+        proc = subprocess.Popen([PYTHON, "-Iu", "-X", "utf8", os.path.join(job, "runner.py"), job], cwd=cwd,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
+                                errors="replace", bufsize=1,
+                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
 
         def pump(stream, kind):
             for line in stream:

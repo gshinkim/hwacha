@@ -4,7 +4,7 @@
   ws://127.0.0.1:47137               -> nitro_server.main()
 
 Usage: python3 server/launcher.py [--dist DIR] [--http-port 47138]
-The macOS app (packaging/macos/main.swift) spawns this and kills it on quit.
+The desktop app spawns this and kills it on quit.
 If the parent process dies (app crash), the launcher exits too.
 """
 import argparse
@@ -63,9 +63,23 @@ def make_http(dist, port):
 
 
 def _watch_parent(ppid):
-    # The launcher may have been reparented to launchd before it could read its parent PID.
-    while ppid != 1 and os.getppid() == ppid:
-        time.sleep(1)
+    if sys.platform == "win32":
+        import _winapi
+
+        # Windows keeps returning the original PID when the parent has exited.
+        # An open process handle stays tied to the original process if its PID is reused.
+        try:
+            parent = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, ppid)
+        except OSError:
+            os._exit(0)
+        try:
+            _winapi.WaitForSingleObject(parent, _winapi.INFINITE)
+        finally:
+            _winapi.CloseHandle(parent)
+    else:
+        # The launcher may already have been reparented to init or launchd.
+        while ppid != 1 and os.getppid() == ppid:
+            time.sleep(1)
     os._exit(0)
 
 

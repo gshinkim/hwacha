@@ -1,0 +1,236 @@
+name: Build Hwacha releases
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (for example v0.1.0). Leave blank for a prerelease.'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hwacha-release-${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  metadata:
+    runs-on: ubuntu-22.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      bundle_version: ${{ steps.version.outputs.bundle_version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      commit: ${{ steps.version.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select release tag and source
+        id: version
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="$INPUT_TAG"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            tag="$GITHUB_REF_NAME"
+          elif [[ -z "$tag" ]]; then
+            tag="v0.1.0-dev.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
+          fi
+          if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+            echo "Use a tag such as v0.1.0 or v0.1.0-beta.1." >&2
+            exit 1
+          fi
+          version="${tag#v}"
+          prerelease=false
+          if [[ "$version" == *-* ]]; then
+            prerelease=true
+          fi
+          commit="$GITHUB_SHA"
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            commit=$(git rev-parse "refs/tags/$tag^{commit}")
+          fi
+          {
+            printf 'tag=%s\n' "$tag"
+            printf 'version=%s\n' "$version"
+            printf 'bundle_version=%s\n' "${version%%-*}"
+            printf 'prerelease=%s\n' "$prerelease"
+            printf 'commit=%s\n' "$commit"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: metadata
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # GitHub retired its macOS 14 hosted runners in November 2026.
+          - platform: macos-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+          - platform: windows-x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+          - platform: linux-x86_64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: appimage,deb
+    env:
+      HWACHA_VERSION: ${{ needs.metadata.outputs.version }}
+      HWACHA_BUNDLE_VERSION: ${{ needs.metadata.outputs.bundle_version }}
+      HWACHA_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.metadata.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: hwacha/package-lock.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux bundler dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libfuse2 patchelf
+      - name: Check out the engine sources
+        shell: bash
+        run: |
+          mkdir -p build/sources
+          git clone --depth 1 --branch main https://github.com/gshinkimchi/libroadrunner_nitro.git build/sources/libroadrunner_nitro
+          git clone --depth 1 --branch develop https://github.com/gshinkimchi/tellurium-nitro.git build/sources/tellurium-nitro
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            build/sources/libroadrunner_nitro -> target
+            packaging/tauri -> target
+      - name: Build the UI
+        working-directory: hwacha
+        shell: bash
+        run: |
+          npm ci
+          npx vite build
+      - name: Build standalone Python and install the engine
+        shell: bash
+        run: |
+          python scripts/prepare-release-python.py "$HWACHA_TARGET" build/desktop \
+            build/sources/libroadrunner_nitro build/sources/tellurium-nitro
+
+      - name: Build and smoke test the macOS DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          scripts/package-release-mac.sh "$HWACHA_VERSION" build/desktop/python
+          codesign --verify --deep --strict build/Hwacha.app
+          python scripts/smoke-release.py build/Hwacha.app/Contents/Resources
+
+      - name: Stage Windows and Linux resources
+        if: runner.os != 'macOS'
+        shell: bash
+        run: |
+          cp -R server build/desktop/server
+          rm -rf build/desktop/server/tests
+          cp -R hwacha/dist build/desktop/dist
+      - name: Build native installer packages
+        if: runner.os != 'macOS'
+        working-directory: packaging/tauri
+        shell: bash
+        env:
+          HWACHA_BUNDLES: ${{ matrix.bundles }}
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          NO_STRIP: 'true'
+        run: |
+          cat > release.conf.json <<EOF
+          {
+            "version": "$HWACHA_BUNDLE_VERSION",
+            "bundle": {"resources": {
+              "../../build/desktop/python": "python",
+              "../../build/desktop/server": "server",
+              "../../build/desktop/dist": "dist"
+            }}
+          }
+          EOF
+          npx --yes --package=@tauri-apps/cli@2.12.6 -- tauri build \
+            --target "$HWACHA_TARGET" --bundles "$HWACHA_BUNDLES" --config release.conf.json
+      - name: Name Windows installer
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p build/release
+          mv packaging/tauri/target/"$HWACHA_TARGET"/release/bundle/nsis/*-setup.exe \
+            "build/release/Hwacha-$HWACHA_VERSION-windows-x64-setup.exe"
+      - name: Install and smoke test Windows package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = (Resolve-Path "build/release/Hwacha-${env:HWACHA_VERSION}-windows-x64-setup.exe").Path
+          $installDir = Join-Path $env:RUNNER_TEMP "Hwacha smoke"
+          $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$installDir" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "NSIS exited with code $($process.ExitCode)" }
+          python scripts/smoke-release.py $installDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Name and smoke test Linux packages
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p build/release
+          bundle="packaging/tauri/target/$HWACHA_TARGET/release/bundle"
+          image="$GITHUB_WORKSPACE/build/release/Hwacha-$HWACHA_VERSION-linux-x86_64.AppImage"
+          deb="$GITHUB_WORKSPACE/build/release/Hwacha-$HWACHA_VERSION-linux-amd64.deb"
+          mv "$bundle"/appimage/*.AppImage "$image"
+          mv "$bundle"/deb/*.deb "$deb"
+          smoke=$(mktemp -d)
+          trap 'rm -rf "$smoke"' EXIT
+          cd "$smoke"
+          "$image" --appimage-extract > /dev/null
+          python "$GITHUB_WORKSPACE/scripts/smoke-release.py" squashfs-root/usr/lib/Hwacha
+          dpkg-deb -x "$deb" deb
+          python "$GITHUB_WORKSPACE/scripts/smoke-release.py" deb/usr/lib/Hwacha
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: hwacha-${{ matrix.platform }}
+          path: build/release/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  publish:
+    needs: [metadata, build]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: hwacha-*
+          merge-multiple: true
+          path: release
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.metadata.outputs.tag }}
+          target_commitish: ${{ needs.metadata.outputs.commit }}
+          prerelease: ${{ needs.metadata.outputs.prerelease }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            release/Hwacha-${{ needs.metadata.outputs.version }}-macos-arm64.dmg
+            release/Hwacha-${{ needs.metadata.outputs.version }}-windows-x64-setup.exe
+            release/Hwacha-${{ needs.metadata.outputs.version }}-linux-x86_64.AppImage
+            release/Hwacha-${{ needs.metadata.outputs.version }}-linux-amd64.deb

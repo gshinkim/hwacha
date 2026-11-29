@@ -20,6 +20,7 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -92,7 +93,10 @@ def _search_dirs():
     dirs = [Path(p) for p in os.environ.get("PATH", "").split(os.pathsep) if p]
     dirs += [home / d for d in (".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin",
                                 ".cargo/bin", ".local/share/pnpm")]
-    dirs += [Path(d) for d in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin")]
+    if os.name != "nt":
+        if sys.platform == "darwin":
+            dirs.append(Path("/opt/homebrew/bin"))
+        dirs += [Path("/usr/local/bin"), Path("/usr/bin")]
     nvm = home / ".nvm/versions/node"
     if nvm.is_dir():  # newest node first
         dirs += [v / "bin" for v in sorted(nvm.iterdir(), reverse=True)]
@@ -105,9 +109,9 @@ def find_cli(name):
     if hit:
         return hit
     for d in _search_dirs():
-        p = d / name
-        if p.is_file() and os.access(p, os.X_OK):
-            return str(p)
+        hit = shutil.which(str(d / name))
+        if hit:
+            return hit
     return None
 
 
@@ -322,8 +326,9 @@ def parse_codex(line, state):
 
 def run_cli(cmd, cwd, parse, ctx, emit):
     """Run a JSON-lines agent CLI; stream text through emit; kill it on ctx.cancelled."""
+    process_options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
     proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, bufsize=1, start_new_session=True)
+                            stderr=subprocess.PIPE, encoding="utf-8", errors="replace", bufsize=1, **process_options)
     lines, err = queue.Queue(), []
     threading.Thread(target=lambda: [lines.put(l) for l in proc.stdout] + [lines.put(None)], daemon=True).start()
     threading.Thread(target=lambda: err.append(proc.stderr.read()), daemon=True).start()
@@ -359,6 +364,17 @@ def run_cli(cmd, cwd, parse, ctx, emit):
 
 
 def _kill(proc):
+    if os.name == "nt":
+        try:
+            result = subprocess.run(["taskkill.exe", "/PID", str(proc.pid), "/T", "/F"],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    creationflags=subprocess.CREATE_NO_WINDOW, timeout=2)
+            if result.returncode == 0:
+                return
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        proc.kill()
+        return
     try:
         os.killpg(proc.pid, 9)  # the CLI may spawn children; kill the whole group
     except Exception:

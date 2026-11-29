@@ -27,7 +27,7 @@ import AboutDialog from "./AboutDialog";
 import CloseProjectButton from "./CloseProjectButton";
 import ProjectName from "./ProjectName";
 
-import { convertAntimonyToSbml } from "@/features/antimony";
+import { nitroCall } from "@/nitro/engine";
 import { promptDownloadString } from "@/features/download";
 import {
   hasActiveProjectAtom,
@@ -215,7 +215,7 @@ const AppMenubar = () => {
 
   const handleDownloadSbml = async () => {
     try {
-      const sbml = await convertAntimonyToSbml(editorContent);
+      const { sbml } = await nitroCall<{ sbml: string }>("export.sbml", {}, { model: editorContent });
       promptDownloadString(`${metadata.name}.xml`, sbml, "xml");
     } catch (e) {
       if (e instanceof Error) {

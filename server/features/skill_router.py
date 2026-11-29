@@ -19,6 +19,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from user_paths import data_dir
 
 ASSISTANT = Path(__file__).parents[1] / "assistant"
 SKILLS = ASSISTANT / "skills"
@@ -116,13 +117,16 @@ def jev(key, state, questions, timeout=TIMEOUT, post=None):
 
 
 def layla_home():
-    return Path(os.environ.get("HWACHA_LAYLA") or "~/Library/Application Support/Hwacha/layla").expanduser()
+    return Path(os.environ.get("HWACHA_LAYLA") or data_dir() / "layla").expanduser()
+
+
+LAYLA_PYTHON = ".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python"
 
 
 def layla_status():
-    """{ready, home, missing:[...], install:[commands]}: set up = checkpoint/model.safetensors and .venv/bin/python."""
+    """{ready, home, missing:[...], install:[commands]}: needs a checkpoint and a virtual environment."""
     home = layla_home()
-    py, ckpt = home / ".venv/bin/python", home / "checkpoint/model.safetensors"
+    py, ckpt = home / LAYLA_PYTHON, home / "checkpoint/model.safetensors"
     missing = [str(path) for path in (py, ckpt) if not path.is_file()]
     script = "scripts/setup-layla.sh"
     return {"ready": not missing, "home": str(home), "missing": missing,
@@ -143,7 +147,8 @@ class Worker:
 
     def _start(self, cmd):
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                     text=True, bufsize=1, env={**os.environ, "PYTHONUTF8": "1"})
+                                     encoding="utf-8", errors="replace", bufsize=1,
+                                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
         self.lines, self.err = queue.Queue(), []
         p, q, err = self.proc, self.lines, self.err
 
@@ -233,7 +238,7 @@ def layla(state, questions, timeout=LAYLA_TIMEOUT):
     if not st["ready"]:
         raise RuntimeError(_not_set_up(st))
     home = Path(st["home"])
-    cmd = [str(home / ".venv/bin/python"), "-I", str(ASSISTANT / "layla_serve.py"), str(home / "checkpoint")]
+    cmd = [str(home / LAYLA_PYTHON), "-I", "-X", "utf8", str(ASSISTANT / "layla_serve.py"), str(home / "checkpoint")]
     r = WORKER.call(cmd, {"state": state, "questions": questions}, timeout)
     if not r.get("ok"):
         raise RuntimeError(r.get("error") or "Layla failed")

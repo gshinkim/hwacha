@@ -60,11 +60,14 @@ Every `run` returns a Report:
 `val.tools` {} → {tools:[TOOL...]} (collector). `val.runAll` {tools?:[ids], data?} → {reports:[Report]}.
 
 ### Pathway (`pathway.*`, module `server/features/pathway.py`)
-- `pathway.graph` {} → {nodes:[{id,kind:"species"|"boundary"|"reaction",label,compartment,annotations:[{qualifier,uri}],x?,y?}], edges:[{source,target,role:"reactant"|"product"|"modifier",stoich}]}
+- `pathway.graph` {} → {nodes:[{id,kind:"species"|"boundary"|"reaction",label,compartment,annotations:[{qualifier,uri}],x,y}], edges:[{source,target,role:"reactant"|"product"|"modifier",stoich}], drawing:{nodes,edges,labels,compartments,gradients,markers,background}}
+  Node coordinates are centers in layout units. The drawing's node map uses model IDs, and its edge array follows the graph's edge order. Geometry can include a bounding box `{x,y,width,height}`, a curve of line or cubic segments `{start,end,basePoint1?,basePoint2?}`, Render styles, and shapes. Labels and compartments carry their own boxes.
+- SBML import stores the original drawing packages in a base64 XML `/* @sbml-layout … */` comment after conversion to Antimony. The first layout is active. Existing `/* @layout … */` comments override node centers, and missing glyphs are placed automatically.
 - `pathway.edit` {ops:[{op:"addSpecies"|"removeSpecies"|"renameSpecies"|"addReaction"|"removeReaction"|"setRateLaw"|"setValue"|"annotate"|"unannotate"|"setLayout", ...}]} → {antimony, diff:[...], validation:Report}
   Never applies to the editor itself; UI shows the diff and the user presses Apply.
 - `pathway.validateEdit` {antimony} → Report (compiles, simulates briefly, checks dangling species, mass balance where annotated, runs fast val.* tools).
 - `pathway.searchAnnotation` {query, db?:"chebi"|"uniprot"|"go"} → {results:[{uri,label,db}], offline:bool}
+  `export.sbml` returns `{sbml}` with the current model's Layout and Render. COMBINE exports include the same drawing in `model.xml`.
 
 ### AI (`ai.*`, module `server/features/ai.py`)
 - `ai.providers` {} → {providers:[{id:"claude-code"|"codex"|"anthropic-key"|"openai-key"|"local",name,available,path?,detail}], default:id}

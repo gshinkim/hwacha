@@ -11,6 +11,8 @@ import re
 import zipfile
 from xml.sax.saxutils import escape, quoteattr
 
+from .pathway import export_sbml
+
 SEDML_NS = "http://sed-ml.org/sed-ml/level1/version4"
 SBML_FMT = "http://identifiers.org/combine.specifications/sbml"  # unversioned: what libcombine KnownFormats matches
 SEDML_FMT = "http://identifiers.org/combine.specifications/sed-ml"
@@ -26,7 +28,7 @@ def _tc(rr, p):
 
 
 def sbml(ctx, payload):
-    return {"sbml": ctx.model().getSBML()}
+    return {"sbml": export_sbml(ctx.model().getSBML(), ctx.source)}
 
 
 def python(ctx, payload):
@@ -115,7 +117,7 @@ def omex(ctx, payload):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("manifest.xml", manifest)
-        z.writestr("model.xml", rr.getSBML())
+        z.writestr("model.xml", export_sbml(rr.getSBML(), ctx.source))
         z.writestr("simulation.sedml", _sedml(rr, payload))
     return {"omex": base64.b64encode(buf.getvalue()).decode("ascii"), "files": ["manifest.xml", "model.xml", "simulation.sedml"]}
 
@@ -185,6 +187,8 @@ def parse_metadata(text):
     blocks, diagnostics = [], []
     for m in re.finditer(r"/\*(.*?)\*/", text, re.S):
         body, line = m.group(1), text.count("\n", 0, m.start()) + 1
+        if re.match(r"\s*@(?:sbml-layout|layout)(?=\s)", body):
+            continue
         if not body.lstrip().startswith("@"):
             if re.search(r"^\s*@\w+", body, re.M):
                 diagnostics.append({"severity": "warning", "line": line,

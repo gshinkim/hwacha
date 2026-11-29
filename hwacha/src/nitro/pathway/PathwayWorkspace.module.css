@@ -110,6 +110,11 @@
   stroke-width: 1.5;
 }
 
+.compartment {
+  fill: none;
+  stroke: var(--color-layer2-fg-dim);
+}
+
 .rxBox {
   fill: var(--color-layer2-fg);
 }

@@ -1,7 +1,8 @@
 /** SVG pathway board ported from pathway_annotator: species circles, reaction squares, arrows, drag, pan, wheel zoom. */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import styles from "./PathwayWorkspace.module.css";
 import { clamp, reactionOf, speciesOf, type PathwayGraph, type Pos, type View } from "./logic";
+import { BoxShapes, Shapes, curvePath, edgePath, marker, svgStyle } from "./Drawing";
 
 export type { View };
 
@@ -29,7 +30,9 @@ export interface BoardProps {
   /** Species waiting to become a reactant while drawing a reaction. */
   armed: string | null;
   placing: boolean;
+  busy: boolean;
   onDrag: (id: string, p: Pos) => void;
+  onDragCancel: (id: string) => void;
   onDrop: (id: string, p: Pos) => void;
   onNodeClick: (id: string, additive: boolean) => void;
   onBoardClick: (p: Pos) => void;
@@ -40,9 +43,18 @@ type Gesture =
   | { kind: "node"; id: string; cx: number; cy: number; start: Pos; moved: boolean; additive: boolean }
   | { kind: "pan"; cx: number; cy: number; start: View; moved: boolean };
 
-const Board = ({ graph, pos, view, setView, selection, armed, placing, onDrag, onDrop, onNodeClick, onBoardClick, svgRef }: BoardProps) => {
+const Board = ({ graph, pos, view, setView, selection, armed, placing, busy, onDrag, onDragCancel, onDrop, onNodeClick, onBoardClick, svgRef }: BoardProps) => {
   const gesture = useRef<Gesture | null>(null);
   const [panning, setPanning] = useState(false);
+  const prefix = useId();
+  const drawing = graph.drawing;
+  const reactions = new Set(graph.nodes.filter((n) => n.kind === "reaction").map((n) => n.id));
+  const savedPositions = new Map(graph.nodes.map((n) => [n.id, { x: n.x ?? 0, y: n.y ?? 0 }]));
+  const nodeOffset = (id: string | null) => {
+    const saved = id ? savedPositions.get(id) : undefined;
+    const current = id ? pos.get(id) : undefined;
+    return saved && current ? { x: current.x - saved.x, y: current.y - saved.y } : { x: 0, y: 0 };
+  };
   const viewRef = useRef(view);
   useEffect(() => { viewRef.current = view; }, [view]);
 
@@ -82,8 +94,8 @@ const Board = ({ graph, pos, view, setView, selection, armed, placing, onDrag, o
     const dx = e.clientX - g.cx, dy = e.clientY - g.cy;
     if (!g.moved && Math.hypot(dx, dy) < 3) return;
     g.moved = true;
-    if (g.kind === "node") onDrag(g.id, { x: g.start.x + dx / view.k, y: g.start.y + dy / view.k });
-    else { setPanning(true); setView({ ...g.start, x: g.start.x + dx, y: g.start.y + dy }); }
+    if (g.kind === "node" && !busy) onDrag(g.id, { x: g.start.x + dx / view.k, y: g.start.y + dy / view.k });
+    if (g.kind === "pan") { setPanning(true); setView({ ...g.start, x: g.start.x + dx, y: g.start.y + dy }); }
   };
 
   const up = (e: React.PointerEvent) => {
@@ -92,7 +104,8 @@ const Board = ({ graph, pos, view, setView, selection, armed, placing, onDrag, o
     setPanning(false);
     if (!g) return;
     if (g.kind === "node") {
-      if (g.moved) onDrop(g.id, pos.get(g.id)!);
+      if (g.moved && !busy) onDrop(g.id, { x: g.start.x + (e.clientX - g.cx) / view.k, y: g.start.y + (e.clientY - g.cy) / view.k });
+      else if (g.moved) onDragCancel(g.id);
       else onNodeClick(g.id, g.additive);
     } else if (!g.moved) onBoardClick(toModel(e));
   };
@@ -107,25 +120,33 @@ const Board = ({ graph, pos, view, setView, selection, armed, placing, onDrag, o
   }
   const dim = (id: string, isRx: boolean) => sel.size > 0 && !(isRx ? focusR.has(id) : focusS.has(id));
 
-  const groups = new Map<string, typeof graph.edges>();
-  for (const e of graph.edges) {
+  const groups = new Map<string, { e: PathwayGraph["edges"][number]; index: number }[]>();
+  graph.edges.forEach((e, index) => {
     const key = speciesOf(e) + "\u0000" + reactionOf(e);
-    groups.set(key, [...(groups.get(key) ?? []), e]);
-  }
+    groups.set(key, [...(groups.get(key) ?? []), { e, index }]);
+  });
   const edgeEls: React.ReactNode[] = [];
   for (const [key, list] of groups)
-    list.forEach((e, i) => {
+    list.forEach(({ e, index }, i) => {
       const s = pos.get(speciesOf(e)), r = pos.get(reactionOf(e));
       if (!s || !r) return;
       const off = list.length > 1 ? (i - (list.length - 1) / 2) * 7 : 0;
-      const geo = e.role === "product" ? segment(r, s, off, R_RX, R_SP) : segment(s, r, off, R_SP, R_RX);
+      const rendered = drawing?.edges[index];
+      const segments = rendered?.curve;
+      const geo = segments?.length ? {
+        d: edgePath(segments, savedPositions.get(e.source)!, savedPositions.get(e.target)!, pos.get(e.source)!, pos.get(e.target)!),
+        mx: (s.x + r.x) / 2, my: (s.y + r.y) / 2,
+      } : e.role === "product" ? segment(r, s, off, R_RX, R_SP) : segment(s, r, off, R_SP, R_RX);
       if (!geo) return;
       const mod = e.role === "modifier";
-      const cls = [styles.edge, mod && styles.edgeMod, sel.size > 0 && (focusR.has(reactionOf(e)) ? styles.hot : styles.dim)]
+      const cls = [styles.edge, !rendered?.style && mod && styles.edgeMod,
+        sel.size > 0 && (focusR.has(reactionOf(e)) ? !rendered?.style && styles.hot : styles.dim)]
         .filter(Boolean).join(" ");
       edgeEls.push(
         <g key={key + i}>
-          <path className={cls} d={geo.d} markerEnd={mod ? undefined : "url(#pw-arrow)"} />
+          <path className={cls} d={geo.d} style={svgStyle(rendered?.style, prefix)}
+            markerStart={marker(rendered?.style?.startHead, prefix)}
+            markerEnd={drawing ? marker(rendered?.style?.endHead, prefix) : mod ? undefined : `url(#${prefix}-arrow)`} />
           {!mod && e.stoich !== 1 && (
             <text className={styles.stoich} x={geo.mx} y={geo.my - 4}>{e.stoich}×</text>
           )}
@@ -141,20 +162,50 @@ const Board = ({ graph, pos, view, setView, selection, armed, placing, onDrag, o
       onPointerDown={down}
       onPointerMove={move}
       onPointerUp={up}
-      onPointerCancel={() => { gesture.current = null; setPanning(false); }}
-      style={{ backgroundSize: `${24 * view.k}px ${24 * view.k}px`, backgroundPosition: `${view.x}px ${view.y}px` }}
+      onPointerCancel={() => {
+        const g = gesture.current;
+        gesture.current = null;
+        if (g?.kind === "node" && g.moved) onDragCancel(g.id);
+        setPanning(false);
+      }}
+      style={{ backgroundSize: `${24 * view.k}px ${24 * view.k}px`, backgroundPosition: `${view.x}px ${view.y}px`,
+        backgroundColor: drawing?.background ?? undefined, backgroundImage: drawing?.background ? "none" : undefined }}
     >
       <defs>
-        <marker id="pw-arrow" viewBox="0 0 10 10" refX="8.4" refY="5" markerWidth="8.8" markerHeight="8.8" orient="auto" markerUnits="userSpaceOnUse">
+        <marker id={`${prefix}-arrow`} viewBox="0 0 10 10" refX="8.4" refY="5" markerWidth="8.8" markerHeight="8.8" orient="auto" markerUnits="userSpaceOnUse">
           <path d="M1 1.4 L8.6 5 L1 8.6" fill="none" className={styles.arrowHead} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
         </marker>
+        {Object.entries(drawing?.gradients ?? {}).map(([id, gradient]) => {
+          const Gradient = gradient.kind === "linear" ? "linearGradient" : "radialGradient";
+          return <Gradient key={id} id={`${prefix}-gradient-${id}`} {...gradient.attrs} spreadMethod={gradient.spread}>
+            {gradient.stops.map((stop, i) => <stop key={i} offset={stop.offset} stopColor={stop.color} />)}
+          </Gradient>;
+        })}
+        {Object.entries(drawing?.markers ?? {}).map(([id, { box, shapes, rotate }]) => (
+          <marker key={id} id={`${prefix}-marker-${id}`} refX={-box.x} refY={-box.y}
+            markerWidth={box.width} markerHeight={box.height} orient={rotate ? "auto" : 0} markerUnits="userSpaceOnUse"
+            overflow="visible">
+            <Shapes shapes={shapes} prefix={prefix} />
+          </marker>
+        ))}
       </defs>
       <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
+        {drawing?.compartments.map((geometry, i) => geometry.box && (
+          <BoxShapes key={i} geometry={geometry} bounds={geometry.box} prefix={prefix} className={styles.compartment} />
+        ))}
         {edgeEls}
         {graph.nodes.map((n) => {
           const p = pos.get(n.id);
           if (!p) return null;
           const isSel = sel.has(n.id);
+          const geometry = drawing?.nodes[n.id];
+          const bounds = geometry?.box?.width && geometry.box.height ? geometry.box : undefined;
+          const offset = nodeOffset(n.id);
+          const radius = n.kind === "reaction" ? 4.5 : R_SP;
+          const width = bounds?.width || 2 * radius;
+          const height = bounds?.height || 2 * radius;
+          const localBox = { x: bounds ? bounds.x + offset.x - p.x : -radius,
+            y: bounds ? bounds.y + offset.y - p.y : -radius, width, height };
           // keyboard: Tab to a node, Enter/Space selects it (Shift adds to the selection), like a click
           const keys = {
             tabIndex: 0,
@@ -170,22 +221,49 @@ const Board = ({ graph, pos, view, setView, selection, armed, placing, onDrag, o
           return n.kind === "reaction" ? (
             <g key={n.id} className={cls} data-id={n.id} transform={`translate(${p.x} ${p.y})`} aria-label={`Reaction ${n.id}`} {...keys}>
               <title>{`Reaction ${n.id}`}</title>
-              {isSel && <rect className={styles.selRing} x={-13} y={-13} width={26} height={26} rx={1} />}
-              <rect className={styles.rxBox} x={-4.5} y={-4.5} width={9} height={9} rx={1} />
-              <rect x={-13} y={-13} width={26} height={26} fill="transparent" />
-              <text className={styles.rxLabel} y={-13}>{n.label || n.id}</text>
+              {isSel && <rect className={styles.selRing} x={localBox.x - 8} y={localBox.y - 8} width={width + 16} height={height + 16} rx={1} />}
+              {geometry?.curve?.length
+                ? <path className={styles.edge} d={curvePath(geometry.curve, { x: offset.x - p.x, y: offset.y - p.y })}
+                    style={svgStyle(geometry.style, prefix)} markerStart={marker(geometry.style?.startHead, prefix)}
+                    markerEnd={marker(geometry.style?.endHead, prefix)} />
+                : <BoxShapes geometry={geometry} bounds={localBox} prefix={prefix} className={styles.rxBox} />}
+              <rect x={localBox.x - 8} y={localBox.y - 8} width={width + 16} height={height + 16} fill="transparent" />
+              {!drawing && <text className={styles.rxLabel} y={-13}>{n.label || n.id}</text>}
             </g>
           ) : (
             <g key={n.id} className={cls} data-id={n.id} transform={`translate(${p.x} ${p.y})`} aria-label={`Species ${n.id}`} {...keys}>
               <title>{`${n.kind === "boundary" ? "Boundary species" : "Species"} ${n.id}${n.compartment ? ` in ${n.compartment}` : ""}`}</title>
-              {isSel && <circle className={styles.selRing} r={20} />}
-              <circle className={styles.spCircle} r={R_SP} strokeDasharray={n.kind === "boundary" ? "3 2.5" : undefined} />
-              <circle r={18} fill="transparent" />
-              {n.annotations.length > 0 && <circle className={styles.annDot} cx={10} cy={-10} r={2.5} />}
-              <text className={styles.spLabel} y={29}>{n.label || n.id}</text>
+              {(isSel || (drawing && armed === n.id)) &&
+                <rect className={styles.selRing} x={localBox.x - 5} y={localBox.y - 5} width={width + 10} height={height + 10} rx={5} />}
+              {drawing ? <BoxShapes geometry={geometry} bounds={localBox} prefix={prefix} className={styles.spCircle} ellipse />
+                : <circle className={styles.spCircle} r={R_SP} strokeDasharray={n.kind === "boundary" ? "3 2.5" : undefined} />}
+              <rect x={localBox.x - 5} y={localBox.y - 5} width={width + 10} height={height + 10} fill="transparent" />
+              {n.annotations.length > 0 && <circle className={styles.annDot} cx={localBox.x + width - 3} cy={localBox.y + 3} r={2.5} />}
+              {!drawing && <text className={styles.spLabel} y={29}>{n.label || n.id}</text>}
             </g>
           );
         })}
+        <g pointerEvents="none">
+          {drawing?.labels.map((label, i) => {
+            if (!label.box) return null;
+            const { x, y, width, height } = label.box;
+            const offset = nodeOffset(label.node);
+            const labelDimmed = label.node && dim(label.node, reactions.has(label.node));
+            if (label.shapes?.length) {
+              return <g key={i} className={labelDimmed ? styles.dim : undefined} transform={`translate(${x + offset.x} ${y + offset.y})`}>
+                <Shapes shapes={label.shapes} prefix={prefix} />
+              </g>;
+            }
+            const style = svgStyle(label.style, prefix);
+            const anchor = style.textAnchor ?? "middle";
+            const vertical = label.style?.verticalAnchor ?? "middle";
+            return <text key={i} className={labelDimmed ? `${styles.spLabel} ${styles.dim}` : styles.spLabel}
+              x={x + offset.x + (anchor === "start" ? 0 : anchor === "end" ? width : width / 2)}
+              y={y + offset.y + (vertical === "top" ? 0 : vertical === "middle" ? height / 2 : height)}
+              style={{ ...style, fill: style.stroke ?? style.fill, stroke: "none",
+                textAnchor: anchor, dominantBaseline: style.dominantBaseline ?? "central" }}>{label.text}</text>;
+          })}
+        </g>
       </g>
     </svg>
   );

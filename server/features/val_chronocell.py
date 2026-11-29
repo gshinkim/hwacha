@@ -1,6 +1,6 @@
 """ChronoCell adapter: is a composite of staggered measurements a state the model can occupy?
 
-Reuses the ChronoCell package unchanged from $HWACHA_DAVIDSON/chronocell/packages (default ~/Desktop/davidson)
+Reuses the ChronoCell package unchanged from $HWACHA_DAVIDSON/chronocell/packages
 (chronocell_core + chronocell_optimization, numpy/scipy only). The editor's model is exported
 to SBML by the Nitro RoadRunner and read by ChronoCell's own SBML reader; ChronoCell then
 solves with its native SciPy backend (its documented, tested path).
@@ -9,9 +9,10 @@ import contextlib
 import json
 import math
 import os
-import select
+import queue
 import subprocess
 import sys
+import threading
 import time
 
 IMPORT_TIMEOUT = 10.0
@@ -68,25 +69,27 @@ def _cancelled(t0):
 
 
 def _import_reply(stdout, ctx, deadline):
-    reply = bytearray()
+    reply = queue.Queue(maxsize=1)
+    # Windows select() only accepts sockets, not a subprocess pipe.
+    threading.Thread(target=lambda: reply.put(stdout.readline()), daemon=True).start()
     while not ctx.cancelled:
         remaining = deadline - time.perf_counter()
         if remaining <= 0:
             break
-        if select.select([stdout], [], [], min(remaining, 0.1))[0]:
-            chunk = os.read(stdout.fileno(), 4096)
-            reply.extend(chunk)
-            if not chunk or b"\n" in chunk:
-                return bytes(reply)
+        try:
+            return reply.get(timeout=min(remaining, 0.1))
+        except queue.Empty:
+            pass
     return None
 
 
 def run(ctx, payload):
+    from user_paths import davidson_dir
+
     t0 = time.perf_counter()
     if ctx.cancelled:
         return _cancelled(t0)
-    cc = os.path.join(os.path.expanduser(os.environ.get("HWACHA_DAVIDSON", "~/Desktop/davidson")),
-                      "chronocell", "packages")
+    cc = davidson_dir() / "chronocell" / "packages"
     # Capture the model before waiting on the worker. Other requests can change the session model.
     data = payload.get("data")
     model_error = None
@@ -99,8 +102,9 @@ def run(ctx, payload):
     # Import in a child: a permission prompt can block inside the OS, where thread cancellation can't reach it.
     deadline = time.perf_counter() + IMPORT_TIMEOUT
     try:
-        proc = subprocess.Popen([sys.executable, "-I", "-B", __file__, cc], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE)
+        proc = subprocess.Popen([sys.executable, "-IB", "-X", "utf8", __file__, cc], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE,
+                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     except OSError as e:
         return _error(f"Could not start ChronoCell for {cc}: {e}", t0)
     with proc.stdin, proc.stdout:
@@ -109,8 +113,9 @@ def run(ctx, payload):
             if ctx.cancelled:
                 return _cancelled(t0)
             if reply is None:
-                return _error(f"ChronoCell timed out reading {cc}. macOS may be asking for permission to read it.", t0)
-            if reply != b"+\n":
+                hint = " macOS may be asking for permission to read it." if sys.platform == "darwin" else ""
+                return _error(f"ChronoCell timed out reading {cc}.{hint}", t0)
+            if reply.rstrip(b"\r\n") != b"+":
                 why = reply.decode("utf-8", errors="replace").strip() or "worker closed its output during import"
                 return _error(f"ChronoCell package could not be imported from {cc}: {why}", t0)
             if not data:

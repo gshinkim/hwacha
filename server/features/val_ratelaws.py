@@ -27,13 +27,14 @@ import xml.etree.ElementTree as ET
 from functools import lru_cache
 
 import numpy as np
+from user_paths import data_dir
 
 TOOL = {"id": "ratelaws", "name": "Check rate laws",
         "question": "Is each reaction's kinetic law a correctly written instance of a known rate law?",
         "inputs": ["model"], "status": "port"}
 
 BUILTIN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ratelaws")
-USER_DIR = os.path.expanduser("~/Library/Application Support/Hwacha/ratelaws")
+USER_DIR = str(data_dir() / "ratelaws")
 
 FLOOR, MARGIN, AMBIGUITY_CEILING = 0.55, 0.05, 0.25      # RateLaw.Associate.pas
 MAX_BINDINGS = 20000                                      # ponytail: brute-force binder; prune if laws get wide
