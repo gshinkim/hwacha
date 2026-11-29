@@ -10,6 +10,8 @@ export interface EditorActionsDispatcher {
     name: string,
     presets: { [variable: string]: number },
   ) => void;
+  /** Replace the whole text as one undoable edit (Cmd+Z restores the previous model). */
+  setText: (text: string) => void;
 }
 
 export const editorActionsDispatcherAtom = atom<EditorActionsDispatcher | null>(

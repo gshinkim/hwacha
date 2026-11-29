@@ -6,7 +6,7 @@ over WebSocket on 127.0.0.1:47137, with Tellurium Nitro as the engine.
   request : {"type": "loadModel"|"timeCourse"|"steadyState", "id": n, "internalState": <antimony>|absent, "payload": {...}}
   response: {"id": n, "data": {...}}  or  {"id": n, "errorMessage": "..."}
   progress: {"id": n, "progress": {...}}   (zero or more, before the response; ignored by WebIridium's pool)
-  cancel  : {"type": "cancel", "id": n}     sets ctx.cancelled for task n
+  cancel  : {"type": "cancel", "id": n}     sets ctx.cancelled for task n (or forwards to the app for bridge.call n)
 
 Feature modules in server/features/*.py each export HANDLERS = {"<area>.<verb>": fn(ctx, payload)}.
 fn runs in a worker thread; ctx.model() is this socket's model, ctx.fresh_model() a private copy for long jobs.
@@ -49,6 +49,14 @@ def _matrix(m):
     return {"rows": rows, "columns": cols, "values": [[_num(v) for v in r] for r in a]}
 
 
+def _loada(source):
+    """te.loada, with constant species made boundary species, as libroadrunner treats them. The installed
+    tellurium_nitro's Rust front end keeps them floating (consumed by reactions; steady state then falls back to
+    roadrunner and fails with "index N is out of bounds"). ponytail: drop once tellurium_nitro >= d4a8d838 ships."""
+    sbml = te.antimonyToSBML(source)
+    return te.loadSBMLModel(re.sub(r'(<species\b[^>]*?)boundaryCondition="false"([^>]*?constant="true")', r'\1boundaryCondition="true"\2', sbml))
+
+
 class Session:
     """One model per socket; rebuilt only when the Antimony text changes."""
 
@@ -59,7 +67,7 @@ class Session:
 
     def model(self, source):
         if source is not None and source != self.source:
-            self.rr = te.loada(source)
+            self.rr = _loada(source)
             self.source = source
             self.dirty_init = False
         if self.rr is None:
@@ -70,7 +78,7 @@ class Session:
         """resetAll keeps init(...) values set earlier, so a slider moved back to its default would stay applied.
         Reload the model instead (te.loada of an unchanged text is cached and sub-millisecond)."""
         if self.dirty_init:
-            self.rr, self.dirty_init = te.loada(self.source), False
+            self.rr, self.dirty_init = _loada(self.source), False
         else:
             self.rr.resetAll()
         return self.rr
@@ -143,7 +151,7 @@ class Session:
         for i in range(n):
             if ctx is not None and ctx.cancelled:
                 break
-            g = te.loada(source)
+            g = _loada(source)
             self._apply(g, p.get("variableValues"), p.get("parameterScanOptions"))
             g.setIntegrator("gillespie")
             g.integrator.variable_step_size = False
@@ -226,7 +234,7 @@ class Ctx:
         """A private RoadRunner for long jobs, so sliders and plots keep working meanwhile."""
         if self.session.source is None:
             raise RuntimeError("No model loaded.")
-        return te.loada(self.session.source)
+        return _loada(self.session.source)
 
     def progress(self, data):
         self._send({"id": self.id, "progress": data})
@@ -240,9 +248,9 @@ class Bridge:
     bridge.hello, and resolves the call with the app's bridge.reply. All state lives on the event loop thread."""
 
     def __init__(self):
-        self.app, self.pending, self.next = None, {}, 0  # pending: callId -> (future, caller progress fn, app ws)
+        self.app, self.pending, self.next = None, {}, 0  # pending: callId -> (future, caller progress fn, app ws, key)
 
-    async def call(self, msg, progress):
+    async def call(self, msg, progress, key=None):
         p = msg.get("payload") or {}
         action = p.get("action")
         if not isinstance(action, str) or not action:
@@ -252,7 +260,7 @@ class Bridge:
         timeout = min(max(float(p.get("timeoutSec") or 120), 0.1), 3600)
         self.next += 1
         cid, app, fut = self.next, self.app, asyncio.get_running_loop().create_future()
-        self.pending[cid] = (fut, progress, app)
+        self.pending[cid] = (fut, progress, app, key)
         try:
             await app.send(_dumps({"bridge": cid, "action": action, "args": p.get("args") or {}}))
             return await asyncio.wait_for(fut, timeout)
@@ -279,10 +287,19 @@ class Bridge:
             await entry[1](p.get("progress"))
         return {"ok": True}
 
+    async def cancel(self, key):
+        """Caller cancelled its request `key` = (caller ws, request id): tell the app to abort that call."""
+        for cid, (fut, _, app, k) in list(self.pending.items()):
+            if k == key and not fut.done():
+                try:
+                    await app.send(_dumps({"bridge": cid, "cancel": True}))
+                except websockets.ConnectionClosed:
+                    pass  # closed() fails the call
+
     def closed(self, ws):
         if self.app is ws:
             self.app = None
-        for cid, (fut, _, app) in list(self.pending.items()):
+        for cid, (fut, _, app, _k) in list(self.pending.items()):
             if app is ws and not fut.done():
                 fut.set_exception(RuntimeError(f"The Hwacha app closed (or reloaded) during call {cid}. {APP_CLOSED}"))
 
@@ -326,7 +343,8 @@ async def serve_socket(ws):
             if t == "bridge.hello":
                 BRIDGE.app, data = ws, {"ok": True}
             elif t == "bridge.call":
-                data = await BRIDGE.call(msg, lambda prog: ws.send(_dumps({"id": msg.get("id"), "progress": prog})))
+                data = await BRIDGE.call(msg, lambda prog: ws.send(_dumps({"id": msg.get("id"), "progress": prog})),
+                                         (ws, msg.get("id")))
             elif t == "bridge.progress":
                 data = await BRIDGE.progress(p)
             else:
@@ -348,6 +366,8 @@ async def serve_socket(ws):
             if msg.get("type") == "cancel":
                 if msg.get("id") in tasks:
                     tasks[msg["id"]].cancelled = True
+                else:
+                    asyncio.create_task(BRIDGE.cancel((ws, msg.get("id"))))
                 continue
             asyncio.create_task(run(msg))
     finally:  # reload, tab close or crash: stop every job still running for this socket

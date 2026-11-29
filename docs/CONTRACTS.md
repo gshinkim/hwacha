@@ -92,6 +92,7 @@ Wire protocol (all on ws://127.0.0.1:47137, same envelope as CONTRACTS above):
 4. App → server: `{"type":"bridge.reply","id":m,"payload":{"call":<callId>,"ok":true,"result":{...}}}` or `{"call":<callId>,"ok":false,"error":"..."}`. Server answers the reply itself with `{"ok":true}` and resolves step 2 with `data=result` or `errorMessage=error`.
 5. No app registered → step 2 fails immediately with errorMessage `"The Hwacha app is not open. Open Hwacha.app (or run scripts/dev.sh and open the page) and try again."`. Timeout → errorMessage naming the action.
 Optional progress: app may send `{"type":"bridge.progress","id":m,"payload":{"call":<callId>,"progress":{...}}}`; server forwards as progress on the step-2 request.
+Cancel: caller sends `{"type":"cancel","id":n}` with its step-2 request id (the MCP server does on `notifications/cancelled`); server pushes `{"bridge":<callId>,"cancel":true}` to the app, which aborts that action (calibrate/validate/scripts/simulations stop; others finish) and still replies.
 
 Actions (args → result). Every action returns JSON; numbers come from the engine; anything not done says so.
 | action | args | result |

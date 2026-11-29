@@ -263,7 +263,7 @@ These tools run the same engine in the background. They work when Hwacha.app is 
 ### Limits and safety
 - The `app_` tools need Hwacha.app to be open. If it is closed, the assistant is told to ask you to open it. The headless tools work without it.
 - If Hwacha is open in more than one window (for example the app and a browser tab from `scripts/dev.sh`), the assistant works in the window you clicked into last.
-- The assistant can read and write files only inside `~/Library/Application Support/Hwacha/projects`. It has no tool to run shell commands. Python runs only through the Scripts tab, where you see the code and its output.
+- The assistant can read and write files only inside `~/Library/Application Support/Hwacha/projects`. It has no tool to run shell commands. It can run Python through the Scripts tab (`app_scripts_run`), and that Python runs with your user permissions, the same as a script you run yourself. You see the code and its output in the Scripts tab. If you don't want the assistant running code, don't ask it to run scripts, or turn off `app_scripts_run` in your MCP client's tool settings.
 - Deleting a project needs an explicit confirmation in the request. Without it, the server refuses before the app is reached.
 - Every number the tools return comes from the simulation engine. If the assistant quotes a number, ask which tool produced it.
 - A fit that converges has met the optimizer's criteria. That does not prove it found the best possible answer (the global optimum), and Hwacha never claims it did.

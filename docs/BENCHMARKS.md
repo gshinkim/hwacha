@@ -22,7 +22,7 @@ Time courses agree with libRoadRunner 2.9.2 to a relative error of about 1e-5. S
 - **libRoadRunner timed out in every run** (600 s per engine and model), during the matrix phases: Jacobian, elasticities and control coefficients. On the 250-species model its Jacobian took 48.6 s against Nitro's 0.14 ms. Those "speedups" mostly measure how slow libRoadRunner's matrix calls are on these models, not a fair head-to-head.
 - **The huge steady-state speedups (thousands ×) partly reflect solver behaviour.** libRoadRunner's steady-state solver took seconds to minutes on these networks. Treat them as "Nitro's Newton converges fast here", not as a general factor.
 - **Python layer, Nitro (turbo) mode:**
-  - Steady state failed on the 500- and 1000-species models with an internal error (`index N is out of bounds for axis 0`). That is a bug in tellurium_nitro's steady-state wrapper, not yet fixed.
+  - Steady state failed on the 500- and 1000-species models with an internal error (`index N is out of bounds for axis 0`). Cause: the installed tellurium_nitro treats a `const` species (constant, not boundary, such as `X0` here) as floating, while libroadrunner treats it as boundary. So the species lists disagreed when steady state fell back to libroadrunner. Fixed upstream in tellurium-nitro (commit d4a8d838, not yet installed). Hwacha's server now marks constant species as boundary before loading. With that change, steady state takes about 3 ms (500 species) and 17 ms (1000 species), with residual about 1e-15 (single runs, 2026-11-28).
   - Strict mode reported "Rust Newton found no steady state" on the same models.
   - On the 250-species models, the Python-level steady states disagree with libroadrunner 2.11 (relative difference 1.0). Not yet explained.
 - **Time-course disagreement:** Nitro agrees with libRoadRunner 2.9.2, but differs from libroadrunner 2.11 by a relative 18–20. The likely cause is the two versions' default selections or tolerances, but this has not been confirmed.
@@ -30,4 +30,4 @@ Time courses agree with libRoadRunner 2.9.2 to a relative error of about 1e-5. S
 
 ## Summary
 
-For the simulations Hwacha runs most (repeated time courses for sliders and fitting), Nitro was 7–34× faster on 250–1000-species networks and gave the same answers as Iridium's own libRoadRunner. Steady state through the C API was far faster and agreed. The Python-level steady-state path has a real bug on large models.
+For the simulations Hwacha runs most (repeated time courses for sliders and fitting), Nitro was 7–34× faster on 250–1000-species networks and gave the same answers as Iridium's own libRoadRunner. Steady state through the C API was far faster and agreed. The Python-level steady-state bug on large models is worked around in Hwacha's server (see above).

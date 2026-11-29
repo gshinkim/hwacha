@@ -10,7 +10,7 @@ import { bridgeSend, nitroCall, startBridge } from "@/nitro/engine";
 import { activeProjectFileAtom, metadataAtom, useProjectActions } from "@/globals/project";
 import { saveFullProjectAtom } from "@/globals/saving";
 import { editorContentAtom, updateEditorContentAtom, setModelAtom, variablesMapAtom } from "@/globals/model";
-import { computeSteadyStateAtom, runParameterScanAtom, simulateTimeCourseAtom, simulationResultAtom } from "@/globals/simulation";
+import { cancelSimulationAtom, computeSteadyStateAtom, runParameterScanAtom, simulateTimeCourseAtom, simulationResultAtom } from "@/globals/simulation";
 import { independentVariableAtom, parameterScanOptionsAtom, timeCourseParametersAtom } from "@/globals/settings";
 import { availableLeftPanelsAtom, currentBottomPanelAtom, currentLeftPanelAtom } from "@/globals/layout";
 import { getInitialSliderState, variableSliderStatesAtom } from "@/globals/slider";
@@ -196,6 +196,7 @@ const AppBridge = () => {
         const antimony = arg.str(a, "antimony", true)!;
         needProject();
         set(projectTabAtom, "Model");
+        get(editorActionsDispatcherAtom)?.setText(antimony); // undoable; no editor mounted -> the atom alone sets it
         const r = await set(updateEditorContentAtom, { content: antimony, skipDebounce: true });
         return r.type === "failure" ? { ok: false, errors: [r.message] } : { ok: r.type === "success" };
       },
@@ -419,7 +420,7 @@ const AppBridge = () => {
         return { parameters: get(problemAtom).parameters };
       },
 
-      "calibrate.run": async (a, progress) => {
+      "calibrate.run": async (a, progress, signal) => {
         needProject();
         const preset = arg.oneOf(a, "preset", Object.keys(PRESETS) as PresetName[]);
         const method = arg.oneOf(a, "method", METHODS);
@@ -438,6 +439,7 @@ const AppBridge = () => {
         set(stepAtom, "Run");
         const controller = new AbortController();
         set(runningAtom, controller); // the Run step's Cancel button aborts this fit too
+        signal.addEventListener("abort", () => controller.abort(), { once: true });
         set(progressAtom, []);
         set(runLogAtom, []);
         const say = (line: string) => set(runLogAtom, (l) => [...l, `${new Date().toLocaleTimeString()}  ${line}`]);
@@ -497,7 +499,7 @@ const AppBridge = () => {
         return { antimony: model() };
       },
 
-      "validate.run": async (a, progress) => {
+      "validate.run": async (a, progress, signal) => {
         needProject();
         let tools = a.tools;
         if (tools !== undefined && !(Array.isArray(tools) && tools.every((t) => typeof t === "string"))) bad('Argument "tools" must be a list of tool ids.');
@@ -515,6 +517,7 @@ const AppBridge = () => {
         tools ??= all;
         const r = await nitroCall<{ reports: Report[]; cancelled?: boolean }>("val.runAll", { tools, data }, {
           model: model(),
+          signal,
           onProgress: (p) => progress(p as Record<string, unknown>),
         });
         set(reportsAtom, r.reports);
@@ -569,7 +572,7 @@ const AppBridge = () => {
         return nitroCall("script.read", { project: String(get(activeProjectFileAtom)), name: arg.str(a, "name", true)! });
       },
 
-      "scripts.run": async (a, progress) => {
+      "scripts.run": async (a, progress, signal) => {
         needProject();
         const project = String(get(activeProjectFileAtom));
         let name = arg.str(a, "name");
@@ -588,6 +591,7 @@ const AppBridge = () => {
         const r = await nitroCall<ScriptResult>("script.run", { code, project, name }, {
           model: model(),
           timeoutMs: 600_000,
+          signal,
           onProgress: (p) => {
             const line = p as { stream: "stdout" | "stderr"; text: string };
             set(consoleAtom, (l) => [...l, line]);
@@ -626,9 +630,19 @@ const AppBridge = () => {
 
     // One action at a time, like one person at one keyboard.
     let queue: Promise<unknown> = Promise.resolve();
-    return startBridge(({ bridge: call, action, args }) => {
+    const running = new Map<number, AbortController>(); // callId -> abort for {bridge, cancel}
+    return startBridge((push) => {
+      const call = push.bridge;
+      if ("cancel" in push) return running.get(call)?.abort();
+      const controller = new AbortController();
+      running.set(call, controller);
       queue = queue.then(async () => {
-        const reply = await dispatch(handlers, action, args, (p) => bridgeSend("bridge.progress", { call, progress: p }));
+        // Simulations have their own cancel (the Cancel button's atom); calibrate/validate/scripts use the signal.
+        const stopSim = () => set(cancelSimulationAtom);
+        controller.signal.addEventListener("abort", stopSim);
+        const reply = await dispatch(handlers, push.action, push.args, (p) => bridgeSend("bridge.progress", { call, progress: p }), controller.signal);
+        controller.signal.removeEventListener("abort", stopSim);
+        running.delete(call);
         bridgeSend("bridge.reply", { call, ...reply });
       });
     });

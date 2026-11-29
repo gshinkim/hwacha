@@ -18,7 +18,7 @@ let nextId = 1_000_000; // keep clear of WebIridium's pool ids on its own socket
 const pending = new Map<number, Pending>();
 
 /** A server push asking the app to do something (docs/CONTRACTS.md, App bridge step 3). */
-export interface BridgePush { bridge: number; action: string; args?: Record<string, unknown> }
+export type BridgePush = { bridge: number; action: string; args?: Record<string, unknown> } | { bridge: number; cancel: true };
 let bridgeHandler: ((push: BridgePush) => void) | null = null;
 let retryMs = 1000;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;

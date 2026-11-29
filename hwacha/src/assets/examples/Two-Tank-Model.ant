@@ -12,3 +12,5 @@ Q4 = 5   # External flow into tank two
 k1 = 2
 k2 = 1
 A = 5    # Cross-sectional area of tanks
+h1 = 0  # Tanks start empty
+h2 = 0

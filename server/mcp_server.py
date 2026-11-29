@@ -194,11 +194,12 @@ def bridge_call(action, args, ctx):
             ws.send(json.dumps({"type": "bridge.call", "id": 1,
                                 "payload": {"action": action, "args": args, "timeoutSec": timeout}}))
             while True:
+                if ctx.cancelled:  # the engine forwards this to the app, which aborts the action
+                    ws.send(json.dumps({"type": "cancel", "id": 1}))
+                    raise RuntimeError(f"Cancelled {action}.")
                 try:
                     m = json.loads(ws.recv(timeout=1))
                 except TimeoutError:
-                    if ctx.cancelled:  # ponytail: stops waiting only; the app keeps running the action
-                        raise RuntimeError(f"Cancelled waiting for {action}; it may still finish in the app.")
                     continue
                 if "progress" in m:
                     ctx.progress(m)

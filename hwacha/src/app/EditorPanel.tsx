@@ -176,6 +176,11 @@ const EditorPanel = () => {
             endColumn: 9999, // select the rest of the line
           });
         },
+        setText: (text) => {
+          editor.pushUndoStop();
+          editor.executeEdits("bridge", [{ range: editor.getModel()!.getFullModelRange(), text }]);
+          editor.pushUndoStop();
+        },
       };
 
       setEditorActionsDispatcher(dispatcher);

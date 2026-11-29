@@ -1,7 +1,7 @@
 /** Pure part of the app bridge (docs/CONTRACTS.md, "App bridge"): argument checks, row capping, dispatch. */
 
 export type Args = Record<string, unknown>;
-export type Handler = (args: Args, progress: (p: Record<string, unknown>) => void) => Promise<unknown>;
+export type Handler = (args: Args, progress: (p: Record<string, unknown>) => void, signal: AbortSignal) => Promise<unknown>;
 export type BridgeReply = { ok: true; result: unknown } | { ok: false; error: string };
 
 /** Thrown for anything the caller got wrong; its message goes back to the AI as is. */
@@ -67,13 +67,15 @@ export const dispatch = async (
   action: string,
   args: unknown,
   progress: (p: Record<string, unknown>) => void = () => {},
+  signal: AbortSignal = new AbortController().signal,
 ): Promise<BridgeReply> => {
   const h = Object.hasOwn(handlers, action) ? handlers[action] : undefined;
   if (!h) return { ok: false, error: `Unknown action "${action}". Known: ${Object.keys(handlers).join(", ")}.` };
   if (args !== undefined && (typeof args !== "object" || args === null || Array.isArray(args)))
     return { ok: false, error: "args must be an object." };
+  if (signal.aborted) return { ok: false, error: `${action} was cancelled before it started.` };
   try {
-    return { ok: true, result: (await h((args ?? {}) as Args, progress)) ?? {} };
+    return { ok: true, result: (await h((args ?? {}) as Args, progress, signal)) ?? {} };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }

@@ -9,7 +9,7 @@ env = {**os.environ, "HWACHA_PORT": str(PORT)}
 
 mcp = subprocess.Popen([sys.executable, str(ROOT / "server/mcp_server.py"), "--root", tempfile.mkdtemp()], env=env,
                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
-lines, notes, engine = queue.Queue(), [], None
+lines, notes, engine, cancels = queue.Queue(), [], None, queue.Queue()
 threading.Thread(target=lambda: [lines.put(l) for l in mcp.stdout], daemon=True).start()
 
 
@@ -45,6 +45,8 @@ def answer(ws, ready):
         m = json.loads(raw)
         if "bridge" not in m:
             continue  # {"ok":true} acks of our replies
+        if m.get("cancel"):
+            cancels.put(m["bridge"]); continue
         cid, action, args = m["bridge"], m["action"], m["args"]
         n += 1
         if action == "projects.create":
@@ -52,7 +54,7 @@ def answer(ws, ready):
             reply = {"call": cid, "ok": True, "result": {"id": "p1", "name": args["name"]}}
         elif action == "model.set":
             reply = {"call": cid, "ok": False, "error": "Antimony error at line 1"}
-        elif action == "sim.timeCourse":
+        elif action in ("sim.timeCourse", "scripts.run"):
             continue  # never answers -> caller timeout
         elif action == "calibrate.run":
             ws.close(); return  # app window closes mid-call
@@ -104,6 +106,17 @@ try:
         if "id" in m:
             got[m["id"]] = m["result"]["structuredContent"]["args"]["name"]
     assert got == {12: "ex12", 13: "ex13"}, got
+
+    # notifications/cancelled reaches the app as {"bridge": callId, "cancel": true}
+    mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 16, "method": "tools/call",
+                                "params": {"name": "app_scripts_run", "arguments": {"code": "1"}}}) + "\n")
+    mcp.stdin.flush()
+    time.sleep(0.5)
+    rpc_note = {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 16}}
+    mcp.stdin.write(json.dumps(rpc_note) + "\n"); mcp.stdin.flush()
+    assert isinstance(cancels.get(timeout=10), int)
+    m = json.loads(lines.get(timeout=10))
+    assert m["id"] == 16 and m["result"]["isError"] and "Cancelled" in m["result"]["content"][0]["text"], m
 
     err = tool(14, "app_calibrate_run", {"preset": "Quick"}, ok=False)
     assert "closed" in err and "Open Hwacha.app" in err, err
