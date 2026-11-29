@@ -228,7 +228,7 @@ Layla recommended `mca` on 49 of the 59 requests and `tellurium` on 47, includin
 ## Credits and licence
 
 - **Iridium** and **WebIridium** by the Sauro Lab, University of Washington. Upstream work was supported by NIH/NIBIB grant P41EB023912. Hwacha is an independent fork and is not endorsed by the upstream authors or funders.
-- **RoadRunner Nitro** and **Tellurium Nitro** by [gshinkim](https://github.com/gshinkim).
+- **RoadRunner Nitro** and **Tellurium Nitro** by [gshinkimchi](https://github.com/gshinkim).
 - **libRoadRunner**, **Antimony** and **Tellurium** from sys-bio.
 
 **Licence status:** desktop Iridium is MIT. The repository records no published licence for the WebIridium interface. Keep this repository private and obtain a licence or written permission before sharing or publishing Hwacha.
