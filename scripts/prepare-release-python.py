@@ -40,7 +40,7 @@ def main():
     python = python_dir / ("python.exe" if windows else "bin/python3")
     env = {**os.environ, "PYTHONUTF8": "1"}
     if mac:
-        env["MACOSX_DEPLOYMENT_TARGET"] = "13.0"
+        env["MACOSX_DEPLOYMENT_TARGET"] = "14.0"
 
     def pip(*options):
         subprocess.run([python, "-Es", "-m", "pip", *options], env=env, check=True)
@@ -55,18 +55,28 @@ def main():
             if hashlib.file_digest(downloaded, "sha256").hexdigest() != PYTHON_SHA256[args.target]:
                 raise SystemExit(f"SHA-256 mismatch for {url}")
         shutil.unpack_archive(archive, output, filter="data")
-        projects = (args.roadrunner.resolve(), args.tellurium.resolve())
-        requirements = ("-r", ROOT / "server" / "requirements.txt")
+        engine, tellurium = args.roadrunner.resolve(), args.tellurium.resolve()
+        # tellurium-nitro still asks for `libroadrunner_nitro`, but the engine now ships as `roadrunner-nitro`.
+        # Install its other requirements ourselves, then tellurium-nitro itself with --no-deps.
+        tn_requirements = temp / "tellurium-requirements.txt"
+        tn_requirements.write_text("".join(
+            line for line in (tellurium / "requirements.txt").read_text().splitlines(keepends=True)
+            if not line.strip().lower().replace("-", "_").startswith("libroadrunner_nitro")))
+        requirements = ("-r", tn_requirements, "-r", ROOT / "server" / "requirements.txt")
         if mac:
             local = temp / "projects"
             wheelhouse = temp / "wheels"
-            pip("wheel", "--no-deps", "--wheel-dir", local, *projects)
+            pip("wheel", "--no-deps", "--wheel-dir", local, engine, tellurium)
+            engine_wheels = [w for w in local.glob("*.whl") if not w.name.lower().startswith("tellurium")]
+            tellurium_wheels = [w for w in local.glob("*.whl") if w.name.lower().startswith("tellurium")]
             # A newer runner would otherwise select wheels built for newer macOS releases.
-            pip("download", "--platform", "macosx_13_0_arm64", "--only-binary=:all:",
-                "--dest", wheelhouse, *sorted(local.glob("*.whl")), *requirements)
+            pip("download", "--platform", "macosx_14_0_arm64", "--only-binary=:all:",
+                "--dest", wheelhouse, *engine_wheels, *requirements)
             pip("install", "--no-index", "--find-links", wheelhouse, *sorted(wheelhouse.glob("*.whl")))
+            pip("install", "--no-deps", *tellurium_wheels)
         else:
-            pip("install", *projects, *requirements)
+            pip("install", engine, *requirements)
+            pip("install", "--no-deps", tellurium)
 
     pip("uninstall", "-y", "libroadrunner")
     subprocess.run(

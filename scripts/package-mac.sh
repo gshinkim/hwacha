@@ -12,7 +12,7 @@ fi
 [ -f "$ROOT/hwacha/dist/index.html" ] || { echo "no hwacha/dist; run without --skip-ui"; exit 1; }
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-swiftc -target "$(uname -m)-apple-macos13.0" -O -o "$APP/Contents/MacOS/IridiumNitro" \
+swiftc -target "$(uname -m)-apple-macos14.0" -O -o "$APP/Contents/MacOS/IridiumNitro" \
   "$MAC/main.swift" -framework AppKit -framework WebKit
 cp "$MAC/Info.plist" "$APP/Contents/Info.plist"
 cp "$MAC/IridiumNitro.icns" "$APP/Contents/Resources/"

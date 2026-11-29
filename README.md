@@ -22,7 +22,7 @@ Hwacha follows [Iridium](https://github.com/sys-bio/IridiumSimulator) from the S
 
 Choose a file from the [latest GitHub Release](https://github.com/gshinkimchi/hwacha/releases/latest). The desktop downloads include Python and the Nitro engine.
 
-- **macOS 13 or newer (Apple Silicon)** — Open the `.dmg` and drag **Hwacha** into **Applications**.
+- **macOS 14 or newer (Apple Silicon)** — Open the `.dmg` and drag **Hwacha** into **Applications**.
 - **Windows (x64)** — Double-click the `-setup.exe` and follow the installer. If SmartScreen asks, choose **More info → Run anyway** for the download you got from the release page.
 - **Linux (x86_64)** — Make the `.AppImage` executable in its file properties and open it, or install the `.deb` on a Debian-based system.
 
@@ -164,7 +164,7 @@ See [MCP setup and tool reference](docs/MCP.md) for Claude Code and Codex setup,
 | `tests/` | 20 Python test files. Run `python3 tests/test_<name>.py` for each module. |
 | `docs/` | [RUN.md](docs/RUN.md), [CALIBRATION.md](docs/CALIBRATION.md), [MCP.md](docs/MCP.md), [CONTRACTS.md](docs/CONTRACTS.md), [BENCHMARKS.md](docs/BENCHMARKS.md), [PRD.html](docs/PRD.html). |
 
-`setup-engine.sh [path/to/tellurium-nitro]` (default `~/Desktop/tellurium-nitro`) builds RoadRunner Nitro from this repository's `libroadrunner_nitro/` with cargo and installs only Tellurium Nitro's Python layer from the tellurium-nitro checkout, all in Hwacha's own Python environment and without libroadrunner. The packaged app serves its interface at http://127.0.0.1:47138/hwacha/ and runs the engine on `ws://127.0.0.1:47137`. See [RUN.md](docs/RUN.md) for the macOS 13 build-target check, the log location and launch options.
+`setup-engine.sh [path/to/tellurium-nitro]` (default `~/Desktop/tellurium-nitro`) builds RoadRunner Nitro from this repository's `libroadrunner_nitro/` with cargo and installs only Tellurium Nitro's Python layer from the tellurium-nitro checkout, all in Hwacha's own Python environment and without libroadrunner. The packaged app serves its interface at http://127.0.0.1:47138/hwacha/ and runs the engine on `ws://127.0.0.1:47137`. See [RUN.md](docs/RUN.md) for the macOS 14 build-target check, the log location and launch options.
 
 ```sh
 scripts/dev.sh                                  # engine + UI with hot reload at http://localhost:5173/hwacha

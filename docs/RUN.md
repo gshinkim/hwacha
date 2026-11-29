@@ -4,7 +4,7 @@ Desktop downloads are on the [GitHub Releases page](https://github.com/gshinkimc
 
 ## Build from source on a Mac
 
-Use an Apple Silicon Mac running macOS 13 or newer. Install the Xcode command-line tools and use Homebrew to install Python, Node and Rust.
+Use an Apple Silicon Mac running macOS 14 or newer. Install the Xcode command-line tools and use Homebrew to install Python, Node and Rust.
 
 ```sh
 brew install python node rust
@@ -26,7 +26,7 @@ open build/Hwacha.app
 
 The engine setup installs into `~/Library/Application Support/Hwacha/python`. The Mac shell uses that Python for source builds and the bundled Python for release builds. After pulling changes, run `scripts/package-mac.sh` again. Re-run engine setup if the engine projects or server dependencies changed. Use `scripts/package-mac.sh --skip-ui` to reuse the existing UI build.
 
-The packaging script targets macOS 13. To check the target, run `xcrun vtool -show-build build/Hwacha.app/Contents/MacOS/IridiumNitro` and look for `minos 13.0`.
+The packaging script targets macOS 14. To check the target, run `xcrun vtool -show-build build/Hwacha.app/Contents/MacOS/IridiumNitro` and look for `minos 14.0`.
 
 ## How desktop builds run
 
