@@ -26,7 +26,13 @@ Choose a file from the [latest GitHub Release](https://github.com/gshinkimchi/hw
 - **Windows (x64)** — Double-click the `-setup.exe` and follow the installer. If SmartScreen asks, choose **More info → Run anyway** for the download you got from the release page.
 - **Linux (x86_64)** — Make the `.AppImage` executable in its file properties and open it, or install the `.deb` on a Debian-based system.
 
-The Mac build is ad-hoc signed and has no Apple notarization. On first launch, right-click **Hwacha** in **Applications** and choose **Open**. On recent macOS versions, look for **Open Anyway** under **System Settings → Privacy & Security** after attempting to open it. If the release download is still blocked, run `xattr -cr /Applications/Hwacha.app` in Terminal and open it again.
+The Mac build has no Apple notarization, so macOS blocks it the first time. To open it:
+
+1. Open the `.dmg`, drag **Hwacha** onto the **Applications** folder, and wait for the copy to finish.
+2. Open **Hwacha** from **Applications**. When macOS says it cannot be opened, click **Done**.
+3. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to Hwacha. Confirm with your password.
+
+Or paste this into Terminal once, then open Hwacha normally: `xattr -dr com.apple.quarantine /Applications/Hwacha.app`
 
 See [RUN.md](docs/RUN.md) to build from source.
 
