@@ -1,0 +1,34 @@
+{
+ "model": "J1: A -> B; k1*A; J2: B -> C; k2*B; k1=1; k2=0.5; A=10; B=0; C=0",
+ "payload": {
+  "claims": [
+   {
+    "kind": "conserved",
+    "species": [
+     "A",
+     "Z"
+    ]
+   }
+  ]
+ },
+ "report": {
+  "tool": "bioproof",
+  "verdict": "inconclusive",
+  "summary": "0 verified, 0 disproven, 1 unknown of 1 claim(s).",
+  "findings": [
+   {
+    "severity": "warning",
+    "where": null,
+    "message": "A + Z: unknown, Z not floating species of this model",
+    "evidence": {
+     "law": "A + Z",
+     "name": "claim1"
+    }
+   }
+  ],
+  "limitations": [
+   "Linear conservation laws only; rate laws are not used (c^T N = 0 depends only on N).",
+   "Laws are over species amounts; concentration sums are only conserved when compartments are equal."
+  ]
+ }
+}

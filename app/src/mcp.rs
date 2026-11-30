@@ -1,0 +1,486 @@
+//! `hwacha mcp [--root DIR]`: an MCP server (JSON-RPC 2.0, newline-delimited, stdio) over the app's
+//! registry, in process. No window, no network. Port of the engine-tool part of server/mcp_server.py;
+//! the contract is docs/MCP.md. stdout carries only protocol; logs go to stderr.
+use hwacha_engine::serde_json::{self, json, Map, Value};
+use hwacha_engine::{gillespie, Ctx, Error, Registry, Session, SteadyStateRequest, Stochastic, TimeCourseRequest, Values};
+use std::collections::HashMap;
+use std::io::{BufRead, Write};
+use std::path::{Component, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+const PROTOCOL: &str = "2025-06-18";
+const SUPPORTED: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+/// arbitrary code / agent spawning: never exposed
+const EXCLUDED: [&str; 2] = ["script.", "ai."];
+/// chars of tool-result JSON; Claude Code drops a server on a stdout line over 16 MB (the reply carries it twice)
+const MAX_RESULT: usize = 4_000_000;
+const MAX_ROWS: usize = 2000;
+
+type Run = Box<dyn Fn(&Server, &Value, &Ctx) -> Result<Value, Error> + Send + Sync>;
+struct Tool { name: String, desc: String, schema: Value, run: Run }
+
+struct Server {
+    reg: Registry,
+    root: PathBuf,
+    session: Arc<Mutex<Session>>,
+    tools: Vec<Tool>,
+    running: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    fits: Mutex<Vec<Value>>,
+    protocol: Mutex<String>,
+}
+
+pub fn serve(root: PathBuf) {
+    let root = root.canonicalize().unwrap_or(root);
+    let reg = hwacha::registry::build();
+    let tools = tools(&reg);
+    let s = Arc::new(Server { reg, root, session: Arc::default(), tools, running: Mutex::default(), fits: Mutex::default(),
+                              protocol: Mutex::new(PROTOCOL.into()) });
+    eprintln!("[hwacha mcp] root={} tools={}", s.root.display(), s.tools.len());
+    let mut threads = vec![];
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() { continue; }
+        let msg: Value = match serde_json::from_str(&line) {
+            Ok(m) => m,
+            Err(e) => { send(&json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": format!("Parse error: {e}")}})); continue; }
+        };
+        for m in if let Value::Array(a) = msg { a } else { vec![msg] } {
+            if m["method"] == "tools/call" && m.get("id").is_some() { // long jobs on a thread: ping and cancel still work
+                s.running.lock().unwrap().insert(m["id"].to_string(), Arc::default()); // before the cancel can arrive
+                let s = s.clone();
+                threads.push(std::thread::spawn(move || s.dispatch(m)));
+            } else {
+                s.dispatch(m);
+            }
+        }
+    }
+    for t in threads { let _ = t.join(); } // stdin closed: finish in-flight calls
+}
+
+fn send(v: &Value) {
+    let mut out = std::io::stdout().lock(); // one line per message, never interleaved
+    let _ = writeln!(out, "{v}");
+    let _ = out.flush();
+}
+
+impl Server {
+    fn dispatch(self: &Arc<Self>, m: Value) {
+        let (Some(method), id) = (m["method"].as_str(), m.get("id").cloned()) else { return };
+        let r = self.handle(method, &m["params"], id.as_ref());
+        let Some(id) = id else { return };
+        send(&match r {
+            Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+            Err((code, message)) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}),
+        });
+    }
+
+    fn handle(self: &Arc<Self>, method: &str, p: &Value, id: Option<&Value>) -> Result<Value, (i64, String)> {
+        match method {
+            "initialize" => {
+                let asked = p["protocolVersion"].as_str().filter(|v| SUPPORTED.contains(v)).unwrap_or(PROTOCOL);
+                *self.protocol.lock().unwrap() = asked.into();
+                Ok(json!({"protocolVersion": asked, "capabilities": {"tools": {"listChanged": false}},
+                    "serverInfo": {"name": "hwacha", "title": "Hwacha", "version": env!("CARGO_PKG_VERSION")},
+                    "instructions": "Load a model with load_model (Antimony text or a file under the project root), then simulate, \
+                        analyse (steady_state, mca, parameter_scan, bifurcation_run), validate or calibrate. Model edits come back \
+                        as proposals; files are written only under the root and only with write:true."}))
+            }
+            "ping" => Ok(json!({})),
+            "notifications/cancelled" => {
+                if let Some(c) = self.running.lock().unwrap().get(&p["requestId"].to_string()) { c.store(true, Ordering::Relaxed); }
+                Ok(Value::Null)
+            }
+            _ if method.starts_with("notifications/") => Ok(Value::Null),
+            "tools/list" => Ok(json!({"tools": self.tools.iter().map(|t| json!({"name": t.name, "description": t.desc, "inputSchema": t.schema})).collect::<Vec<_>>()})),
+            "tools/call" => self.call(p, id.cloned().unwrap_or(Value::Null)),
+            _ => Err((-32601, format!("Method not found: {method}"))),
+        }
+    }
+
+    fn call(self: &Arc<Self>, p: &Value, id: Value) -> Result<Value, (i64, String)> {
+        let name = p["name"].as_str().unwrap_or_default();
+        let key = id.to_string();
+        let Some(tool) = self.tools.iter().find(|t| t.name == name) else {
+            self.running.lock().unwrap().remove(&key);
+            return Err((-32602, format!("Unknown tool: {name}")));
+        };
+        let cancel = self.running.lock().unwrap().entry(key.clone()).or_default().clone();
+        let token = p["_meta"]["progressToken"].clone();
+        let count = AtomicU64::new(0);
+        let ctx = Ctx::new(self.session.clone(), move |data: Value| {
+            if token.is_null() { return; }
+            let n = count.fetch_add(1, Ordering::Relaxed) + 1;
+            let msg: String = data.to_string().chars().take(2000).collect();
+            send(&json!({"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progressToken": token, "progress": n, "message": msg}}));
+        }, cancel);
+        let args = if p["arguments"].is_object() { p["arguments"].clone() } else { json!({}) };
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (tool.run)(self, &args, &ctx)))
+            .unwrap_or_else(|_| Err(Error::runtime("The tool panicked.")))
+            .and_then(|v| {
+                let text = v.to_string();
+                if text.len() > MAX_RESULT {
+                    return Err(Error::value(format!("The result is {:.1} MB, over the {} MB one reply can carry (MCP clients drop the \
+                        connection on larger messages). Ask for less: fewer selections, points or replicates.", text.len() as f64 / 1e6, MAX_RESULT / 1_000_000)));
+                }
+                Ok((v, text))
+            });
+        self.running.lock().unwrap().remove(&key);
+        Ok(match out {
+            Ok((v, text)) => {
+                let mut r = json!({"content": [{"type": "text", "text": text}], "isError": false});
+                if v.is_object() && self.protocol.lock().unwrap().as_str() >= "2025-06-18" { r["structuredContent"] = v; }
+                r
+            }
+            Err(e) => { eprintln!("[hwacha mcp] {name}: {e}"); json!({"content": [{"type": "text", "text": e.to_string()}], "isError": true}) }
+        })
+    }
+
+    /// `p` resolved under the root (symlinks included); anything outside is refused.
+    fn path(&self, p: &str) -> Result<PathBuf, Error> {
+        let out = || Error::new("PermissionError", format!("'{p}' is outside the allowed root {}", self.root.display()));
+        let q = self.root.join(p);
+        if q.components().any(|c| c == Component::ParentDir) { return Err(out()); }
+        let mut a = q.as_path();
+        while !a.exists() { a = a.parent().ok_or_else(out)?; }
+        let real = a.canonicalize().map_err(|_| out())?.join(q.strip_prefix(a).unwrap());
+        if real.starts_with(&self.root) { Ok(real) } else { Err(out()) }
+    }
+
+    fn write(&self, p: &str, text: &str) -> Result<String, Error> {
+        let q = self.path(p)?;
+        let io = |e: std::io::Error| Error::new("OSError", e.to_string());
+        if let Some(d) = q.parent() { std::fs::create_dir_all(d).map_err(io)?; }
+        std::fs::write(&q, text).map_err(io)?;
+        Ok(q.display().to_string())
+    }
+
+    fn session(&self) -> std::sync::MutexGuard<'_, Session> { self.session.lock().unwrap_or_else(|e| e.into_inner()) }
+
+    fn source(&self) -> Result<String, Error> { self.session().source().map(String::from).ok_or_else(|| Error::runtime("No model loaded.")) }
+
+    fn info(&self, text: Option<&str>) -> Result<Value, Error> {
+        let mut v = serde_json::to_value(self.session().load_model(text)?)?;
+        for k in ["floatingSpecies", "boundarySpecies", "parameters"] { // id -> value, as the Python server returned
+            v[k] = Value::Object(v[k].as_array().into_iter().flatten().map(|p| (p[0].as_str().unwrap_or_default().to_string(), p[1].clone())).collect());
+        }
+        Ok(v)
+    }
+
+    fn simulate(&self, a: &Value, ctx: &Ctx) -> Result<Value, Error> {
+        let points = a["points"].as_u64().unwrap_or(101) as usize;
+        if !(2..=100_000).contains(&points) { return Err(Error::value("points must be between 2 and 100000.")); }
+        let selection_list = match strings(&a["selections"]) {
+            Some(s) => s,
+            None => self.session().model(None)?.floating_ids(),
+        };
+        let stochastic = a["stochastic"].as_bool().unwrap_or(false).then(|| Stochastic {
+            replicates: a["replicates"].as_u64().unwrap_or(1) as usize, seed: a["seed"].as_u64().unwrap_or(0) });
+        let req = TimeCourseRequest { start_time: a["start"].as_f64().unwrap_or(0.0), end_time: a["end"].as_f64().unwrap_or(10.0), number_of_points: points,
+            selection_list, variable_values: values(&a["values"])?, reset_initial_conditions: a["reset"].as_bool().unwrap_or(true), stochastic, ..Default::default() };
+        let tc = if req.stochastic.is_some() { gillespie(&self.source()?, &req, ctx.cancel_flag())? } // private models, session stays free
+                 else { self.session().time_course(None, &req, ctx.cancel_flag())? };
+        let mut v = serde_json::to_value(&tc)?;
+        let n = tc.rows.len();
+        if n > MAX_ROWS { // evenly spaced, first and last kept
+            let rows: Vec<&Vec<f64>> = (0..MAX_ROWS).map(|i| &tc.rows[i * (n - 1) / (MAX_ROWS - 1)]).collect();
+            v["note"] = json!(format!("Downsampled from {n} to {MAX_ROWS} evenly spaced rows (first and last kept); ask for fewer points for the full grid."));
+            v["rows"] = json!(rows);
+        }
+        Ok(v)
+    }
+
+    fn steady(&self, a: &Value) -> Result<Value, Error> {
+        let req = SteadyStateRequest { variable_values: values(&a["values"])?, ..Default::default() };
+        Ok(serde_json::to_value(self.session().steady_state(None, &req)?)?)
+    }
+
+    fn scan(&self, a: &Value, ctx: &Ctx) -> Result<Value, Error> {
+        let p = a["parameter"].as_str().ok_or_else(|| Error::value("parameter is required."))?;
+        let xs: Vec<f64> = match a["values"].as_array().filter(|v| !v.is_empty()) {
+            Some(v) => v.iter().map(|x| x.as_f64().ok_or_else(|| Error::value("values must be numbers."))).collect::<Result<_, _>>()?,
+            None => {
+                let (Some(lo), Some(hi)) = (a["start"].as_f64(), a["stop"].as_f64()) else { return Err(Error::value("Give values or start/stop.")) };
+                let n = a["steps"].as_u64().unwrap_or(11).clamp(2, 1000) as usize;
+                if a["log"].as_bool().unwrap_or(false) {
+                    if lo <= 0.0 || hi <= 0.0 { return Err(Error::value("A log scan needs start and stop > 0.")); }
+                    (0..n).map(|i| lo * (hi / lo).powf(i as f64 / (n - 1) as f64)).collect()
+                } else { (0..n).map(|i| lo + (hi - lo) * i as f64 / (n - 1) as f64).collect() }
+            }
+        };
+        let tc = a["mode"] == "time_course";
+        let mut out = vec![];
+        for (i, &x) in xs.iter().enumerate() {
+            if ctx.cancelled() { return Ok(json!({"parameter": p, "results": out, "cancelled": true})); }
+            let vals = json!({p: x});
+            let r = if tc {
+                self.simulate(&json!({"end": a["end"].as_f64().unwrap_or(10.0), "points": a["points"].as_u64().unwrap_or(101), "selections": a["selections"], "values": vals}), ctx)
+            } else {
+                self.steady(&json!({"values": vals})).map(|ss| json!({"value": ss["value"],
+                    "concentrations": ss["concentrations"].as_array().into_iter().flatten().map(|c| (c["name"].as_str().unwrap_or_default().to_string(), c["value"].clone())).collect::<Map<_, _>>()}))
+            };
+            let mut row = json!({"x": x});
+            match r { // one failing point is reported, not hidden
+                Ok(Value::Object(m)) => row.as_object_mut().unwrap().extend(m),
+                Ok(other) => row["result"] = other,
+                Err(e) => row["error"] = json!(e.to_string()),
+            }
+            out.push(row);
+            ctx.progress(json!({"done": i + 1, "total": xs.len()}));
+        }
+        Ok(json!({"parameter": p, "results": out, "cancelled": false}))
+    }
+
+    fn propose(&self, a: &Value) -> Result<Value, Error> {
+        let src = self.source()?;
+        let params: Vec<(String, f64)> = match a["parameters"].as_object().filter(|m| !m.is_empty()) {
+            Some(_) => values(&a["parameters"])?,
+            None => {
+                let f = self.fit(&a["fit_id"])?;
+                f["result"]["parameters"].as_array().into_iter().flatten()
+                    .filter_map(|p| Some((p["id"].as_str()?.to_string(), p["estimate"].as_f64()?))).collect()
+            }
+        };
+        let (new, missing) = update_parameters(&src, &params);
+        let mut out = json!({"antimony": new, "parameters": params.iter().map(|(k, v)| (k.clone(), json!(v))).collect::<Map<_, _>>(),
+                             "notFound": missing, "diff": hwacha_pathway::diff(&src, &new)});
+        if a["write"].as_bool().unwrap_or(false) { out["written"] = json!(self.write(a["path"].as_str().unwrap_or("model_proposed.ant"), &new)?); }
+        Ok(out)
+    }
+
+    fn fit(&self, id: &Value) -> Result<Value, Error> {
+        let fits = self.fits.lock().unwrap();
+        let i = match id.as_u64() { Some(i) => i as usize, None => fits.len().checked_sub(1).ok_or_else(|| Error::new("LookupError", "No fit has run in this session."))? };
+        let f = fits.get(i).ok_or_else(|| Error::new("LookupError", format!("No fit {i} in this session.")))?;
+        Ok(json!({"fit_id": i, "problem": f["problem"], "result": f["result"], "wallSec": f["wallSec"]}))
+    }
+}
+
+fn strings(v: &Value) -> Option<Vec<String>> {
+    v.as_array().filter(|a| !a.is_empty()).map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect())
+}
+
+fn values(v: &Value) -> Result<Values, Error> {
+    v.as_object().into_iter().flatten()
+        .map(|(k, x)| x.as_f64().map(|x| (k.clone(), x)).ok_or_else(|| Error::value(format!("values.{k} must be a number."))))
+        .collect()
+}
+
+/// Replace `id = value` statements in Antimony; ids with no assignment are appended. -> (text, appended ids)
+fn update_parameters(src: &str, params: &[(String, f64)]) -> (String, Vec<String>) {
+    let (mut text, mut appended) = (src.to_string(), vec![]);
+    for (id, v) in params {
+        let mut hit = false;
+        text = text.split_inclusive([';', '\n']).map(|stmt| {
+            let body = stmt.trim_start();
+            let rest = body.strip_prefix(id.as_str()).map(str::trim_start).and_then(|r| r.strip_prefix('='));
+            match rest {
+                Some(r) if !r.starts_with('=') => {
+                    hit = true;
+                    let end = stmt.trim_end_matches([';', '\n']);
+                    format!("{}{id} = {v}{}", &stmt[..stmt.len() - body.len()], &stmt[end.len()..])
+                }
+                _ => stmt.to_string(),
+            }
+        }).collect();
+        if !hit { appended.push(id.clone()); text = format!("{}\n{id} = {v}\n", text.trim_end_matches('\n')); }
+    }
+    (text, appended)
+}
+
+fn obj(props: Value, required: &[&str]) -> Value {
+    json!({"type": "object", "properties": props, "required": required, "additionalProperties": false})
+}
+
+/// 'calib.parseData' -> 'calib_parse_data'
+fn tool_name(h: &str) -> String {
+    let mut s = String::new();
+    let mut prev = ' ';
+    for c in h.chars() {
+        if c.is_ascii_uppercase() && (prev.is_ascii_lowercase() || prev.is_ascii_digit()) { s.push('_'); }
+        s.push(if c == '.' { '_' } else { c.to_ascii_lowercase() });
+        prev = c;
+    }
+    s
+}
+
+fn tools(reg: &Registry) -> Vec<Tool> {
+    let names = reg.names();
+    let has = |h: &str| names.contains(&h);
+    let any = json!({"type": "object", "additionalProperties": true});
+    let values_s = json!({"type": "object", "additionalProperties": {"type": "number"},
+        "description": "Values to set before running, keyed by id: parameter 'k1', initial value 'init([S1])'."});
+    let path_s = json!({"type": "string", "description": "Path relative to the project root (absolute paths must also lie under it)."});
+    let write_s = json!({"type": "boolean", "default": false, "description": "Write the file under the root. Default: return a proposal only."});
+    let problem = json!({"type": "object", "description": "Calibration problem as in docs/CONTRACTS.md: experiments, parameters, objective, method, options.",
+        "properties": {"experiments": {"type": "array", "items": any}, "parameters": {"type": "array", "items": any},
+                       "objective": {"enum": ["sse", "wlsq", "gauss_nll"]}, "method": {"type": "string"}, "options": any},
+        "required": ["experiments", "parameters"]});
+    let sel = json!({"type": "array", "items": {"type": "string"}});
+    let mut t: Vec<Tool> = vec![];
+    let mut add = |name: &str, desc: &str, schema: Value, run: Run| t.push(Tool { name: name.into(), desc: desc.into(), schema, run });
+
+    add("load_model", "Load a model from Antimony text or an Antimony file under the root. Returns species, reactions and parameter values. \
+        (SBML files are not read yet.)", obj(json!({"antimony": {"type": "string"}, "path": path_s}), &[]), Box::new(|s, a, _| {
+        let text = match (a["path"].as_str(), a["antimony"].as_str()) {
+            (Some(p), _) => {
+                let q = s.path(p)?;
+                let text = std::fs::read_to_string(&q).map_err(|e| Error::new("OSError", format!("{}: {e}", q.display())))?;
+                let ext = q.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
+                if ext == "xml" || ext == "sbml" || text.trim_start().starts_with('<') {
+                    return Err(Error::value("SBML import is not in this build yet; give the model as Antimony."));
+                }
+                text
+            }
+            (None, Some(t)) => t.to_string(),
+            _ => return Err(Error::value("Give antimony or path.")),
+        };
+        s.info(Some(&text))
+    }));
+    add("get_model", "Current model Antimony source and its ids/values.", obj(json!({}), &[]), Box::new(|s, _, _| {
+        let src = s.source()?;
+        let mut v = s.info(None)?;
+        v["antimony"] = json!(src);
+        Ok(v)
+    }));
+    add("inspect_model", "Structure of the loaded model: species, reactions, parameters with values, compartments, stoichiometry.",
+        obj(json!({}), &[]), Box::new(|s, _, _| {
+        let mut v = s.info(None)?;
+        let mut ses = s.session();
+        let rr = ses.model(None)?;
+        v["compartments"] = json!(rr.compartment_ids());
+        v["stoichiometry"] = if rr.reaction_ids().is_empty() { Value::Null } else {
+            let m = rr.stoichiometry_matrix()?;
+            json!({"rows": m.rows, "columns": m.cols, "values": m.data.chunks(m.nc.max(1)).collect::<Vec<_>>()})
+        };
+        Ok(v)
+    }));
+    add("simulate", "Time-course simulation of the loaded model (ODE, or Gillespie with stochastic:true). Returns columnNames and rows; \
+        more than 2000 rows are downsampled and the result says so in `note`.", obj(json!({
+        "start": {"type": "number", "default": 0}, "end": {"type": "number", "default": 10},
+        "points": {"type": "integer", "default": 101, "minimum": 2, "maximum": 100000},
+        "selections": {"type": "array", "items": {"type": "string"},
+                       "description": "Ids to record: species (concentration), reaction (flux), parameter, \"S1'\" rate. Default: all floating species."},
+        "values": values_s, "reset": {"type": "boolean", "default": true},
+        "stochastic": {"type": "boolean", "default": false, "description": "Gillespie SSA instead of ODE."},
+        "replicates": {"type": "integer", "default": 1, "minimum": 1, "maximum": 1000, "description": "Stochastic: >1 returns mean and mean ± sd columns."},
+        "seed": {"type": "integer", "default": 0, "description": "Stochastic: replicate i uses seed + i."}}), &[]),
+        Box::new(|s, a, c| s.simulate(a, c)));
+    add("steady_state", "Steady state: concentrations, eigenvalues, Jacobian and scaled MCA matrices.",
+        obj(json!({"values": values_s}), &[]), Box::new(|s, a, _| s.steady(a)));
+    add("mca", "Metabolic control analysis at steady state: scaled flux and concentration control coefficients and elasticities.",
+        obj(json!({"values": values_s}), &[]), Box::new(|s, a, _| {
+        let ss = s.steady(a)?;
+        Ok(json!({"value": ss["value"], "concentrations": ss["concentrations"], "fluxControl": ss["fluxControl"],
+                  "concentrationControl": ss["concentrationControl"], "elasticities": ss["elasticities"]}))
+    }));
+    add("parameter_scan", "Vary one parameter over values (or start/stop/steps); steady_state mode returns concentrations per value, \
+        time_course mode one trajectory per value. Reports progress; cancellable (returns the points done).", obj(json!({
+        "parameter": {"type": "string", "description": "Id to vary, e.g. 'k1' or 'init([S1])'."},
+        "values": {"type": "array", "items": {"type": "number"}}, "start": {"type": "number"}, "stop": {"type": "number"},
+        "steps": {"type": "integer", "minimum": 2, "maximum": 1000}, "log": {"type": "boolean", "default": false},
+        "mode": {"enum": ["steady_state", "time_course"], "default": "steady_state"}, "selections": sel,
+        "end": {"type": "number", "default": 10}, "points": {"type": "integer", "default": 101}}), &["parameter"]),
+        Box::new(|s, a, c| s.scan(a, c)));
+
+    if has("calib.parseData") {
+        add("import_dataset", "Read an experimental dataset (CSV/TSV/JSON file under the root, or text) and parse it into columns and rows; \
+            includes suggested column-to-model mappings when a model is loaded.", obj(json!({"path": path_s, "text": {"type": "string"},
+            "format": {"enum": ["csv", "tsv", "json"]}}), &[]), Box::new(|s, a, c| {
+            let mut p = json!({"format": a["format"]});
+            if let Some(path) = a["path"].as_str() {
+                let q = s.path(path)?;
+                let raw = std::fs::read(&q).map_err(|e| Error::new("OSError", format!("{}: {e}", q.display())))?;
+                p["filename"] = json!(q.file_name().and_then(|n| n.to_str()));
+                p["text"] = json!(String::from_utf8_lossy(&raw));
+            } else if a["text"].is_string() { p["text"] = a["text"].clone(); } else { return Err(Error::value("Give path or text.")); }
+            let mut res = s.reg.call("calib.parseData", c, &p)?;
+            if s.session().source().is_some() && s.reg.names().contains(&"calib.suggestMapping") && res["columns"].is_array() {
+                res["mapping"] = s.reg.call("calib.suggestMapping", c, &json!({"columns": res["columns"]})).unwrap_or_else(|e| json!({"error": e.to_string()}));
+            }
+            Ok(res)
+        }));
+    }
+    if has("calib.validate") {
+        add("validate_calibration_problem", "Check a calibration problem for errors and warnings.", obj(json!({"problem": problem}), &["problem"]),
+            Box::new(|s, a, c| s.reg.call("calib.validate", c, a)));
+    }
+    if has("calib.fit") {
+        for (name, method, desc) in [
+            ("run_local_fit", "trf", "Local fit (default trf; method may be trf, lm, lbfgsb, nelder)."),
+            ("run_multistart_fit", "multistart", "Multistart local fits from sampled starts (options.starts, sampler, seed)."),
+            ("run_global_fit", "de", "Global fit (default differential evolution; or dual_annealing)."),
+            ("run_hybrid_fit", "hybrid", "Global search followed by local refinement.")] {
+            add(name, &format!("{desc} Long; reports progress; result is stored for get_fit_results."),
+                obj(json!({"problem": problem, "method": {"type": "string", "default": method}}), &["problem"]), Box::new(move |s, a, c| {
+                let mut problem = a["problem"].clone();
+                problem["method"] = json!(a["method"].as_str().or(problem["method"].as_str()).unwrap_or(method));
+                let t0 = std::time::Instant::now();
+                let res = s.reg.call("calib.fit", c, &json!({"problem": problem}))?;
+                let mut fits = s.fits.lock().unwrap();
+                fits.push(json!({"problem": problem, "result": res, "wallSec": t0.elapsed().as_secs_f64()}));
+                let mut out = if res.is_object() { res } else { json!({"result": res}) };
+                out["fit_id"] = json!(fits.len() - 1);
+                Ok(out)
+            }));
+        }
+        add("get_fit_results", "Results of a fit run in this MCP session.",
+            obj(json!({"fit_id": {"type": "integer", "description": "Default: latest."}}), &[]), Box::new(|s, a, _| s.fit(&a["fit_id"])));
+    }
+    add("propose_parameter_update", "Propose new Antimony with updated parameter values; returns the text and a diff. Never changes the \
+        loaded model; writes a file under the root only with write:true.", obj(json!({
+        "parameters": {"type": "object", "additionalProperties": {"type": "number"}},
+        "fit_id": {"type": "integer", "description": "Use estimates from this fit (default latest) if parameters is absent."},
+        "path": path_s, "write": write_s}), &[]), Box::new(|s, a, _| s.propose(a)));
+
+    // every other registered handler as <area>_<verb>; ai.* / script.* never
+    let schemas: HashMap<&str, Value> = HashMap::from([
+        ("calib.parseData", obj(json!({"text": {"type": "string"}, "filename": {"type": "string"}, "format": {"enum": ["csv", "tsv", "json"]}}), &[])),
+        ("calib.suggestMapping", obj(json!({"columns": {"type": "array", "items": {"type": "string"}}}), &["columns"])),
+        ("calib.suggestParameters", obj(json!({}), &[])),
+        ("calib.validate", obj(json!({"problem": problem}), &["problem"])),
+        ("calib.fit", obj(json!({"problem": problem}), &["problem"])),
+        ("val.tools", obj(json!({}), &[])),
+        ("val.runAll", json!({"type": "object", "properties": {"tools": {"type": "array", "items": {"type": "string"}}, "data": any, "options": any}, "additionalProperties": true})),
+        ("pathway.graph", obj(json!({}), &[])),
+        ("pathway.edit", json!({"type": "object", "properties": {"ops": {"type": "array", "items": any}}, "required": ["ops"], "additionalProperties": true})),
+        ("pathway.validateEdit", obj(json!({"antimony": {"type": "string"}}), &["antimony"])),
+        ("pathway.searchAnnotation", obj(json!({"query": {"type": "string"}, "db": {"enum": ["chebi", "uniprot", "go"]}}), &["query"])),
+        ("model.info", obj(json!({}), &[])),
+        ("bifurcation.setup", obj(json!({}), &[])),
+        ("bifurcation.run", obj(json!({"parameter": {"type": "string"}, "min": {"type": "number"}, "max": {"type": "number"},
+            "direction": {"enum": ["both", "+", "-"], "default": "both"}, "maxPoints": {"type": "integer", "default": 1000},
+            "switch": {"type": "boolean", "default": false}, "maxStep": {"type": "number", "default": 0.1}}), &[])),
+    ]);
+    let descs: HashMap<&str, &str> = HashMap::from([
+        ("calib.fit", "Fit model parameters to data (any method in the calibration contract). Long; reports progress."),
+        ("calib.validate", "Check a calibration problem for errors and warnings before fitting."),
+        ("calib.parseData", "Parse CSV/TSV/JSON experimental data text into columns and rows."),
+        ("calib.suggestMapping", "Suggest which model observable each data column maps to, with confidence."),
+        ("calib.suggestParameters", "Suggest fit parameters and heuristic bounds for the loaded model."),
+        ("val.runAll", "Run model validation tools on the loaded model; returns one report per tool. Cancellable."),
+        ("val.tools", "List available model validation tools."),
+        ("pathway.edit", "Propose a model edit (returns new Antimony and a diff; never applies it)."),
+        ("model.info", "Ids of species, parameters and reactions in the loaded model."),
+        ("bifurcation.setup", "Parameters (with values) and species the bifurcation run can use; the model's [bifurcation] block."),
+        ("bifurcation.run", "Equilibrium continuation in one parameter over [min, max] from the model's steady state: branches with \
+            stability and special points (fold LP, Hopf H, branch points). Contract: docs/CONTRACTS.md, Bifurcation."),
+    ]);
+    for h in names.into_iter().filter(|h| !EXCLUDED.iter().any(|x| h.starts_with(x))) {
+        add(&tool_name(h), descs.get(h).copied().unwrap_or(&format!("Hwacha handler {h}.")),
+            schemas.get(h).cloned().unwrap_or_else(|| any.clone()), Box::new(move |s, a, c| s.reg.call(h, c, a)));
+    }
+    t
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn names_and_parameter_update() {
+        assert_eq!(super::tool_name("calib.parseData"), "calib_parse_data");
+        assert_eq!(super::tool_name("export.sedml"), "export_sedml");
+        let (t, miss) = super::update_parameters("k1 = 0.5; k10 = 2\nk2=1\n", &[("k1".into(), 0.75), ("k3".into(), 3.0)]);
+        assert_eq!(t, "k1 = 0.75; k10 = 2\nk2=1\nk3 = 3\n");
+        assert_eq!(miss, vec!["k3"]);
+    }
+}

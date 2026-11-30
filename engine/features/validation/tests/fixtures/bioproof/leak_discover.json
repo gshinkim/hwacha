@@ -1,0 +1,33 @@
+{
+ "model": "J1: A -> B; k1*A; J2: B -> C; k2*B; k1=1; k2=0.5; A=10; B=0; C=0; J3: C -> ; k3*C; k3=0.1",
+ "payload": {},
+ "report": {
+  "tool": "bioproof",
+  "verdict": "pass",
+  "summary": "No conservation laws: N has full row rank 3 over 3 species.",
+  "findings": [
+   {
+    "severity": "info",
+    "where": null,
+    "message": "rank(N) = 3 computed exactly",
+    "evidence": {
+     "species": [
+      "A",
+      "B",
+      "C"
+     ],
+     "reactions": [
+      "J1",
+      "J2",
+      "J3"
+     ],
+     "rank": 3
+    }
+   }
+  ],
+  "limitations": [
+   "Linear conservation laws only; rate laws are not used (c^T N = 0 depends only on N).",
+   "Laws are over species amounts; concentration sums are only conserved when compartments are equal."
+  ]
+ }
+}

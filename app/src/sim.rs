@@ -1,0 +1,176 @@
+//! Requests, results and the pure logic around them (scan grid, CSV, variable lists).
+use hwacha_engine::serde_json::json;
+use hwacha_engine::{Ctx, Error, ModelInfo, ScanOptions, SteadyState, SteadyStateRequest, TimeCourseRequest};
+use serde::{Deserialize, Serialize};
+
+/// A table of numbers; column 0 is the default x axis.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Table { pub columns: Vec<String>, pub rows: Vec<Vec<f64>> }
+
+impl Table {
+    pub fn column(&self, i: usize) -> impl Iterator<Item = f64> + '_ { self.rows.iter().map(move |r| r.get(i).copied().unwrap_or(f64::NAN)) }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Outcome {
+    TimeCourse(Table),
+    /// time course scan: columns `time`, then `S1 [k1=0.1]` ...; steady scan: column 0 is the parameter
+    Scan { steady: bool, table: Table, #[serde(default)] per_value: usize },
+    Steady(SteadyState),
+}
+
+impl Outcome {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Outcome::TimeCourse(_) => "Time Course",
+            Outcome::Scan { steady: false, .. } => "Time Course Parameter Scan",
+            Outcome::Scan { steady: true, .. } => "Steady State Parameter Scan",
+            Outcome::Steady(_) => "Steady State",
+        }
+    }
+    pub fn table(&self) -> Option<&Table> {
+        match self { Outcome::TimeCourse(t) | Outcome::Scan { table: t, .. } => Some(t), Outcome::Steady(_) => None }
+    }
+}
+
+/// The Y Axis list, grouped as in the spec (§7.1).
+pub fn variable_groups(m: &ModelInfo) -> Vec<(&'static str, Vec<String>)> {
+    let ids = |v: &Vec<(String, f64)>| v.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>();
+    let mut fl = ids(&m.floating_species);
+    fl.extend(m.rule_species.iter().cloned());
+    vec![
+        ("Floating Species", fl),
+        ("Boundary Species", ids(&m.boundary_species)),
+        ("Rate of Changes", m.floating_species.iter().map(|(k, _)| format!("{k}'")).collect()),
+        ("Parameters", ids(&m.parameters).into_iter().filter(|p| !m.rate_rules.contains(p)).collect()),
+        ("ODEs", m.rate_rules.clone()),
+        ("Reaction Rates", m.reactions.clone()),
+    ]
+}
+
+/// Values the scan and sliders may set: (setValue name, label, model value).
+pub fn settable(m: &ModelInfo) -> Vec<(String, String, f64)> {
+    let mut v: Vec<_> = m.parameters.iter().map(|(k, x)| (k.clone(), k.clone(), *x)).collect();
+    v.extend(m.boundary_species.iter().map(|(k, x)| (format!("init([{k}])"), k.clone(), *x)));
+    v.extend(m.floating_species.iter().map(|(k, x)| (format!("init([{k}])"), format!("{k} (initial)"), *x)));
+    v
+}
+
+/// The scan points: `count` values from `min` to `max`, linear or log spaced; or an explicit list.
+pub fn scan_values(min: f64, max: f64, count: usize, log: bool) -> Result<Vec<f64>, String> {
+    if !(min < max) { return Err(format!("Min must be below Max ({max})")); }
+    if !(2..=1000).contains(&count) { return Err("Use a whole number, 2 to 1000 values".into()); }
+    if log && min <= 0.0 { return Err("Min must be above 0 on a log scale".into()); }
+    let t = |i: usize| i as f64 / (count - 1) as f64;
+    Ok((0..count).map(|i| if log { (min.ln() + t(i) * (max.ln() - min.ln())).exp() } else { min + t(i) * (max - min) }).collect())
+}
+
+pub fn parse_list(s: &str) -> Result<Vec<f64>, String> {
+    let v: Result<Vec<f64>, _> = s.split(|c: char| c.is_whitespace() || c == ',').filter(|x| !x.is_empty()).map(str::parse).collect();
+    match v { Ok(v) if !v.is_empty() => Ok(v), _ => Err("Numbers separated by spaces, e.g. 0.1 0.5 1".into()) }
+}
+
+/// CSV with a header row; names with commas or quotes are quoted.
+pub fn csv(columns: &[String], rows: &[Vec<f64>]) -> String {
+    let q = |s: &str| if s.contains([',', '"', '\n']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() };
+    let mut out = columns.iter().map(|c| q(c)).collect::<Vec<_>>().join(",");
+    out.push('\n');
+    for r in rows {
+        out.push_str(&r.iter().map(|v| if v.is_finite() { v.to_string() } else { String::new() }).collect::<Vec<_>>().join(","));
+        out.push('\n');
+    }
+    out
+}
+
+/// An empty selection means every floating species of the model as loaded now.
+pub fn default_selection(ctx: &Ctx, source: &str, req: &mut TimeCourseRequest) -> Result<(), Error> {
+    if req.selection_list.is_empty() {
+        let info = ctx.session().load_model(Some(source))?;
+        req.selection_list = variable_groups(&info).swap_remove(0).1;
+    }
+    Ok(())
+}
+
+pub fn time_course(ctx: &Ctx, source: &str, req: &TimeCourseRequest) -> Result<Outcome, Error> {
+    let mut req = req.clone();
+    default_selection(ctx, source, &mut req)?;
+    let req = &req;
+    // Gillespie replicates run on private models, outside the session lock
+    let tc = if req.stochastic.is_some() { hwacha_engine::gillespie(source, req, ctx.cancel_flag())? }
+             else { ctx.session().time_course(Some(source), req, ctx.cancel_flag())? };
+    Ok(Outcome::TimeCourse(Table { columns: tc.column_names, rows: tc.rows }))
+}
+
+pub fn steady_state(ctx: &Ctx, source: &str, req: &SteadyStateRequest) -> Result<Outcome, Error> {
+    Ok(Outcome::Steady(ctx.session().steady_state(Some(source), req)?))
+}
+
+/// One run per value; stops early (keeping what is done) when cancelled.
+pub fn scan(ctx: &Ctx, source: &str, base: &TimeCourseRequest, param: &str, values: &[f64], steady: bool) -> Result<Outcome, Error> {
+    let mut base = base.clone();
+    default_selection(ctx, source, &mut base)?;
+    let base = &base;
+    let label = param.strip_prefix("init([").and_then(|s| s.strip_suffix("])")).unwrap_or(param);
+    let mut table = Table::default();
+    for (i, &v) in values.iter().enumerate() {
+        if ctx.cancelled() { break; }
+        let opt = Some(ScanOptions { varying_parameter: param.into(), varying_parameter_value: v });
+        if steady {
+            let ss = ctx.session().steady_state(Some(source), &SteadyStateRequest { variable_values: base.variable_values.clone(), parameter_scan_options: opt })?;
+            let pick: Vec<&hwacha_engine::Named> = ss.concentrations.iter().filter(|c| base.selection_list.is_empty() || base.selection_list.contains(&c.name)).collect();
+            if table.columns.is_empty() { table.columns = std::iter::once(label.to_string()).chain(pick.iter().map(|c| c.name.clone())).collect(); }
+            table.rows.push(std::iter::once(v).chain(pick.iter().map(|c| c.value)).collect());
+        } else {
+            let req = TimeCourseRequest { parameter_scan_options: opt, ..base.clone() };
+            let tc = ctx.session().time_course(Some(source), &req, ctx.cancel_flag())?;
+            if table.columns.is_empty() {
+                table.columns.push(tc.column_names[0].clone());
+                table.rows = tc.rows.iter().map(|r| vec![r[0]]).collect();
+            }
+            table.columns.extend(tc.column_names[1..].iter().map(|c| format!("{c} [{label}={}]", crate::workspaces::num(v))));
+            for (row, r) in table.rows.iter_mut().zip(&tc.rows) { row.extend_from_slice(&r[1..]); }
+        }
+        ctx.progress(json!({"done": i + 1, "total": values.len()}));
+    }
+    if table.rows.is_empty() { return Err(Error::runtime("Cancelled before the first scan value finished.")); }
+    let per_value = if steady { 0 } else { base.selection_list.len().max(1) };
+    Ok(Outcome::Scan { steady, table, per_value })
+}
+
+/// Line number of the first `(line:col)` in an engine message.
+pub fn error_line(msg: &str) -> Option<usize> {
+    let i = msg.find('(')?;
+    let rest = &msg[i + 1..];
+    let (l, rest) = rest.split_once(':')?;
+    rest.split_once(')')?.0.parse::<usize>().ok()?;
+    l.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_grid() {
+        assert_eq!(scan_values(0.0, 1.0, 5, false).unwrap(), vec![0.0, 0.25, 0.5, 0.75, 1.0]);
+        let g = scan_values(0.01, 100.0, 5, true).unwrap();
+        for (a, b) in g.iter().zip([0.01, 0.1, 1.0, 10.0, 100.0]) { assert!((a - b).abs() < 1e-9 * b, "{a} vs {b}"); }
+        assert!(scan_values(1.0, 1.0, 5, false).is_err());
+        assert!(scan_values(0.0, 1.0, 5, true).is_err());
+        assert!(scan_values(0.0, 1.0, 1, false).is_err());
+        assert_eq!(parse_list("0.1 0.5, 2").unwrap(), vec![0.1, 0.5, 2.0]);
+        assert!(parse_list("a b").is_err());
+    }
+
+    #[test]
+    fn csv_export() {
+        let s = csv(&["time".into(), "S1 [k=1,2]".into()], &[vec![0.0, 1.5], vec![1.0, f64::NAN]]);
+        assert_eq!(s, "time,\"S1 [k=1,2]\"\n0,1.5\n1,\n");
+    }
+
+    #[test]
+    fn error_lines() {
+        assert_eq!(error_line("ValueError: (3:17): error: bad [dcSyntaxError]"), Some(3));
+        assert_eq!(error_line("ValueError: no position"), None);
+    }
+}

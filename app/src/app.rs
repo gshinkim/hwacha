@@ -1,0 +1,896 @@
+//! The window: menu bar, task panel, docked Model / workspace / Results tabs, status bar.
+use crate::editor::Editor;
+use crate::jobs::{Job, Runner};
+use crate::project::{self, Example, Listed, Project, Settings, Store};
+use crate::sim::{self, Outcome};
+use crate::workspaces::{self, AppCtx, Proposal, Workspace};
+use egui::{Key, KeyboardShortcut, Modifiers, RichText};
+use elegance::{
+    Accent, BadgeTone, BrandLogo, Button, Dock, DockLayout, DockNode, DockTab, DockViewer, Indicator, IndicatorState, MenuBar,
+    MenuItem, Modal, SubMenuItem, Theme, Toast, Toasts, glyphs,
+};
+use hwacha_engine::{ModelInfo, SteadyState};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tab { Model, Workspace(usize), Plot, Text, Plot3d, Steady }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Task { TimeCourse, Steady, Scan, History }
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModelStatus { Empty, Loading, Loaded, Error(String) }
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Action {
+    NewProject, Import, BioModels, ExportAnt, Export(&'static str), ExportCsv, ExportPng, CloseProject, OpenProject(String),
+    DeleteProject(String), Run, RunTask(Task), Stop, SetTask(Task), ToggleSliders, ToggleTheme, LoadExample(usize),
+    Restore(usize), About, Url(&'static str), ShowTab(Tab),
+}
+
+/// A number box that rejects bad input with a reason and keeps the old value (§7.1).
+#[derive(Default)]
+pub(crate) struct NumField { pub text: String, pub msg: Option<String>, pub synced: Option<f64> }
+
+pub struct State {
+    pub(crate) runner: Runner,
+    pub(crate) store: Store,
+    pub(crate) settings: Settings,
+    pub(crate) project: Option<Project>,
+    pub(crate) projects: Vec<Listed>,
+    pub(crate) confirm_delete: Option<String>,
+    pub(crate) renaming: Option<String>,
+    pub(crate) editor: Editor,
+    pub(crate) examples: Vec<Example>,
+    pub(crate) task: Task,
+    pub(crate) info: Option<ModelInfo>,
+    pub(crate) status: ModelStatus,
+    load_job: Option<Job<ModelInfo>>,
+    load_due: Option<f64>,
+    pub(crate) run: Option<(Job<Outcome>, Task)>,
+    pub(crate) rerun: bool,
+    pub(crate) run_ms: Option<f64>,
+    pub(crate) run_error: Option<String>,
+    pub(crate) progress: Option<(u64, u64)>,
+    pub(crate) outcome: Option<Outcome>,
+    pub(crate) steady: Option<SteadyState>,
+    pub(crate) fields: HashMap<String, NumField>,
+    pub(crate) var_filter: String,
+    pub(crate) var_group: usize,
+    pub(crate) slider_filter: String,
+    pub(crate) add_slider: String,
+    pub(crate) decimals: usize,
+    pub(crate) proposal: Option<Proposal>,
+    pub(crate) workspaces: Vec<Box<dyn Workspace>>,
+    pub(crate) plot_rect: egui::Rect,
+    pub(crate) about: bool,
+    pub(crate) biomodels: crate::biomodels::BioModels,
+    saved: Vec<u8>,
+    last_save_check: f64,
+    pending: Vec<Action>,
+    exports: Vec<(Job<Vec<u8>>, PathBuf)>,
+    focus_tab: Option<Tab>,
+}
+
+/// `split`: the Model pane's share beside Results [0] and beside a workspace [1], each kept as the user drags it.
+pub struct HwachaApp { layout: DockLayout<Tab>, st: State, split: [f32; 2], ws_mode: bool }
+
+/// elegance's own type scale and padding (body 14, small 12, 30 px controls): one set of tokens for the whole app.
+/// Text colours that miss WCAG AA (4.5:1) on the card and window backgrounds are darkened (light) or lifted (dark).
+pub fn theme(light: bool) -> Theme {
+    let mut t = if light { Theme::frost() } else { Theme::slate() };
+    let (p, rgb) = (&mut t.palette, egui::Color32::from_rgb);
+    if light {
+        (p.text_faint, p.success, p.warning, p.danger) = (rgb(0x56, 0x65, 0x79), rgb(0x15, 0x80, 0x3d), rgb(0xb4, 0x53, 0x09), rgb(0xb9, 0x1c, 0x1c));
+    } else {
+        p.text_faint = rgb(0x84, 0x93, 0xa8);
+    }
+    t
+}
+
+const RUN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Enter);
+const STOP: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Period);
+const NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
+const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
+const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+
+impl HwachaApp {
+    /// `data_dir`: where projects and settings live (None = the OS user data directory).
+    pub fn new(egui: egui::Context, data_dir: Option<PathBuf>) -> HwachaApp {
+        let store = Store::new(data_dir);
+        let settings = store.settings();
+        let workspaces = workspaces::registered();
+        // a workspace takes the Results pane's place (as in the old app), so it gets most of the window
+        let mut right = vec![Tab::Plot, Tab::Text, Tab::Plot3d, Tab::Steady];
+        right.extend((0..workspaces.len()).map(Tab::Workspace));
+        let layout = DockLayout::from_node(DockNode::row(0.4, DockNode::tabs([Tab::Model]), DockNode::tabs(right)));
+        let mut st = State {
+            runner: Runner::new(egui), store, settings, project: None, projects: vec![], confirm_delete: None, renaming: None,
+            editor: Editor::default(), examples: project::examples(), task: Task::TimeCourse, info: None, status: ModelStatus::Empty,
+            load_job: None, load_due: None, run: None, rerun: false, run_ms: None, run_error: None, progress: None, outcome: None,
+            steady: None, fields: HashMap::new(), var_filter: String::new(), var_group: 0, slider_filter: String::new(),
+            add_slider: String::new(), decimals: 4, proposal: None, workspaces, plot_rect: egui::Rect::NOTHING,
+            about: false, biomodels: Default::default(), saved: vec![], last_save_check: 0.0, pending: vec![], exports: vec![], focus_tab: None,
+        };
+        // Open the last project; on the very first launch create the starter project (§3).
+        let last = st.settings.last_project.clone().and_then(|id| st.store.load(&id).ok());
+        match last {
+            Some(p) => st.open(p),
+            None if st.store.list().is_empty() => match st.store.create("Starter Project", project::STARTER) {
+                Ok(p) => st.open(p),
+                Err(e) => st.error("Project could not be created", e),
+            },
+            None => st.refresh_projects(),
+        }
+        HwachaApp { layout, st, split: [0.4, 0.3], ws_mode: false }
+    }
+
+    /// Test hooks.
+    pub fn editor_text(&self) -> &str { &self.st.editor.text }
+    pub fn set_editor_text(&mut self, text: &str) { self.st.editor.replace(text.into()); self.st.model_changed(0.0); }
+    pub fn load_example(&mut self, name: &str) {
+        let i = self.st.examples.iter().position(|e| e.name == name).expect("example");
+        self.st.pending.push(Action::LoadExample(i));
+    }
+    pub fn run_task(&mut self, t: Task) { self.st.pending.push(Action::RunTask(t)); }
+    pub fn set_task(&mut self, t: Task) { self.st.task = t; }
+    pub fn is_busy(&mut self) -> bool { self.st.run.is_some() || !self.st.exports.is_empty() || self.st.load_job.is_some() || self.st.load_due.is_some() || !self.st.pending.is_empty() }
+    pub fn status(&self) -> &ModelStatus { &self.st.status }
+    pub fn run_error(&self) -> Option<&str> { self.st.run_error.as_deref() }
+    pub fn steady_state(&self) -> Option<&SteadyState> { self.st.steady.as_ref() }
+    /// Exactly what the Plotting tab draws.
+    pub fn plotted(&self) -> Vec<workspaces::Series> { self.st.series().1 }
+    pub fn set_light(&mut self, light: bool) { self.st.settings.light = light; }
+    /// The open project's settings (tests).
+    pub fn project_mut(&mut self) -> Option<&mut Project> { self.st.project.as_mut() }
+    /// Export without the file dialog (tests).
+    pub fn export(&mut self, kind: &'static str, path: PathBuf) { self.st.export_to(kind, path); }
+    pub fn close_project(&mut self) { self.st.push(Action::CloseProject); }
+    /// Import a model file without the file dialog (tests).
+    pub fn import_file(&mut self, path: &std::path::Path) { self.st.import_path(path); }
+    /// Show the BioModels dialog with given state (tests, snapshots).
+    pub fn show_biomodels(&mut self, b: crate::biomodels::BioModels) { self.st.biomodels = b; }
+    /// Ask the running job to stop, as the Stop button does.
+    pub fn stop(&mut self) { self.st.push(Action::Stop); }
+    /// Bring a tab to the front (tests, screenshots).
+    pub fn show_tab(&mut self, t: Tab) { self.layout.activate(&t); }
+    /// Run time varies between machines; snapshots hide it.
+    pub fn hide_run_time(&mut self) { self.st.run_ms = None; }
+    /// Help > About Hwacha (tests, snapshots).
+    pub fn show_about(&mut self) { self.st.about = true; }
+    /// Offer a model change for review, as a workspace does (tests, snapshots).
+    pub fn propose(&mut self, title: &str, text: &str) { self.st.proposal = Some(workspaces::Proposal { title: title.into(), text: text.into() }); }
+}
+
+impl eframe::App for HwachaApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) { self.show(ui); }
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) { self.st.save_now(); }
+}
+
+impl HwachaApp {
+    /// One frame of the whole window (also driven by the headless tests).
+    pub fn show(&mut self, ui: &mut egui::Ui) {
+        let light = self.st.settings.light;
+        theme(light).install(ui.ctx());
+        let pal = Theme::current(ui.ctx()).palette;
+        let st = &mut self.st;
+        st.poll(ui.ctx());
+        st.shortcuts(ui);
+
+        egui::Panel::top("menubar").frame(egui::Frame::NONE.fill(pal.card)).show(ui, |ui| st.menu_bar(ui));
+        egui::Panel::bottom("status").frame(egui::Frame::NONE.fill(pal.card).inner_margin(egui::Margin::symmetric(12, 4))).show(ui, |ui| st.status_bar(ui));
+        // the task panel sets up the Results tabs: shown while one is in view, a workspace brings its own controls
+        let results = self.layout.active_tabs().iter().any(|t| matches!(t, Tab::Plot | Tab::Text | Tab::Plot3d | Tab::Steady));
+        if results == self.ws_mode {
+            // a workspace in view: the Model pane steps back so the workspace gets most of the window
+            if let Some(DockNode::Split { direction, fraction, first, second }) = self.layout.to_node() {
+                let active: Vec<Tab> = self.layout.active_tabs().into_iter().copied().collect();
+                self.split[self.ws_mode as usize] = fraction;
+                self.layout = DockLayout::from_node(DockNode::Split { direction, fraction: self.split[!results as usize], first, second });
+                for t in &active { self.layout.activate(t); }
+                ui.ctx().request_repaint();
+            }
+            self.ws_mode = !results;
+        }
+        if st.project.is_some() && results {
+            egui::Panel::left("tasks").resizable(true).default_size(330.0).min_size(300.0)
+                .frame(egui::Frame::NONE.fill(pal.card).inner_margin(egui::Margin::same(12)))
+                .show(ui, |ui| st.task_panel(ui));
+        }
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(pal.bg).inner_margin(egui::Margin::same(8))).show(ui, |ui| {
+            if st.project.is_some() {
+                Dock::new("main").min_pane_size(320.0).show(ui, &mut self.layout, st);
+            } else {
+                st.start_screen(ui);
+            }
+        });
+        st.overlays(ui.ctx());
+        Toasts::new().render(ui.ctx());
+
+        for a in std::mem::take(&mut st.pending) {
+            st.act(a, &mut self.layout);
+        }
+        // §8: steady state lands on its tab; a time course keeps the results tab unless that is Steady State
+        if let Some(t) = st.take_focus_tab() {
+            if t == Tab::Steady || self.layout.active_tabs().contains(&&Tab::Steady) { self.layout.activate(&t); }
+        }
+    }
+}
+
+impl State {
+    pub(crate) fn push(&mut self, a: Action) { self.pending.push(a); }
+
+    pub(crate) fn error(&self, title: &str, e: impl Into<String>) {
+        Toast::new(title).tone(BadgeTone::Danger).description(e).persistent().show(&self.runner.egui);
+    }
+    fn toast(&self, title: &str, desc: Option<&str>) {
+        let t = Toast::new(title).tone(BadgeTone::Ok);
+        match desc { Some(d) => t.description(d), None => t }.show(&self.runner.egui);
+    }
+
+    fn refresh_projects(&mut self) { self.projects = self.store.list(); }
+
+    fn open(&mut self, p: Project) {
+        self.save_now();
+        self.settings.last_project = Some(p.id.clone());
+        let _ = self.store.save_settings(&self.settings);
+        self.editor = Editor::new(p.model.clone());
+        self.saved = fingerprint(&p);
+        self.project = Some(p);
+        self.outcome = None;
+        self.steady = None;
+        self.run_error = None;
+        self.fields.clear();
+        self.info = None;
+        self.model_changed(0.0);
+    }
+
+    pub(crate) fn save_now(&mut self) -> bool {
+        let Some(p) = &mut self.project else { return true };
+        p.model = self.editor.text.clone();
+        let fp = fingerprint(p);
+        if fp == self.saved { return true; }
+        p.updated = project::now();
+        match self.store.save(p) {
+            Ok(()) => { self.saved = fingerprint(p); true }
+            Err(e) => { self.error("Project could not be saved", e); false }
+        }
+    }
+
+    /// The editor text changed: reload the model shortly (debounced while typing).
+    pub(crate) fn model_changed(&mut self, delay: f64) {
+        let now = self.runner.egui.input(|i| i.time);
+        self.load_due = Some(now + delay);
+        self.status = ModelStatus::Loading;
+    }
+
+    fn poll(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        if let Some(p) = &mut self.project { if p.model != self.editor.text { p.model.clone_from(&self.editor.text); } }
+        if self.load_due.is_some_and(|t| now >= t) && self.load_job.is_none() {
+            self.load_due = None;
+            let src = self.editor.text.clone();
+            self.load_job = Some(self.runner.spawn(move |c| c.session().load_model(Some(&src))));
+        } else if let Some(t) = self.load_due { ctx.request_repaint_after(std::time::Duration::from_secs_f64((t - now).max(0.0))); }
+        if let Some(r) = self.load_job.as_mut().and_then(Job::take) {
+            self.load_job = None;
+            if self.load_due.is_none() {
+                match r {
+                    Ok(info) => { self.status = ModelStatus::Loaded; self.model_loaded(info); }
+                    // the last good model's variables no longer apply; project sliders and selection stay for recovery
+                    Err(e) => { self.status = ModelStatus::Error(e); self.info = None; }
+                }
+            }
+        }
+        if let Some((job, task)) = &mut self.run {
+            for v in job.progress.try_iter() {
+                if let (Some(d), Some(t)) = (v["done"].as_u64(), v["total"].as_u64()) { self.progress = Some((d, t)); }
+            }
+            let (task, ms) = (*task, job.elapsed().as_secs_f64() * 1e3);
+            if let Some(r) = job.take() {
+                self.run = None;
+                self.progress = None;
+                self.run_ms = Some(ms);
+                match r {
+                    Ok(o) => self.finished(o, task),
+                    Err(e) => { self.run_error = Some(e.clone()); self.error("Simulation failed", e); }
+                }
+                if std::mem::take(&mut self.rerun) { self.start(Task::TimeCourse); }
+            }
+        }
+        for (mut job, path) in std::mem::take(&mut self.exports) {
+            match job.take() {
+                None => self.exports.push((job, path)),
+                Some(r) => match r.and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
+                    Ok(()) => self.toast("Saved", path.to_str()),
+                    Err(e) => self.error("Export failed", e),
+                },
+            }
+        }
+        if now - self.last_save_check > 1.0 {
+            self.last_save_check = now;
+            self.save_now();
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+    }
+
+    fn model_loaded(&mut self, info: ModelInfo) {
+        let Some(p) = &mut self.project else { return };
+        // sliders: parameters and boundary species always; others the user added (§9)
+        let set = sim::settable(&info);
+        let auto: Vec<&(String, String, f64)> = set.iter().filter(|(n, _, _)| {
+            info.parameters.iter().any(|(k, _)| k == n && !info.rate_rules.contains(k)) || info.boundary_species.iter().any(|(k, _)| format!("init([{k}])") == *n)
+        }).collect();
+        let mut sliders = vec![];
+        for (name, label, v) in &set {
+            let old = p.sliders.iter().find(|s| &s.name == name);
+            if !(auto.iter().any(|a| &a.0 == name) || old.is_some()) { continue; }
+            let (lo, hi) = range_for(*v);
+            sliders.push(match old {
+                Some(s) if s.model_value == *v => s.clone(),
+                Some(s) if s.value != s.model_value => {
+                    Toast::new("Variable changed while slider active").tone(BadgeTone::Warning)
+                        .description(format!("The {label} slider still overrides the model value; reset the slider to use {v}.")).show(&self.runner.egui);
+                    project::SliderState { model_value: *v, ..s.clone() }
+                }
+                _ => project::SliderState { name: name.clone(), label: label.clone(), value: *v, min: lo, max: hi, model_value: *v },
+            });
+        }
+        p.sliders = sliders;
+        let groups = sim::variable_groups(&info);
+        let all: Vec<&String> = groups.iter().flat_map(|g| &g.1).collect();
+        p.selection.retain(|s| s.is_empty() || all.contains(&s));
+        if p.x_axis != "time" && !all.contains(&&p.x_axis) { p.x_axis = "time".into(); }
+        if p.scan.parameter.is_empty() || !set.iter().any(|s| s.0 == p.scan.parameter) {
+            p.scan.parameter = set.first().map(|s| s.0.clone()).unwrap_or_default();
+        }
+        self.info = Some(info);
+    }
+
+    /// The selection the engine gets (empty = every floating species).
+    pub(crate) fn selection(&self) -> Vec<String> {
+        let p = self.project.as_ref().unwrap();
+        if !p.selection.is_empty() { return p.selection.iter().filter(|s| !s.is_empty()).cloned().collect(); }
+        self.info.as_ref().map(|i| sim::variable_groups(i)[0].1.clone()).unwrap_or_default()
+    }
+
+    fn request(&self) -> hwacha_engine::TimeCourseRequest {
+        let p = self.project.as_ref().unwrap();
+        let tc = &p.time_course;
+        let mut sel = self.selection();
+        if p.x_axis != "time" && !sel.contains(&p.x_axis) { sel.push(p.x_axis.clone()); }
+        hwacha_engine::TimeCourseRequest {
+            start_time: tc.start, end_time: tc.end, number_of_points: tc.points, selection_list: sel,
+            reset_initial_conditions: tc.reset,
+            variable_values: p.sliders.iter().filter(|s| s.value != s.model_value).map(|s| (s.name.clone(), s.value)).collect(),
+            parameter_scan_options: None,
+            stochastic: tc.stochastic.then(|| hwacha_engine::Stochastic { replicates: tc.replicates, seed: tc.seed }),
+        }
+    }
+
+    /// Start a run of `task` (one at a time; a slider move while running queues one re-run).
+    pub(crate) fn start(&mut self, task: Task) {
+        if self.project.is_none() || task == Task::History { return; }
+        if self.run.is_some() { if task == Task::TimeCourse { self.rerun = true; } return; }
+        let src = self.editor.text.clone();
+        let req = self.request();
+        self.run_error = None;
+        let job = match task {
+            Task::TimeCourse => self.runner.spawn(move |c| sim::time_course(c, &src, &req)),
+            Task::Steady => {
+                let r = hwacha_engine::SteadyStateRequest { variable_values: req.variable_values.clone(), parameter_scan_options: None };
+                self.runner.spawn(move |c| sim::steady_state(c, &src, &r))
+            }
+            Task::Scan => {
+                let s = self.project.as_ref().unwrap().scan.clone();
+                let values = if s.use_list { sim::parse_list(&s.list) } else { sim::scan_values(s.min, s.max, s.count, s.log) };
+                let values = match values { Ok(v) => v, Err(e) => { self.run_error = Some(e.clone()); self.error("Parameter scan not started", e); return; } };
+                let mut req = req;
+                if s.steady { req.selection_list = self.selection(); }
+                self.runner.spawn(move |c| sim::scan(c, &src, &req, &s.parameter, &values, s.steady))
+            }
+            Task::History => unreachable!(),
+        };
+        self.run = Some((job, task));
+    }
+
+    fn finished(&mut self, o: Outcome, task: Task) {
+        if let Outcome::TimeCourse(t) = &o {
+            if self.project.as_ref().is_some_and(|p| p.time_course.stochastic) && t.columns.is_empty() { return; }
+        }
+        let p = self.project.as_mut().unwrap();
+        let now = project::now();
+        let kind = o.kind().to_string();
+        let add = p.history.first().is_none_or(|h| h.kind != kind || now as f64 - h.when as f64 >= 7.5);
+        if add {
+            p.history.insert(0, project::HistoryEntry { kind, when: now, model: self.editor.text.clone(), result: o.clone() });
+            p.history.truncate(25);
+        }
+        self.focus_tab = Some(if task == Task::Steady { Tab::Steady } else { Tab::Plot });
+        match o { Outcome::Steady(s) => self.steady = Some(s), o => self.outcome = Some(o) }
+    }
+
+    fn take_focus_tab(&mut self) -> Option<Tab> { self.focus_tab.take() }
+
+    fn shortcuts(&mut self, ui: &mut egui::Ui) {
+        let (run, stop, new, open, save) = ui.input_mut(|i| (i.consume_shortcut(&RUN), i.consume_shortcut(&STOP), i.consume_shortcut(&NEW), i.consume_shortcut(&OPEN), i.consume_shortcut(&SAVE)));
+        if run { self.push(Action::Run); }
+        if stop { self.push(Action::Stop); }
+        if new { self.push(Action::NewProject); }
+        if open { self.push(Action::Import); }
+        if save { self.push(Action::ExportAnt); }
+        // A file dropped on the window opens as Import File does.
+        for f in ui.input(|i| i.raw.dropped_files.clone()) {
+            let path = f.path();
+            if path.extension().and_then(|e| e.to_str()).is_some_and(|e| MODEL_EXT.contains(&e)) { self.import_path(path); }
+            else { self.error("Failed to import file", format!("{} is not a model file (.ant, .txt, .xml, .sbml)", path.display())); }
+        }
+    }
+
+    fn act(&mut self, a: Action, layout: &mut DockLayout<Tab>) {
+        match a {
+            Action::NewProject => match self.store.create("Starter Project", project::STARTER) {
+                Ok(p) => { self.open(p); self.start(Task::TimeCourse); }
+                Err(e) => self.error("Project could not be created", e),
+            },
+            Action::Import => self.import(),
+            Action::BioModels => self.biomodels.open = true,
+            Action::ExportAnt => {
+                let name = self.project.as_ref().map(|p| p.name.clone()).unwrap_or_default();
+                save_file(self, "Antimony", &["ant"], &format!("{name}.ant"), || Ok(self.editor.text.clone().into_bytes()));
+            }
+            Action::Export(kind) => {
+                let name = self.project.as_ref().map(|p| p.name.clone()).unwrap_or_default();
+                let (filter, ext) = match kind { "sbml" => ("SBML", "xml"), "sedml" => ("SED-ML", "sedml"), "python" => ("Python script", "py"), _ => ("COMBINE archive", "omex") };
+                if let Some(path) = rfd::FileDialog::new().add_filter(filter, &[ext]).set_file_name(format!("{name}.{ext}")).save_file() {
+                    self.export_to(kind, path);
+                }
+            }
+            Action::ExportCsv => {
+                if let Some(t) = self.outcome.as_ref().and_then(Outcome::table) {
+                    let body = sim::csv(&t.columns, &t.rows);
+                    save_file(self, "CSV", &["csv"], "results.csv", || Ok(body.into_bytes()));
+                }
+            }
+            Action::ExportPng => {
+                let Some(path) = rfd::FileDialog::new().add_filter("PNG image", &["png"]).set_file_name("plot.png").save_file() else { return };
+                let (ctx, r) = (self.runner.egui.clone(), self.plot_rect);
+                let ppp = ctx.pixels_per_point();
+                // crop the window screenshot to the plot
+                self.runner.egui.request_screenshot(move |img| {
+                    let (x0, y0) = (((r.min.x * ppp) as usize).min(img.size[0]), ((r.min.y * ppp) as usize).min(img.size[1]));
+                    let (w, h) = (((r.width() * ppp) as usize).min(img.size[0] - x0), ((r.height() * ppp) as usize).min(img.size[1] - y0));
+                    let mut buf = image::RgbaImage::new(w as u32, h as u32);
+                    for y in 0..h { for x in 0..w { buf.put_pixel(x as u32, y as u32, image::Rgba(img.pixels[(y0 + y) * img.size[0] + x0 + x].to_array())); } }
+                    let t = match buf.save(&path) {
+                        Ok(()) => Toast::new("Plot saved").tone(BadgeTone::Ok).description(path.display().to_string()),
+                        Err(e) => Toast::new("Plot not saved").tone(BadgeTone::Danger).description(e.to_string()).persistent(),
+                    };
+                    t.show(&ctx);
+                    ctx.request_repaint();
+                });
+            }
+            Action::CloseProject => {
+                if !self.save_now() { self.error("Project not closed: it could not be saved", "Fix the problem above and try again."); return; }
+                self.project = None;
+                self.settings.last_project = None;
+                let _ = self.store.save_settings(&self.settings);
+                self.refresh_projects();
+            }
+            Action::OpenProject(id) => match self.store.load(&id) { Ok(p) => self.open(p), Err(e) => self.error("Project could not be opened", e) },
+            Action::DeleteProject(id) => {
+                if let Err(e) = self.store.delete(&id) { self.error("Project could not be deleted", e); }
+                self.confirm_delete = None;
+                self.refresh_projects();
+            }
+            Action::Run => self.start(self.task),
+            Action::RunTask(t) => { self.task = t; self.start(t); }
+            Action::Stop => {
+                self.rerun = false;
+                let stochastic = self.project.as_ref().is_some_and(|p| p.time_course.stochastic);
+                match &self.run {
+                    // the ODE integrator and the steady-state solver have no cancel point: abandon, discard the result
+                    Some((_, Task::Steady)) | Some((_, Task::TimeCourse)) if !stochastic => {
+                        self.run = None;
+                        self.toast("Run abandoned", Some("A deterministic run cannot be interrupted; it finishes in the background and its result is discarded."));
+                    }
+                    Some((j, _)) => j.cancel(),
+                    None => {}
+                }
+            }
+            Action::SetTask(t) => self.task = t,
+            Action::ToggleSliders => { self.settings.hide_sliders ^= true; let _ = self.store.save_settings(&self.settings); }
+            Action::ToggleTheme => { self.settings.light ^= true; let _ = self.store.save_settings(&self.settings); }
+            Action::LoadExample(i) => {
+                let ex = &self.examples[i];
+                let (name, text, preset, x) = (ex.name.clone(), ex.text.to_string(), ex.preset, ex.x_axis);
+                let replaced = self.editor.text != text;
+                self.editor.replace(text);
+                if let Some(p) = &mut self.project {
+                    if let Some((a, b, n)) = preset { (p.time_course.start, p.time_course.end, p.time_course.points) = (a, b, n); }
+                    p.x_axis = x.unwrap_or("time").into();
+                    p.selection.clear();
+                }
+                self.info = None; // the old model's variables no longer apply
+                self.fields.clear();
+                self.model_changed(0.0);
+                layout.activate(&Tab::Model);
+                if replaced { self.toast(&format!("Loaded {name}. It replaced this project's model."), Some("Press ⌘Z in the editor to bring your model back.")); }
+                self.start(Task::TimeCourse);
+            }
+            Action::Restore(i) => {
+                let Some(h) = self.project.as_ref().and_then(|p| p.history.get(i)).cloned() else { return };
+                self.editor.replace(h.model);
+                self.model_changed(0.0);
+                let tab = if matches!(h.result, Outcome::Steady(_)) { Tab::Steady } else { Tab::Plot };
+                match h.result { Outcome::Steady(s) => self.steady = Some(s), o => self.outcome = Some(o) }
+                layout.activate(&tab);
+            }
+            Action::About => self.about = true,
+            Action::Url(u) => self.runner.egui.open_url(egui::OpenUrl::new_tab(u)),
+            Action::ShowTab(t) => { layout.activate(&t); }
+        }
+    }
+
+    /// SBML / SED-ML / OMEX through the export feature, on a worker thread; written to `path` when done.
+    pub(crate) fn export_to(&mut self, kind: &'static str, path: PathBuf) {
+        let (src, reg) = (self.editor.text.clone(), self.runner.registry.clone());
+        let p = self.project.as_ref().unwrap();
+        let payload = hwacha_engine::serde_json::json!({"startTime": p.time_course.start, "endTime": p.time_course.end,
+            "numberOfPoints": p.time_course.points, "selections": self.selection()});
+        let job = self.runner.spawn(move |c| {
+            c.session().model(Some(&src))?;
+            if kind == "omex" { return hwacha_export::omex_bytes(c, &payload); }
+            let v = reg.call(&format!("export.{kind}"), c, &payload)?;
+            Ok(v[kind].as_str().unwrap_or_default().as_bytes().to_vec())
+        });
+        self.exports.push((job, path));
+    }
+
+    fn import(&mut self) {
+        let Some(path) = rfd::FileDialog::new().add_filter("Model files", &MODEL_EXT).pick_file() else { return };
+        self.import_path(&path);
+    }
+
+    pub(crate) fn import_path(&mut self, path: &std::path::Path) {
+        let text = match std::fs::read_to_string(path) { Ok(t) => t, Err(e) => return self.error("Failed to import file", e.to_string()) };
+        let file = path.file_name().and_then(|f| f.to_str()).unwrap_or("Imported");
+        let name = file.split('.').next().unwrap_or(file).to_string();
+        let sbml = path.extension().is_some_and(|e| e == "xml" || e == "sbml");
+        self.import_text(&name, text, sbml);
+    }
+
+    /// A new project from model text; SBML is converted to Antimony first (SPEC §5.2: on failure the text is used as it is).
+    fn import_text(&mut self, name: &str, text: String, sbml: bool) {
+        let text = if !sbml { text } else {
+            match hwacha_sbml_import::sbml_to_antimony(&text) {
+                Ok(imp) => {
+                    if !imp.warnings.is_empty() {
+                        let n = imp.warnings.len();
+                        let more = if n > 6 { format!("\n…and {} more.", n - 6) } else { String::new() };
+                        Toast::new(format!("Imported {name} with {n} note{}", if n == 1 { "" } else { "s" })).tone(BadgeTone::Warning)
+                            .description(format!("{}{more}", imp.warnings[..n.min(6)].join("\n"))).persistent().show(&self.runner.egui);
+                    }
+                    imp.antimony
+                }
+                Err(e) => { self.error("SBML was not converted", e); text }
+            }
+        };
+        match self.store.create(name, &text) {
+            Ok(p) => { self.open(p); self.start(Task::TimeCourse); }
+            Err(e) => self.error("Failed to create project", e),
+        }
+    }
+
+    fn menu_bar(&mut self, ui: &mut egui::Ui) {
+        let has = self.project.is_some();
+        let running = self.run.is_some();
+        let mut out = vec![];
+        let pal = Theme::current(ui.ctx()).palette;
+        MenuBar::new("menubar").brand("Hwacha").brand_logo(BrandLogo::Image(egui::ImageSource::Texture((&logo(ui.ctx())).into()))).show(ui, |bar| {
+            bar.menu("File", |ui| {
+                if ui.add(MenuItem::new("New Project").shortcut("⌘N")).clicked() { out.push(Action::NewProject); }
+                if ui.add(MenuItem::new("Import File…").shortcut("⌘O")).clicked() { out.push(Action::Import); }
+                if ui.add(MenuItem::new("Open from BioModels…")).clicked() { out.push(Action::BioModels); }
+                SubMenuItem::new("Examples").enabled(has).show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                        for (i, e) in self.examples.iter().enumerate() {
+                            if ui.add(MenuItem::new(&e.name)).clicked() { out.push(Action::LoadExample(i)); }
+                        }
+                    });
+                });
+                ui.separator();
+                if ui.add(MenuItem::new("Download as Antimony…").shortcut("⌘S").enabled(has)).clicked() { out.push(Action::ExportAnt); }
+                if ui.add(MenuItem::new("Download as SBML…").enabled(has)).clicked() { out.push(Action::Export("sbml")); }
+                ui.separator();
+                if ui.add(MenuItem::new("Close Project").enabled(has)).clicked() { out.push(Action::CloseProject); }
+            });
+            bar.menu_keep_open("View", |ui| {
+                for (t, l) in [(Task::TimeCourse, "Time Course"), (Task::Steady, "Steady State"), (Task::Scan, "Parameter Scan"), (Task::History, "History")] {
+                    if ui.add(MenuItem::new(l).radio(self.task == t).enabled(has)).clicked() { out.push(Action::SetTask(t)); }
+                }
+                ui.separator();
+                if ui.add(MenuItem::new("Sliders").checked(!self.settings.hide_sliders).enabled(has)).clicked() { out.push(Action::ToggleSliders); }
+                if ui.add(MenuItem::new("Light Theme").checked(self.settings.light)).clicked() { out.push(Action::ToggleTheme); }
+                // every workspace by name, also when the tab strip has scrolled it into its overflow menu
+                ui.separator();
+                for (i, w) in self.workspaces.iter().enumerate() {
+                    if ui.add(MenuItem::new(w.tab_label()).enabled(has)).clicked() { out.push(Action::ShowTab(Tab::Workspace(i))); ui.close(); }
+                }
+            });
+            bar.menu("Run", |ui| {
+                if ui.add(MenuItem::new("Simulate Time Course").enabled(has && !running)).clicked() { out.push(Action::RunTask(Task::TimeCourse)); }
+                if ui.add(MenuItem::new("Compute Steady State").enabled(has && !running)).clicked() { out.push(Action::RunTask(Task::Steady)); }
+                if ui.add(MenuItem::new("Run Parameter Scan").enabled(has && !running)).clicked() { out.push(Action::RunTask(Task::Scan)); }
+                ui.separator();
+                if ui.add(MenuItem::new("Run Current Panel").shortcut("⌘↵").enabled(has && !running && self.task != Task::History)).clicked() { out.push(Action::Run); }
+                if ui.add(MenuItem::new("Cancel Simulation").shortcut("⌘.").enabled(running)).clicked() { out.push(Action::Stop); }
+            });
+            bar.menu("Export", |ui| {
+                if ui.add(MenuItem::new("Antimony…").enabled(has)).clicked() { out.push(Action::ExportAnt); }
+                if ui.add(MenuItem::new("SBML…").enabled(has)).clicked() { out.push(Action::Export("sbml")); }
+                if ui.add(MenuItem::new("SED-ML…").enabled(has)).on_hover_text("The current time-course settings as a SED-ML experiment").clicked() { out.push(Action::Export("sedml")); }
+                if ui.add(MenuItem::new("COMBINE archive (.omex)…").enabled(has)).on_hover_text("SBML model plus SED-ML experiment in one archive").clicked() { out.push(Action::Export("omex")); }
+                if ui.add(MenuItem::new("Python script (.py)…").enabled(has))
+                    .on_hover_text("A script that repeats the current time course in your own Python with tellurium. Hwacha does not run it.")
+                    .clicked() { out.push(Action::Export("python")); }
+                let table = self.outcome.as_ref().and_then(Outcome::table).is_some();
+                if ui.add(MenuItem::new("Results as CSV…").enabled(table)).clicked() { out.push(Action::ExportCsv); }
+                if ui.add(MenuItem::new("Plot as PNG…").enabled(table)).clicked() { out.push(Action::ExportPng); }
+            });
+            bar.menu("Help", |ui| {
+                if ui.add(MenuItem::new("Antimony Reference")).clicked() { out.push(Action::Url("https://tellurium.readthedocs.io/en/latest/antimony.html")); }
+                if ui.add(MenuItem::new("GitHub")).clicked() { out.push(Action::Url("https://github.com/gshinkimchi/hwacha")); }
+                ui.separator();
+                if ui.add(MenuItem::new("About Hwacha")).clicked() { out.push(Action::About); }
+            });
+            let Some(p) = &mut self.project else { bar.trailing(|_| {}); return };
+            let ui = bar.ui();
+            ui.add_space(16.0);
+            match &mut self.renaming {
+                Some(name) => {
+                    let r = ui.add(egui::TextEdit::singleline(name).desired_width(200.0).id_salt("rename"));
+                    r.request_focus();
+                    let (enter, esc) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
+                    let ok = ui.add(Button::icon(glyphs::CHECK, "Save name").outline()).clicked();
+                    let cancel = ui.add(Button::icon(glyphs::X, "Cancel rename").outline()).clicked();
+                    if (enter || ok) && !name.trim().is_empty() { p.name = name.trim().to_string(); self.renaming = None; }
+                    else if esc || cancel { self.renaming = None; }
+                }
+                None => {
+                    let r = ui.add(egui::Button::new(RichText::new(format!("{}  {}", p.name, glyphs::PENCIL)).color(pal.text_muted)).frame(false).min_size(egui::vec2(0.0, 28.0)))
+                        .on_hover_text("Rename project");
+                    if r.clicked() { self.renaming = Some(p.name.clone()); }
+                }
+            }
+            bar.trailing(|ui| {
+                if ui.add(Button::icon(glyphs::X, "Close project").outline()).on_hover_text("Close project").clicked() {
+                    out.push(Action::CloseProject);
+                }
+            });
+        });
+        self.pending.extend(out);
+    }
+
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
+        let pal = Theme::current(ui.ctx()).palette;
+        ui.horizontal(|ui| {
+            if self.project.is_some() {
+                let mut pick = None;
+                ui.menu_button(RichText::new(format!("Example Models {}", glyphs::CHEVRON_DOWN)).color(pal.text_muted), |ui| {
+                    egui::ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
+                        for (i, e) in self.examples.iter().enumerate() { if ui.button(&e.name).clicked() { pick = Some(i); ui.close(); } }
+                    });
+                });
+                if let Some(i) = pick { self.push(Action::LoadExample(i)); }
+                ui.separator();
+                let (txt, col) = match &self.status {
+                    _ if self.run.is_some() => ("Simulating".to_string(), pal.focus),
+                    ModelStatus::Empty => (String::new(), pal.text_muted),
+                    ModelStatus::Loading => ("Model Loading".into(), pal.text_muted),
+                    ModelStatus::Loaded => ("Model Loaded".into(), pal.success),
+                    ModelStatus::Error(e) => (format!("Model Error: {}", e.lines().next().unwrap_or("")), pal.danger),
+                };
+                let r = ui.add(egui::Label::new(RichText::new(txt).color(col)).truncate());
+                if let ModelStatus::Error(e) = &self.status { r.on_hover_text(e); }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = if self.settings.light { "Dark theme" } else { "Light theme" };
+                if ui.add(Button::new(label).outline()).on_hover_text("Switch between the paired dark and light palettes").clicked() {
+                    self.push(Action::ToggleTheme);
+                }
+                ui.separator();
+                ui.label(RichText::new("Nitro").color(pal.text_muted)).on_hover_text("RoadRunner Nitro runs inside this process");
+                ui.add(Indicator::new(IndicatorState::On));
+                if let Some(ms) = self.run_ms {
+                    ui.separator();
+                    ui.label(RichText::new(format!("Last run {}", fmt_ms(ms))).color(pal.text_muted).monospace());
+                }
+            });
+        });
+    }
+
+    fn start_screen(&mut self, ui: &mut egui::Ui) {
+        let pal = Theme::current(ui.ctx()).palette;
+        ui.vertical_centered(|ui| {
+            ui.set_max_width(720.0);
+            ui.add_space(24.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("My Projects").size(15.0).strong().color(pal.text));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(Button::new("New Project")).clicked() { self.push(Action::NewProject); }
+                    if ui.add(Button::new("Import File").outline()).clicked() { self.push(Action::Import); }
+                });
+            });
+            ui.add_space(6.0);
+            if self.projects.is_empty() {
+                ui.label(RichText::new("No projects yet. Create one with New Project or import an Antimony or SBML file.").color(pal.text_muted));
+            }
+            egui::Grid::new("projects").num_columns(4).striped(true).min_col_width(170.0).spacing([16.0, 6.0]).show(ui, |ui| {
+                ui.label(RichText::new("Name").color(pal.text_muted));
+                ui.label(RichText::new("Created").color(pal.text_muted));
+                ui.label(RichText::new("Updated").color(pal.text_muted));
+                ui.label("");
+                ui.end_row();
+                for p in self.projects.clone() {
+                    if ui.add(egui::Button::new(RichText::new(&p.name).color(pal.text)).frame(false)).on_hover_text("Open project").clicked() {
+                        self.push(Action::OpenProject(p.id.clone()));
+                    }
+                    ui.label(RichText::new(ago(p.created)).color(pal.text_muted));
+                    ui.label(RichText::new(ago(p.updated)).color(pal.text_muted));
+                    if self.confirm_delete.as_deref() == Some(&p.id) {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("Delete “{}”? This cannot be undone.", p.name)).color(pal.danger));
+                            if ui.add(Button::new("Delete").accent(Accent::Red)).clicked() { self.push(Action::DeleteProject(p.id.clone())); }
+                            if ui.add(Button::new("Cancel").outline()).clicked() { self.confirm_delete = None; }
+                        });
+                    } else if ui.add(Button::icon(glyphs::TRASH, "Delete project").outline()).on_hover_text("Delete…").clicked() {
+                        self.confirm_delete = Some(p.id.clone());
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+    }
+
+    fn overlays(&mut self, ctx: &egui::Context) {
+        let mut open = self.about;
+        Modal::new("about", &mut open).heading("About Hwacha").max_width(520.0).show(ctx, |ui| {
+            let pal = Theme::current(ui.ctx()).palette;
+            let logo = logo(ctx);
+            ui.horizontal(|ui| {
+                ui.add(egui::Image::new(&logo).fit_to_exact_size(egui::vec2(72.0, 72.0)).corner_radius(8)).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Hwacha logo"));
+                ui.add_space(8.0);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(format!("Hwacha {}", env!("CARGO_PKG_VERSION"))).heading());
+                    ui.label("Desktop systems-biology modeling and simulation on the RoadRunner Nitro engine, in process.");
+                });
+            });
+            ui.add_space(8.0);
+            ui.label(RichText::new("Engine: RoadRunner Nitro with the pure-Rust Antimony parser. GUI: egui with egui-elegance. No Python, no web view, no server.").color(pal.text_muted));
+            ui.add_space(8.0);
+            ui.label(RichText::new("Licence: Iridium: MIT. WebIridium: no licence published upstream (see README).").color(pal.text_muted));
+            ui.label(RichText::new("Built on WebIridium and Iridium from the Sauro Lab, University of Washington. Upstream development was supported by NIH grant P41EB023912 (Center for Reproducible Biomedical Modeling). Hwacha is an independent fork and is not endorsed by the upstream authors or funders.").color(pal.text_muted));
+        });
+        self.about = open;
+        if let Some((name, sbml)) = self.biomodels.show(ctx, &self.runner) { self.import_text(&name, sbml, true); }
+        let mut keep = self.proposal.is_some();
+        if let Some(prop) = self.proposal.clone() {
+            let pal = Theme::current(ctx).palette;
+            let mut apply = false;
+            Modal::new("proposal", &mut keep).heading(format!("Proposed model change: {}", prop.title)).max_width(820.0).show(ctx, |ui| {
+                egui::ScrollArea::vertical().max_height(440.0).show(ui, |ui| {
+                    for (tag, line) in diff_lines(&self.editor.text, &prop.text) {
+                        let (c, bg) = match tag { '+' => (pal.success, pal.success.gamma_multiply(0.12)), '-' => (pal.danger, pal.danger.gamma_multiply(0.12)), _ => (pal.text_muted, egui::Color32::TRANSPARENT) };
+                        ui.label(RichText::new(format!("{tag} {line}")).monospace().color(c).background_color(bg));
+                    }
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.add(Button::new("Apply to model").accent(Accent::Green)).clicked() { apply = true; }
+                    if ui.add(Button::new("Discard").outline()).clicked() { self.proposal = None; }
+                });
+            });
+            if apply { self.editor.replace(prop.text); self.model_changed(0.0); self.proposal = None; }
+            if !keep { self.proposal = None; }
+        }
+    }
+}
+
+impl DockViewer for State {
+    type Tab = Tab;
+    fn tab(&mut self, tab: &Tab) -> DockTab {
+        let label = match tab {
+            Tab::Model => "Model".to_string(),
+            Tab::Workspace(i) => self.workspaces[*i].tab_label().to_string(),
+            Tab::Plot => "Plotting".into(),
+            Tab::Text => "Text View".into(),
+            Tab::Plot3d => "3D".into(),
+            Tab::Steady => "Steady State".into(),
+        };
+        DockTab::new(label).closable(false)
+    }
+    fn ui(&mut self, ui: &mut egui::Ui, tab: &Tab) {
+        match tab {
+            Tab::Model => self.model_tab(ui),
+            Tab::Workspace(i) => {
+                let theme = Theme::current(ui.ctx());
+                let State { workspaces, editor, proposal, runner, .. } = self;
+                let mut ctx = AppCtx { antimony: &editor.text, theme: &theme, proposal, runner };
+                workspaces[*i].ui(ui, &mut ctx);
+            }
+            Tab::Plot => self.plot_tab(ui),
+            Tab::Text => self.text_tab(ui),
+            Tab::Plot3d => self.plot3d_tab(ui),
+            Tab::Steady => self.steady_tab(ui),
+        }
+    }
+}
+
+/// Project fingerprint for autosave: everything but bulky history results (count + newest stamp).
+/// Extensions Import File opens: Antimony text, or SBML (`xml`, `sbml`).
+const MODEL_EXT: [&str; 4] = ["ant", "txt", "xml", "sbml"];
+
+/// The app logo texture, loaded once and kept in egui's memory (menu bar brand, About).
+fn logo(ctx: &egui::Context) -> egui::TextureHandle {
+    ctx.data_mut(|d| d.get_temp::<egui::TextureHandle>(egui::Id::unique("hwacha-logo"))).unwrap_or_else(|| {
+        let img = image::load_from_memory(crate::LOGO).expect("logo").to_rgba8();
+        let t = ctx.load_texture("hwacha-logo", egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img), Default::default());
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hwacha-logo"), t.clone()));
+        t
+    })
+}
+
+fn fingerprint(p: &Project) -> Vec<u8> {
+    let mut q = p.clone();
+    let stamp = q.history.first().map(|h| h.when);
+    let n = q.history.len();
+    q.history.clear();
+    let mut v = serde_json::to_vec(&q).unwrap_or_default();
+    v.extend(format!("{n}:{stamp:?}").bytes());
+    v
+}
+
+/// The slider track: 1/10 to 10x the model value, 0..1 when the value is 0 (§9).
+pub(crate) fn range_for(v: f64) -> (f64, f64) {
+    if v == 0.0 { (0.0, 1.0) } else if v > 0.0 { (v / 10.0, v * 10.0) } else { (v * 10.0, v / 10.0) }
+}
+
+pub(crate) fn save_file(st: &State, kind: &str, ext: &[&str], name: &str, body: impl FnOnce() -> Result<Vec<u8>, String>) {
+    let Some(path) = rfd::FileDialog::new().add_filter(kind, ext).set_file_name(name).save_file() else { return };
+    match body().and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
+        Ok(()) => st.toast("Saved", path.to_str()),
+        Err(e) => st.error("Not saved", e),
+    }
+}
+
+fn fmt_ms(ms: f64) -> String { if ms < 1000.0 { format!("{ms:.0} ms") } else { format!("{:.2} s", ms / 1e3) } }
+
+pub(crate) fn ago(t: u64) -> String {
+    let d = project::now().saturating_sub(t);
+    match d { 0..60 => "just now".into(), 60..3600 => format!("{} min ago", d / 60), 3600..86400 => format!("{} h ago", d / 3600), _ => format!("{} days ago", d / 86400) }
+}
+
+/// Line diff (LCS). ponytail: O(n*m) table, fine for models of a few thousand lines.
+pub fn diff_lines<'a>(a: &'a str, b: &'a str) -> Vec<(char, &'a str)> {
+    let (a, b): (Vec<&str>, Vec<&str>) = (a.lines().collect(), b.lines().collect());
+    let mut l = vec![vec![0u32; b.len() + 1]; a.len() + 1];
+    for i in (0..a.len()).rev() { for j in (0..b.len()).rev() { l[i][j] = if a[i] == b[j] { l[i + 1][j + 1] + 1 } else { l[i + 1][j].max(l[i][j + 1]) }; } }
+    let (mut i, mut j, mut out) = (0, 0, vec![]);
+    while i < a.len() || j < b.len() {
+        if i < a.len() && j < b.len() && a[i] == b[j] { out.push((' ', a[i])); i += 1; j += 1; }
+        else if j < b.len() && (i == a.len() || l[i][j + 1] >= l[i + 1][j]) { out.push(('+', b[j])); j += 1; }
+        else { out.push(('-', a[i])); i += 1; }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn diff() {
+        let d = super::diff_lines("a\nb\nc", "a\nx\nc");
+        assert_eq!(d, vec![(' ', "a"), ('+', "x"), ('-', "b"), (' ', "c")]);
+    }
+}

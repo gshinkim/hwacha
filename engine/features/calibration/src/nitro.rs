@@ -1,0 +1,484 @@
+//! calib.fit on the engine's fitting core (`roadrunner_nitro::fit`): exact forward sensitivities, its trust-region
+//! reflective least squares, L-BFGS-B, DE / PSO / SHADE, Latin hypercube, Fisher intervals, information criteria,
+//! residual table and simulated measurements. `map` turns a compiled Hwacha problem into the engine's `Problem`;
+//! what the engine cannot express comes back as Err with the reason, and the caller runs Hwacha's own
+//! finite-difference path instead (docs/CALIBRATION.md, "Engine fitting core").
+//!
+//! The local and multistart loops call the engine's optimizers directly with their `cancel` hooks rather than
+//! `fit::fit`, whose progress callback fires only when a whole start ends (one long local fit could not be
+//! stopped). ponytail: drop `Run`'s Lsq / Nll wrappers and the loops for `fit::fit` once its callback fires per
+//! evaluation (engine PR #5).
+use super::{base_id, expr::Expr, fmt_g, sample, Problem as Old, COND_MAX, FINE_POINTS};
+use hwacha_engine::roadrunner_nitro::fit::{
+    self, fisher,
+    global::{minimize, Cost, Global, GlobalOptions},
+    lbfgsb::{lbfgsb, LbfgsbOptions, LbfgsbStatus, Objective},
+    optimize::{information_criteria, latin_hypercube},
+    trf::{trf, Residuals, Status, TrfOptions},
+    Measurement, Noise, ObservableDef, ParamDef, ProblemDef, Scale, Value as V,
+};
+use hwacha_engine::{serde_json::{json, Map, Value}, Ctx};
+use rayon::prelude::*;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::Mutex;
+use std::time::Instant;
+
+pub struct Mapped {
+    def: ProblemDef,
+    p: fit::Problem,
+    /// measurement k -> (experiment, observable, time index)
+    at: Vec<(usize, usize, usize)>,
+    /// observables whose sigma is estimated: (experiment, observable, free index)
+    sigma: Vec<(usize, usize, usize)>,
+    /// start: the fitted model parameters on their scales, then each estimated sigma (log10)
+    x0: Vec<f64>,
+}
+
+/// Hwacha's observable expression in the engine's formula syntax (`**` -> `^`, Python's `log` is `ln`).
+fn formula(e: &Expr, names: &[String]) -> String {
+    match e {
+        Expr::Num(v) => format!("{v}"),
+        Expr::Var(i) => names[*i].clone(),
+        Expr::Neg(a) => format!("(-{})", formula(a, names)),
+        Expr::Bin(o, a, b) => format!("({}{}{})", formula(a, names), *o as char, formula(b, names)),
+        Expr::Call(f, a) => format!("{}({})", if *f == "log" { "ln" } else { f }, a.iter().map(|x| formula(x, names)).collect::<Vec<_>>().join(",")),
+    }
+}
+
+/// The engine problem of a compiled Hwacha problem, or why it cannot be expressed.
+pub fn map(old: &Old, source: &str) -> Result<Mapped, String> {
+    let loaded = antimony::parse(source);
+    if loaded.has_errors() { return Err(loaded.diagnostics.to_string()); }
+    let sbml = antimony::sbml::write_sbml(&loaded.document);
+    // ponytail: refuses the whole model; per species (S / its compartment) if such models get common
+    if sbml.contains("hasOnlySubstanceUnits=\"true\"") {
+        return Err("the model has species with only substance units, whose engine observable is the amount where Hwacha's is the concentration".into());
+    }
+    let (x, lb, ub) = (old.to_x(&old.theta0), old.to_x(&old.lo), old.to_x(&old.hi));
+    let mut params: Vec<ParamDef> = old.ids.iter().enumerate().map(|(j, id)| ParamDef {
+        id: id.clone(), scale: if old.log[j] { Scale::Log10 } else { Scale::Lin }, lb: lb[j], ub: ub[j], nominal: x[j], estimate: true, prior: None,
+    }).collect();
+    params.extend(old.fixed.iter().map(|(id, v)| ParamDef { id: id.clone(), scale: Scale::Lin, lb: f64::NAN, ub: f64::NAN, nominal: *v, estimate: false, prior: None }));
+    let conditions = old.exps.iter().map(|e| (e.id.clone(), e.cond.iter().map(|(k, v)| (base_id(k), V::Num(*v))).collect())).collect();
+    // an estimated sigma starts at the residual RMS at the start values, within [1e-8, 10] x the data's largest |value|
+    let raw = old.raw_many(&[old.theta0.clone()]).ok().map(|mut r| r.remove(0));
+    let (mut observables, mut measurements, mut at, mut sigma, mut x0) = (vec![], vec![], vec![], vec![], old.theta0.clone());
+    let mut k = 0;
+    for (ei, e) in old.exps.iter().enumerate() {
+        for (oi, o) in e.obs.iter().enumerate() {
+            let id = format!("o{ei}_{oi}");
+            let names: Vec<String> = o.cols.iter().map(|&c| e.sel[c].trim_matches(['[', ']']).to_string()).collect();
+            let est = old.objective == "gauss_nll" && o.sd.is_none();
+            let sid = format!("hwacha_sigma_{id}");
+            if est {
+                let scale = o.y.iter().filter(|v| v.is_finite()).fold(0.0, |a: f64, v| a.max(v.abs()));
+                let scale = if scale > 0.0 { scale } else { 1.0 };
+                let r = raw.as_ref().map(|r| &r.r[k]).filter(|r| !r.is_empty());
+                let s0 = r.map(|r| (r.iter().map(|v| v * v).sum::<f64>() / r.len() as f64).sqrt()).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(0.1 * scale);
+                let (lo, hi) = (1e-8 * scale, 10.0 * scale);
+                sigma.push((ei, oi, x0.len()));
+                x0.push(s0.clamp(lo, hi).log10());
+                params.push(ParamDef { id: sid.clone(), scale: Scale::Log10, lb: lo, ub: hi, nominal: s0.clamp(lo, hi), estimate: true, prior: None });
+            }
+            k += 1;
+            let noise_formula = if old.objective == "sse" { "1".to_string() } else { format!("noiseParameter1_{id}") };
+            observables.push(ObservableDef { id: id.clone(), formula: formula(&o.expr, &names), noise_formula, noise: Noise::Normal, transform: Scale::Lin });
+            for i in (0..o.y.len()).filter(|&i| o.mask[i]) {
+                let noise_parameters = match (&o.sd, old.objective.as_str()) {
+                    (_, "sse") => vec![],
+                    (Some(sd), _) => vec![V::Num(sd[i])],
+                    (None, _) => vec![V::Par(sid.clone())],
+                };
+                measurements.push(Measurement { condition: e.id.clone(), observable: id.clone(), time: e.t[i], value: o.y[i], noise_parameters, ..Default::default() });
+                at.push((ei, oi, i));
+            }
+        }
+    }
+    let def = ProblemDef { sbml, params, conditions, observables, measurements };
+    let p = fit::Problem::new(def.clone())?;
+    Ok(Mapped { def, p, at, sigma, x0 })
+}
+
+/// Evaluation counters, progress frames and cancel for the engine's optimizers.
+struct Run<'a> { p: &'a fit::Problem, ctx: Option<&'a Ctx>, gauss: bool, c0: f64, evals: AtomicUsize, fails: AtomicUsize, best: Mutex<(f64, Instant)> }
+
+impl Run<'_> {
+    /// Hwacha's cost from the engine's objective: sse and wlsq are 2 (nllh - constant), gauss_nll is nllh.
+    fn h(&self, nllh: f64) -> f64 { if self.gauss { nllh } else { 2.0 * (nllh - self.c0) } }
+    fn eval(&self, x: &[f64], grad: bool, res: bool) -> Option<fit::Eval> {
+        self.evals.fetch_add(1, Relaxed);
+        self.p.evaluate(x, grad, res).map_err(|_| self.fails.fetch_add(1, Relaxed)).ok()
+    }
+    fn cost(&self, x: &[f64]) -> f64 { self.p.evaluate(x, false, false).map_or(f64::INFINITY, |e| self.h(e.nllh)) }
+    /// A progress frame (at most every 0.2 s); true when the user cancelled.
+    fn tick(&self, cost: f64, start: Option<usize>) -> bool {
+        let Some(ctx) = self.ctx else { return false };
+        let mut b = self.best.lock().unwrap();
+        b.0 = b.0.min(cost);
+        if b.1.elapsed().as_secs_f64() > 0.2 {
+            b.1 = Instant::now();
+            let ev = self.evals.load(Relaxed);
+            let mut m = json!({"iter": ev, "best": b.0, "evals": ev});
+            if let Some(s) = start { m["start"] = json!(s); }
+            ctx.progress(m);
+        }
+        ctx.cancelled()
+    }
+}
+
+struct Lsq<'a>(&'a Run<'a>, Option<usize>);
+impl Residuals for Lsq<'_> {
+    fn res(&self, x: &[f64]) -> Option<Vec<f64>> { self.0.eval(x, false, true).map(|e| e.res) }
+    fn res_jac(&self, x: &[f64]) -> Option<(Vec<f64>, Vec<f64>)> { self.0.eval(x, false, true).map(|e| (e.res, e.jac)) }
+    fn cancel(&self, _: usize, cost: f64) -> bool { self.0.tick(2.0 * cost, self.1) }
+}
+struct Nll<'a>(&'a Run<'a>, Option<usize>);
+impl Objective for Nll<'_> {
+    fn eval(&self, x: &[f64]) -> Option<(f64, Vec<f64>)> { self.0.eval(x, true, false).map(|e| (e.nllh, e.grad)) }
+    fn cancel(&self, _: usize, f: f64) -> bool { self.0.tick(self.0.h(f), self.1) }
+}
+impl Cost for Run<'_> {
+    fn f(&self, x: &[f64]) -> Option<f64> { self.eval(x, false, false).map(|e| e.nllh) }
+    fn cancel(&self, _: usize, best: f64) -> bool { self.tick(self.h(best), None) }
+}
+
+fn status(s: Status) -> &'static str {
+    if s.converged() { "converged" } else { match s { Status::MaxEval => "maxiter", Status::Cancelled => "cancelled", _ => "failed" } }
+}
+
+/// One engine local run (trf or lbfgsb) -> (x, status, why it stopped).
+fn local(run: &Run, m: &str, x0: &[f64], lb: &[f64], ub: &[f64], maxiter: Option<usize>, start: Option<usize>) -> (Vec<f64>, &'static str, &'static str) {
+    if m == "trf" {
+        let r = trf(&Lsq(run, start), x0, lb, ub, &TrfOptions { max_nfev: maxiter.unwrap_or(0), ..Default::default() });
+        return (r.x, status(r.status), r.status.message());
+    }
+    // scipy's stopping rules, as Hwacha's lbfgsb always had (the engine's own defaults, ftol 1e-12 and gtol 1e-8,
+    // end most fits on "no further decrease along the search direction" at the optimum)
+    let o = LbfgsbOptions { ftol: 2.220446049250313e-9, gtol: 1e-5, max_iter: maxiter.unwrap_or(15000), max_fev: 15000, ..Default::default() };
+    let r = lbfgsb(&Nll(run, start), x0, lb, ub, &o);
+    let s = match r.status {
+        LbfgsbStatus::Failed => Status::Failed, LbfgsbStatus::MaxIter | LbfgsbStatus::MaxEval => Status::MaxEval, LbfgsbStatus::Gtol => Status::Gtol,
+        LbfgsbStatus::Ftol => Status::Ftol, LbfgsbStatus::LineSearch => Status::LineSearch, LbfgsbStatus::Cancelled => Status::Cancelled,
+    };
+    (r.x, status(s), s.message())
+}
+
+/// Fit on the engine. `local_m`: trf or lbfgsb (multistart, hybrid, ultra).
+pub fn run(old: &Old, mp: &Mapped, method: &str, local_m: &str, opts: &Value, ctx: Option<&Ctx>, t0: Instant) -> Result<Value, String> {
+    let p = &mp.p;
+    let (lb, ub) = p.bounds();
+    let seed = opts["seed"].as_f64().unwrap_or(0.0) as u64;
+    let maxiter = opts["maxiter"].as_f64().filter(|m| *m != 0.0).map(|m| m as usize);
+    // the constant of nllh = 0.5 |res|^2 + c0 (sigma 1 for sse, the given sd for wlsq)
+    let c0 = mp.def.measurements.iter().map(|m| match m.noise_parameters.first() { Some(V::Num(s)) => s.ln(), _ => 0.0 }).sum::<f64>()
+        + 0.5 * mp.at.len() as f64 * std::f64::consts::TAU.ln();
+    let run = Run { p, ctx, gauss: old.objective == "gauss_nll", c0, evals: AtomicUsize::new(0), fails: AtomicUsize::new(0),
+                    best: Mutex::new((f64::INFINITY, Instant::now() - std::time::Duration::from_secs(1))) };
+    let np = old.ids.len();
+    let full = |th: &[f64]| th.iter().chain(&mp.x0[np..]).copied().collect::<Vec<f64>>();
+    let mut starts: Vec<Value> = vec![];
+    let (x, mut st, mut message) = match method {
+        "trf" | "lbfgsb" => {
+            let (x, st, why) = local(&run, method, &mp.x0, &lb, &ub, maxiter, None);
+            starts.push(json!({"cost": run.cost(&x), "status": st}));
+            (x, st, why.to_string())
+        }
+        "multistart" => {
+            let k = (opts["starts"].as_f64().filter(|s| *s != 0.0).unwrap_or(20.0) as usize).max(1);
+            let sampler = opts["sampler"].as_str().unwrap_or("lhs");
+            let mut pts = vec![old.theta0.clone()];
+            if k > 1 { pts.extend(if sampler == "sobol" || sampler == "random" { sample(old, k - 1, sampler, seed) } else { latin_hypercube(k - 1, &old.lo, &old.hi, seed) }); }
+            let res: Vec<_> = pts.par_iter().enumerate().map(|(i, t)| local(&run, local_m, &full(t), &lb, &ub, maxiter, Some(i))).collect();
+            let costs: Vec<f64> = res.iter().map(|r| run.cost(&r.0)).collect();
+            let b = (0..res.len()).fold(0, |b, i| if costs[i] < costs[b] { i } else { b });
+            for ((t, r), c) in pts.iter().zip(&res).zip(&costs).filter(|((_, r), _)| r.1 != "cancelled") {
+                starts.push(json!({"cost": c, "status": r.1, "start": t, "estimate": r.0[..np]}));
+            }
+            let same = costs.iter().filter(|c| (*c - costs[b]).abs() <= 1e-6 * costs[b].abs().max(1.0)).count();
+            let sampled = if sampler == "sobol" || sampler == "random" { sampler } else { "Latin hypercube (engine)" };
+            (res[b].0.clone(), res[b].1, format!("best of {} {local_m} starts ({same} reached the same cost; starts: {sampled}); global optimality not guaranteed", res.len()))
+        }
+        "ultra" => {
+            // engine DE; Hwacha's dual annealing (the engine has none; RoadRunner, finite differences); k Sobol starts
+            // and the 5 best distinct candidates refined with the engine's local method
+            let o = GlobalOptions { max_evals: Global::De.default_population(lb.len()) * maxiter.unwrap_or(1000), ..Default::default() };
+            let gr = minimize(&run, Global::De, &lb, &ub, &[mp.x0.clone()], seed, &o)?;
+            let mut cands: Vec<(Vec<f64>, f64, &'static str, String)> = vec![(gr.x.clone(), run.h(gr.f), status(gr.status), "de".into())];
+            if let Ok((th, st, _)) = super::global(old, seed + 1, maxiter, Some(1)) {
+                let x = full(&th);
+                cands.push((x.clone(), run.cost(&x), if st == "maxiter" { "maxiter" } else { "converged" }, "dual_annealing".into()));
+            }
+            let k = (opts["starts"].as_f64().filter(|s| *s != 0.0).unwrap_or(128.0) as usize).max(8);
+            let pts = sample(old, k, "sobol", seed);
+            let res: Vec<_> = pts.par_iter().enumerate().map(|(i, t)| local(&run, local_m, &full(t), &lb, &ub, maxiter, Some(i + 2))).collect();
+            cands.extend(res.into_iter().map(|(x, st, _)| { let c = run.cost(&x); (x, c, st, "sobol".to_string()) }));
+            let mut order: Vec<usize> = (0..cands.len()).collect();
+            order.sort_by(|a, b| cands[*a].1.total_cmp(&cands[*b].1));
+            let mut picked: Vec<usize> = vec![];
+            for i in order {
+                let dist = |q: usize| cands[i].0.iter().zip(&cands[q].0).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt();
+                if picked.iter().all(|&q| dist(q) > 1e-3) { picked.push(i); }
+                if picked.len() == 5 { break; }
+            }
+            let refined: Vec<_> = picked.par_iter().map(|&q| local(&run, local_m, &cands[q].0, &lb, &ub, maxiter, None)).collect();
+            cands.extend(refined.into_iter().map(|(x, st, _)| { let c = run.cost(&x); (x, c, st, format!("refine {local_m}")) }));
+            let b = (0..cands.len()).fold(0, |b, i| if cands[i].1 < cands[b].1 { i } else { b });
+            let same = cands.iter().filter(|c| (c.1 - cands[b].1).abs() <= 1e-6 * cands[b].1.abs().max(1.0)).count();
+            for c in cands.iter().filter(|c| c.2 != "cancelled") { starts.push(json!({"cost": c.1, "status": c.2, "stage": c.3, "estimate": c.0[..np]})); }
+            (cands[b].0.clone(), cands[b].2, format!("ultra: differential evolution (engine) + dual annealing (Hwacha's) + {k} Sobol {local_m} starts, top {} refined; \
+                best found by {} ({same} of {} candidates reached it); global optimality not guaranteed", picked.len(), cands[b].3, cands.len()))
+        }
+        _ => { // de, pso, shade; hybrid = de then a local fit from its best member
+            let g = Global::parse(if method == "hybrid" { "de" } else { method })?;
+            let o = GlobalOptions { max_evals: g.default_population(lb.len()) * maxiter.unwrap_or(1000), ..Default::default() };
+            let gr = minimize(&run, g, &lb, &ub, &[mp.x0.clone()], seed, &o)?;
+            let gst = status(gr.status);
+            starts.push(json!({"cost": run.h(gr.f), "status": gst, "stage": g.name()}));
+            let what = format!("{} ({}; {} generations, {} evaluations)", match g { Global::De => "differential evolution (engine DE/rand/1/bin)",
+                Global::Pso => "particle swarm (engine SPSO-2011)", Global::Shade => "SHADE" }, gr.status.message(), gr.ngen, gr.nfev);
+            if method == "hybrid" && gst != "cancelled" {
+                let (x, st, why) = local(&run, local_m, &gr.x, &lb, &ub, maxiter, Some(1));
+                starts.push(json!({"cost": run.cost(&x), "status": st, "stage": local_m}));
+                (x, st, format!("{what} then {local_m}: {why}; global optimality not guaranteed"))
+            } else { (gr.x, gst, format!("{what}; stochastic global search; global optimality not guaranteed")) }
+        }
+    };
+    if ctx.is_some_and(|c| c.cancelled()) { (st, message) = ("cancelled", "cancelled; returning best parameters evaluated so far".into()); }
+    let mut out = summarize(old, mp, &run, &x, st.to_string(), message, starts);
+    out["runtimeSec"] = json!(t0.elapsed().as_secs_f64());
+    Ok(out)
+}
+
+fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, mut message: String, starts: Vec<Value>) -> Value {
+    let (p, np) = (&mp.p, old.ids.len());
+    let ev = p.evaluate(x, false, false);
+    let table = p.residual_table(x).ok();
+    if (ev.is_err() || table.is_none()) && (status == "converged" || status == "maxiter") {
+        status = "failed".into();
+        message += "; simulations fail at the returned estimate, so it is not a valid fit";
+    }
+    let n = mp.at.len();
+    let col = |c: usize| table.as_ref().map(|t| t.iter().map(|r| r[c] * r[c]).sum::<f64>());
+    let sse = col(3);
+    let cost = match old.objective.as_str() { "sse" => sse, "wlsq" => col(4), _ => ev.as_ref().ok().map(|e| e.nllh) };
+    let rmse = sse.filter(|_| n > 0).map(|s| (s / n as f64).sqrt());
+    // log-likelihood the objective implies: sse estimates one pooled sigma (one more parameter)
+    let ll = match (old.objective.as_str(), sse, &ev) {
+        ("sse", Some(s), _) => Some(-0.5 * n as f64 * ((std::f64::consts::TAU * (s / n as f64).max(1e-300)).ln() + 1.0)),
+        (_, _, Ok(e)) if old.objective != "sse" => Some(-e.nllh),
+        _ => None,
+    };
+    let k = p.n_free() + (old.objective == "sse") as usize;
+    let ic = ll.filter(|_| n > 0).map(|ll| information_criteria(ll, k, n));
+    let num = |v: f64| if v.is_finite() { json!(v) } else { Value::Null };
+    let sigmas: Vec<f64> = mp.sigma.iter().map(|s| 10f64.powf(x[s.2])).collect();
+
+    // Fisher intervals on the model parameters, sigma fixed at its estimate; sse scales them by the pooled sigma
+    let ci_p = if mp.sigma.is_empty() { None } else {
+        let mut def = mp.def.clone();
+        for ((_, _, f), s) in mp.sigma.iter().zip(&sigmas) { let r = &mut def.params[np + old.fixed.len() + (f - np)]; r.estimate = false; r.nominal = *s; }
+        fit::Problem::new(def).ok()
+    };
+    let cp = ci_p.as_ref().unwrap_or(p);
+    let th = &x[..np];
+    let scale = if old.objective == "sse" { sse.map_or(f64::NAN, |s| (s / n.saturating_sub(np).max(1) as f64).sqrt()) } else { 1.0 };
+    let (mut cond, mut ci, mut why) = (None, vec![Value::Null; np], None::<String>);
+    match cp.evaluate(th, false, true) {
+        Err(e) => why = Some(format!("the Jacobian could not be computed ({e})")),
+        Ok(e) => {
+            let jm = nalgebra::DMatrix::from_row_slice(e.res.len(), np, &e.jac);
+            if !jm.iter().all(|v| v.is_finite()) { why = Some("the Jacobian is not finite".into()); }
+            else {
+                if jm.iter().all(|v| *v == 0.0) { why = Some("the Jacobian is zero (residuals do not change with any parameter)".into()); }
+                let sv = (jm.transpose() * &jm).svd(false, false).singular_values;
+                let c = sv.max() / sv.min();
+                if c.is_finite() { cond = Some(c); } else { why = why.or(Some("J^T J is singular (condition number not finite)".into())); }
+                if c.is_finite() && c < COND_MAX && n > np {
+                    match fisher(cp, th, 0.95) {
+                        Ok(f) => for j in (0..np).filter(|&j| f.identifiable[j]) {
+                            let h = (f.upper[j] - th[j]) * scale;
+                            let (mut lo, mut hi) = (th.to_vec(), th.to_vec());
+                            lo[j] -= h;
+                            hi[j] += h;
+                            ci[j] = json!([old.to_x(&lo)[j], old.to_x(&hi)[j]]);
+                        },
+                        Err(e) => why = Some(e),
+                    }
+                }
+            }
+        }
+    }
+    if table.is_none() { message += "; confidence intervals withheld: simulations failed at the estimate"; }
+    else if let Some(c) = cond {
+        if c >= COND_MAX { message += &format!("; confidence intervals withheld: J^T J is ill-conditioned (cond {} >= {}; parameters not locally identifiable)", fmt_g(c, 3), fmt_g(COND_MAX, 6)); }
+        else if let Some(w) = &why { message += &format!("; confidence intervals withheld: {w}"); }
+    } else { message += &format!("; confidence intervals withheld: {}", why.as_deref().unwrap_or("no condition number")); }
+
+    let xs = old.to_x(th);
+    let params: Vec<Value> = old.ids.iter().enumerate().map(|(j, id)| {
+        let span = old.hi[j] - old.lo[j];
+        json!({"id": id, "estimate": xs[j], "ci95": ci[j], "atBound": th[j] - old.lo[j] <= 1e-3 * span || old.hi[j] - th[j] <= 1e-3 * span})
+    }).collect();
+
+    // trajectories: the observables on a fine grid, from the engine (sigma fixed, no objective)
+    let mut tdef = mp.def.clone();
+    for r in tdef.params.iter_mut().skip(np + old.fixed.len()) { r.estimate = false; r.nominal = 1.0; }
+    for o in &mut tdef.observables { o.noise_formula = "1".into(); }
+    tdef.measurements.clear();
+    let mut grid_of = vec![];
+    for (ei, e) in old.exps.iter().enumerate() {
+        let tmax = *e.t.last().unwrap();
+        let mut g: Vec<f64> = if tmax > 0.0 { (0..FINE_POINTS).map(|i| tmax * i as f64 / (FINE_POINTS - 1) as f64).chain(e.t.iter().copied()).collect() } else { e.t.clone() };
+        g.sort_by(f64::total_cmp);
+        g.dedup();
+        for oi in 0..e.obs.len() {
+            tdef.measurements.extend(g.iter().map(|&t| Measurement { condition: e.id.clone(), observable: format!("o{ei}_{oi}"), time: t, ..Default::default() }));
+        }
+        grid_of.push(g);
+    }
+    let sim = fit::Problem::new(tdef).and_then(|tp| tp.simulate_measurements(th));
+    let (mut traj, mut resid) = (Map::new(), Map::new());
+    let mut q = 0;
+    for (ei, e) in old.exps.iter().enumerate() {
+        let g = &grid_of[ei];
+        traj.insert(e.id.clone(), match &sim {
+            Ok(s) => {
+                let mut m = Map::new();
+                m.insert("time".into(), json!(g));
+                for o in &e.obs { m.insert(o.id.clone(), json!(s[q..q + g.len()])); q += g.len(); }
+                Value::Object(m)
+            }
+            Err(ex) => json!({"time": [], "error": ex}),
+        });
+        let mut ro = Map::new();
+        for (oi, o) in e.obs.iter().enumerate() {
+            let mut v = vec![Value::Null; o.y.len()];
+            if let Some(t) = &table { for (kk, _) in mp.at.iter().enumerate().filter(|(_, a)| a.0 == ei && a.1 == oi) { v[mp.at[kk].2] = json!(-t[kk][3]); } }
+            ro.insert(o.id.clone(), json!(v));
+        }
+        resid.insert(e.id.clone(), Value::Object(ro));
+    }
+    let nf = run.fails.load(Relaxed);
+    if nf > 0 { message += &format!("; {nf} evaluation(s) failed (simulation error or undefined observable) and were rejected by the optimizer"); }
+    message += "; derivatives: exact forward sensitivities (engine fitting core)";
+    let mut sig = Map::new();
+    for ((ei, oi, _), s) in mp.sigma.iter().zip(&sigmas) {
+        let e = &old.exps[*ei];
+        sig.entry(e.id.clone()).or_insert_with(|| json!({}))[e.obs[*oi].id.as_str()] = json!(s);
+    }
+    let noise = match old.objective.as_str() {
+        "sse" => "sigma fixed to 1",
+        "wlsq" => "sigma = the given sd",
+        _ if mp.sigma.is_empty() => "sigma = the given sd",
+        _ => "sigma estimated per experiment and observable without sd (fitted jointly)",
+    };
+    json!({"status": status, "message": message, "parameters": params, "cost": cost, "rmse": rmse,
+           "aic": ic.map(|c| num(c.0)), "aicc": ic.map(|c| num(c.1)), "bic": ic.map(|c| num(c.2)),
+           "nEvals": run.evals.load(Relaxed), "nFailures": nf, "conditionNumber": cond, "starts": starts,
+           "trajectories": traj, "residuals": resid, "nPoints": n, "objective": old.objective,
+           "sigma": sig, "noise": noise, "derivatives": "sensitivities"})
+}
+
+/// calib.importPetab: a PEtab problem (YAML; v1 or v2, read by the engine's `fit::petab::load`) as Hwacha's
+/// problem, with the model's Antimony. Refused, with the reasons, where Hwacha's problem cannot hold it:
+/// pre-equilibration, steady-state times, observable parameters, non-linear transformations, Laplace noise,
+/// priors, estimated parameters that are not model ids (scalings, offsets), conditions set by estimated parameters
+/// or formulas. Replicates (same condition, observable and time) become extra experiments `<condition>_rep<n>`.
+pub fn import_petab(path: &str) -> Result<Value, String> {
+    use std::collections::HashMap;
+    let def = fit::petab::load(std::path::Path::new(path))?;
+    let imp = hwacha_sbml_import::sbml_to_antimony(&def.sbml)?;
+    let rr = hwacha_engine::load(&imp.antimony).map_err(|e| e.message)?;
+    let floating = rr.floating_ids();
+    let model: Vec<String> = [floating.clone(), rr.boundary_ids(), rr.global_parameter_ids(), rr.compartment_ids()].concat();
+    let (mut bad, mut notes): (Vec<String>, Vec<String>) = (vec![], imp.warnings);
+    let par = |id: &str| def.params.iter().find(|p| p.id == id);
+    // per measurement: Some(sd) given, None estimated; estimated noise parameters are not part of Hwacha's problem
+    let mut est_noise: Vec<String> = vec![];
+    let mut sd_of = |m: &Measurement, o: &ObservableDef, bad: &mut Vec<String>| -> Option<f64> {
+        let f = o.noise_formula.trim();
+        let v = if let Ok(x) = f.parse::<f64>() { V::Num(x) }
+            else if f == format!("noiseParameter1_{}", o.id) { m.noise_parameters.first().cloned().unwrap_or(V::Num(f64::NAN)) }
+            else { V::Par(f.to_string()) };
+        match v {
+            V::Num(x) if x > 0.0 => Some(x),
+            V::Par(id) => match par(&id) {
+                Some(p) if p.estimate => { if !est_noise.contains(&id) { est_noise.push(id); } None }
+                Some(p) => Some(p.nominal),
+                None => { bad.push(format!("observable {}: noise formula '{f}' is not a number or a parameter", o.id)); None }
+            },
+            _ => { bad.push(format!("observable {}: noise formula '{f}' is not a number or a parameter", o.id)); None }
+        }
+    };
+    for o in &def.observables {
+        if o.noise != Noise::Normal { bad.push(format!("observable {}: only normal noise", o.id)); }
+        if o.transform != Scale::Lin { bad.push(format!("observable {}: only linear (lin) observables", o.id)); }
+    }
+    // experiments: (condition, replicate) in order of appearance; each holds (observable, time, value, sd)
+    let mut exps: Vec<((String, usize), Vec<(usize, f64, f64, Option<f64>)>)> = vec![];
+    let mut seen: HashMap<(String, String, u64), usize> = HashMap::new();
+    for m in &def.measurements {
+        if !m.preeq_condition.is_empty() { bad.push(format!("pre-equilibration ({})", m.preeq_condition)); continue; }
+        if !m.time.is_finite() { bad.push("steady-state measurements (time inf)".into()); continue; }
+        if !m.observable_parameters.is_empty() { bad.push(format!("observable parameters ({})", m.observable)); continue; }
+        let Some(oi) = def.observables.iter().position(|o| o.id == m.observable) else { bad.push(format!("unknown observable {}", m.observable)); continue };
+        let sd = sd_of(m, &def.observables[oi], &mut bad);
+        let r = seen.entry((m.condition.clone(), m.observable.clone(), m.time.to_bits())).or_insert(0);
+        let key = (m.condition.clone(), *r);
+        *r += 1;
+        match exps.iter_mut().find(|e| e.0 == key) {
+            Some(e) => e.1.push((oi, m.time, m.value, sd)),
+            None => exps.push((key, vec![(oi, m.time, m.value, sd)])),
+        }
+    }
+    let mut experiments = vec![];
+    for ((cond, rep), rows) in &exps {
+        let mut t: Vec<f64> = rows.iter().map(|r| r.1).collect();
+        t.sort_by(f64::total_cmp);
+        t.dedup();
+        let mut obs = Map::new();
+        for oi in 0..def.observables.len() {
+            let mine: Vec<_> = rows.iter().filter(|r| r.0 == oi).collect();
+            if mine.is_empty() { continue; }
+            let at = |r: &&(usize, f64, f64, Option<f64>)| t.iter().position(|x| *x == r.1).unwrap();
+            let (mut vals, mut sd) = (vec![Value::Null; t.len()], vec![Value::Null; t.len()]);
+            for r in &mine { vals[at(r)] = json!(r.2); sd[at(r)] = json!(r.3); }
+            let known = mine.iter().all(|r| r.3.is_some());
+            let o = &def.observables[oi];
+            obs.insert(o.id.clone(), json!({"expr": o.formula.replace('^', "**"), "values": vals, "sd": if known { json!(sd) } else { Value::Null }}));
+        }
+        let mut cmap = Map::new();
+        for (target, v) in def.conditions.iter().find(|c| &c.0 == cond).map(|c| c.1.clone()).unwrap_or_default() {
+            let x = match &v {
+                V::Num(x) => *x,
+                V::Par(id) => match par(id) { Some(p) if !p.estimate => p.nominal, _ => { bad.push(format!("condition {cond}: {target} set by estimated parameter {id}")); continue } },
+                V::Expr(e) => { bad.push(format!("condition {cond}: {target} set by formula {e}")); continue }
+            };
+            if x.is_nan() { continue; }
+            cmap.insert(if floating.contains(&target) { format!("init([{target}])") } else { target }, json!(x));
+        }
+        experiments.push(json!({"id": if *rep == 0 { cond.clone() } else { format!("{cond}_rep{}", rep + 1) }, "conditions": cmap, "time": t, "observables": obs}));
+    }
+    let mut params = vec![];
+    for p in &def.params {
+        if est_noise.contains(&p.id) { continue; }
+        if !model.contains(&p.id) {
+            if p.estimate { bad.push(format!("estimated parameter {} is not in the model (observable scalings and offsets are not part of Hwacha's problem)", p.id)); }
+            continue;
+        }
+        if p.prior.is_some() && p.estimate { bad.push(format!("prior on {}", p.id)); }
+        if p.scale == Scale::Log { notes.push(format!("{}: log scale read as log10 (same bounds and optimum)", p.id)); }
+        let n = |v: f64| if v.is_finite() { json!(v) } else { Value::Null };
+        params.push(json!({"id": p.id, "value": n(p.nominal), "lower": n(p.lb), "upper": n(p.ub), "scale": if p.scale == Scale::Lin { "lin" } else { "log10" },
+                           "fit": p.estimate, "boundSource": "user"}));
+    }
+    bad.dedup();
+    if !bad.is_empty() { return Err(format!("this PEtab problem does not fit Hwacha's calibration problem: {}", bad.join("; "))); }
+    if !est_noise.is_empty() {
+        notes.push(format!("noise parameter(s) {} estimated: Hwacha estimates one sigma per experiment and observable (PEtab: one per noise parameter)", est_noise.join(", ")));
+    }
+    if exps.iter().any(|e| e.0 .1 > 0) { notes.push("replicate measurements became extra experiments (<condition>_rep<n>)".into()); }
+    let problem = json!({"experiments": experiments, "parameters": params, "objective": "gauss_nll", "method": "multistart",
+                         "options": {"starts": 20, "sampler": "lhs", "seed": 0, "maxiter": null, "local": "trf"}});
+    Ok(json!({"problem": problem, "antimony": imp.antimony, "notes": notes}))
+}

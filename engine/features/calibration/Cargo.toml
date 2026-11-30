@@ -1,0 +1,18 @@
+[package]
+name = "hwacha-calibration"
+version = "0.1.0"
+edition = "2021"
+description = "Calibration (fit model to data): data import, mapping, validation, optimizers, statistics. Pure Rust"
+
+[lib]
+name = "hwacha_calibration"
+
+[dependencies]
+hwacha-engine = { path = "../.." }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }  # Python dict order (JSON columns, observables); exact float parsing as Python
+nalgebra = "0.35"  # SVD for the trust-region steps, J^T J condition number and inverse
+rayon = "1.12"     # parallel simulations on private models
+regex = "1"        # header / antimony patterns of the Python port (lazy groups, \b)
+libm = "0.2"       # tgamma for the dual-annealing visiting distribution
+antimony = { package = "antimony-rs", git = "https://github.com/gshinkimchi/libroadrunner_nitro", rev = "909d069f99cf08194aa07eb770b56e31b019fbb5", features = ["sbml"] }  # Antimony -> SBML for the engine's fitting core
+hwacha-sbml-import = { path = "../sbmlimport" }  # PEtab import: the SBML model -> Antimony

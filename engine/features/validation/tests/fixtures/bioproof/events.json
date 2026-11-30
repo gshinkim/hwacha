@@ -1,0 +1,46 @@
+{
+ "model": "J1: A -> B; k1*A; J2: B -> C; k2*B; k1=1; k2=0.5; A=10; B=0; C=0; at time > 1: A = 5",
+ "payload": {
+  "claims": [
+   {
+    "kind": "conserved",
+    "species": [
+     "A",
+     "B",
+     "C"
+    ]
+   }
+  ]
+ },
+ "report": {
+  "tool": "bioproof",
+  "verdict": "inconclusive",
+  "summary": "0 verified, 0 disproven, 1 unknown of 1 claim(s).",
+  "findings": [
+   {
+    "severity": "warning",
+    "where": null,
+    "evidence": {
+     "law": "A + B + C",
+     "coefficients": {
+      "A": "1",
+      "B": "1",
+      "C": "1"
+     },
+     "residuals": {
+      "J1": "0",
+      "J2": "0"
+     },
+     "totalAmount": "10",
+     "check": "c . N[:, j] recomputed exactly (Fraction) for every reaction",
+     "name": "claim1"
+    },
+    "message": "A + B + C: c . N = 0 exactly, but unknown overall: model has 1 event(s), which may reassign species outside N"
+   }
+  ],
+  "limitations": [
+   "Linear conservation laws only; rate laws are not used (c^T N = 0 depends only on N).",
+   "Laws are over species amounts; concentration sums are only conserved when compartments are equal."
+  ]
+ }
+}

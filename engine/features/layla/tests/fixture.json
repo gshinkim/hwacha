@@ -1,0 +1,471 @@
+[
+ {
+  "state": {
+   "request": "simulate this model for 100 seconds",
+   "loaded": [],
+   "recent": [],
+   "model": "has model",
+   "step": 0
+  },
+  "questions": {
+   "mca": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'mca' Skill? That Skill covers: Metabolic Control Analysis for biochemical pathways. Use when a question involves elasticity coefficients, flux or concentration control coefficients, response coefficients, summation/connectivity/branch-point theorems, how control is distributed across a pathway, rate-limiting steps, front loading, negative feedback and loop gain, steady-state stability and the Jacobian, moiety conservation laws, conserved cycles, ultrasensitivity or cascades - or when interpreting, validating or debugging MCA numbers, tables and simulation output (Tellurium/roadrunner getCC, getEE, conservation matrices)."
+   },
+   "pathway-modeling": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'pathway-modeling' Skill? That Skill covers: Biochemical pathway modeling from Sauro's \"Systems Biology: An Introduction to Pathway Modeling\". Use when a question involves building or analysing a kinetic model of a cellular network: mass-action and enzyme rate laws, stoichiometry matrices and mass-balance equations, ODE models and solvers, stochastic (Gillespie) models, bursting, stochastic focusing and chatter, steady-state computation, Jacobians, stability, bifurcation and phase portraits, bistability, parameter estimation and model fitting, Bayesian inference and MCMC, confidence intervals and identifiability, multicompartment and transport models, feedforward network motifs, moiety conserved cycles and ultrasensitivity, SBML/Antimony/Tellurium/libRoadRunner practice, or modeling standards and databases (SBML, SBGN, MIRIAM, SBO)."
+   },
+   "tellurium": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'tellurium' Skill? That Skill covers: Model, simulate, inspect, manipulate and analyse biochemical systems with Tellurium. Use for Antimony model building, te.loada / loadSBMLModel, RoadRunner simulate and integrator settings, stochastic (gillespie) simulation, steadyState and steady-state solvers, selections and amounts-vs-concentrations, reset / resetAll / resetToOrigin, computing metabolic control analysis quantities (getCC, getEE, elasticity and control-coefficient matrices; the MCA concepts, theorems and interpretation are in the mca Skill), stoichiometric and structural analysis (link matrix, conserved moieties), Jacobian and eigenvalues, parameter scans, plotting and r.draw, SBML / CellML / MATLAB conversion, and SED-ML / phraSED-ML / COMBINE inline-OMEX archives - or when debugging Tellurium code, output or install problems."
+   }
+  },
+  "mps": {
+   "mca": 0.9977,
+   "pathway-modeling": 0.0016,
+   "tellurium": 0.9954
+  },
+  "expected": {
+   "mca": 0.9977,
+   "pathway-modeling": 0.0016,
+   "tellurium": 0.9954
+  }
+ },
+ {
+  "state": {
+   "request": "build a model of a three-step linear pathway with mass-action kinetics",
+   "loaded": [],
+   "recent": [],
+   "model": "empty",
+   "step": 0
+  },
+  "questions": {
+   "mca": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'mca' Skill? That Skill covers: Metabolic Control Analysis for biochemical pathways. Use when a question involves elasticity coefficients, flux or concentration control coefficients, response coefficients, summation/connectivity/branch-point theorems, how control is distributed across a pathway, rate-limiting steps, front loading, negative feedback and loop gain, steady-state stability and the Jacobian, moiety conservation laws, conserved cycles, ultrasensitivity or cascades - or when interpreting, validating or debugging MCA numbers, tables and simulation output (Tellurium/roadrunner getCC, getEE, conservation matrices)."
+   },
+   "pathway-modeling": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'pathway-modeling' Skill? That Skill covers: Biochemical pathway modeling from Sauro's \"Systems Biology: An Introduction to Pathway Modeling\". Use when a question involves building or analysing a kinetic model of a cellular network: mass-action and enzyme rate laws, stoichiometry matrices and mass-balance equations, ODE models and solvers, stochastic (Gillespie) models, bursting, stochastic focusing and chatter, steady-state computation, Jacobians, stability, bifurcation and phase portraits, bistability, parameter estimation and model fitting, Bayesian inference and MCMC, confidence intervals and identifiability, multicompartment and transport models, feedforward network motifs, moiety conserved cycles and ultrasensitivity, SBML/Antimony/Tellurium/libRoadRunner practice, or modeling standards and databases (SBML, SBGN, MIRIAM, SBO)."
+   },
+   "tellurium": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'tellurium' Skill? That Skill covers: Model, simulate, inspect, manipulate and analyse biochemical systems with Tellurium. Use for Antimony model building, te.loada / loadSBMLModel, RoadRunner simulate and integrator settings, stochastic (gillespie) simulation, steadyState and steady-state solvers, selections and amounts-vs-concentrations, reset / resetAll / resetToOrigin, computing metabolic control analysis quantities (getCC, getEE, elasticity and control-coefficient matrices; the MCA concepts, theorems and interpretation are in the mca Skill), stoichiometric and structural analysis (link matrix, conserved moieties), Jacobian and eigenvalues, parameter scans, plotting and r.draw, SBML / CellML / MATLAB conversion, and SED-ML / phraSED-ML / COMBINE inline-OMEX archives - or when debugging Tellurium code, output or install problems."
+   }
+  },
+  "mps": {
+   "mca": 0.9987,
+   "pathway-modeling": 0.9984,
+   "tellurium": 0.9987
+  },
+  "expected": {
+   "mca": 0.9987,
+   "pathway-modeling": 0.9984,
+   "tellurium": 0.9987
+  }
+ },
+ {
+  "state": {
+   "request": "What are the flux control coefficients for this model at steady state?",
+   "loaded": [],
+   "recent": [
+    "user",
+    "assistant"
+   ],
+   "model": "has model",
+   "step": 2
+  },
+  "questions": {
+   "mca": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'mca' Skill? That Skill covers: Metabolic Control Analysis for biochemical pathways. Use when a question involves elasticity coefficients, flux or concentration control coefficients, response coefficients, summation/connectivity/branch-point theorems, how control is distributed across a pathway, rate-limiting steps, front loading, negative feedback and loop gain, steady-state stability and the Jacobian, moiety conservation laws, conserved cycles, ultrasensitivity or cascades - or when interpreting, validating or debugging MCA numbers, tables and simulation output (Tellurium/roadrunner getCC, getEE, conservation matrices)."
+   },
+   "pathway-modeling": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'pathway-modeling' Skill? That Skill covers: Biochemical pathway modeling from Sauro's \"Systems Biology: An Introduction to Pathway Modeling\". Use when a question involves building or analysing a kinetic model of a cellular network: mass-action and enzyme rate laws, stoichiometry matrices and mass-balance equations, ODE models and solvers, stochastic (Gillespie) models, bursting, stochastic focusing and chatter, steady-state computation, Jacobians, stability, bifurcation and phase portraits, bistability, parameter estimation and model fitting, Bayesian inference and MCMC, confidence intervals and identifiability, multicompartment and transport models, feedforward network motifs, moiety conserved cycles and ultrasensitivity, SBML/Antimony/Tellurium/libRoadRunner practice, or modeling standards and databases (SBML, SBGN, MIRIAM, SBO)."
+   },
+   "tellurium": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'tellurium' Skill? That Skill covers: Model, simulate, inspect, manipulate and analyse biochemical systems with Tellurium. Use for Antimony model building, te.loada / loadSBMLModel, RoadRunner simulate and integrator settings, stochastic (gillespie) simulation, steadyState and steady-state solvers, selections and amounts-vs-concentrations, reset / resetAll / resetToOrigin, computing metabolic control analysis quantities (getCC, getEE, elasticity and control-coefficient matrices; the MCA concepts, theorems and interpretation are in the mca Skill), stoichiometric and structural analysis (link matrix, conserved moieties), Jacobian and eigenvalues, parameter scans, plotting and r.draw, SBML / CellML / MATLAB conversion, and SED-ML / phraSED-ML / COMBINE inline-OMEX archives - or when debugging Tellurium code, output or install problems."
+   }
+  },
+  "mps": {
+   "mca": 0.9984,
+   "pathway-modeling": 0.0007,
+   "tellurium": 0.9983
+  },
+  "expected": {
+   "mca": 0.9984,
+   "pathway-modeling": 0.0007,
+   "tellurium": 0.9983
+  }
+ },
+ {
+  "state": {
+   "request": "hi",
+   "loaded": [],
+   "recent": [],
+   "model": "empty",
+   "step": 0
+  },
+  "questions": {
+   "mca": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'mca' Skill? That Skill covers: Metabolic Control Analysis for biochemical pathways. Use when a question involves elasticity coefficients, flux or concentration control coefficients, response coefficients, summation/connectivity/branch-point theorems, how control is distributed across a pathway, rate-limiting steps, front loading, negative feedback and loop gain, steady-state stability and the Jacobian, moiety conservation laws, conserved cycles, ultrasensitivity or cascades - or when interpreting, validating or debugging MCA numbers, tables and simulation output (Tellurium/roadrunner getCC, getEE, conservation matrices)."
+   },
+   "pathway-modeling": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'pathway-modeling' Skill? That Skill covers: Biochemical pathway modeling from Sauro's \"Systems Biology: An Introduction to Pathway Modeling\". Use when a question involves building or analysing a kinetic model of a cellular network: mass-action and enzyme rate laws, stoichiometry matrices and mass-balance equations, ODE models and solvers, stochastic (Gillespie) models, bursting, stochastic focusing and chatter, steady-state computation, Jacobians, stability, bifurcation and phase portraits, bistability, parameter estimation and model fitting, Bayesian inference and MCMC, confidence intervals and identifiability, multicompartment and transport models, feedforward network motifs, moiety conserved cycles and ultrasensitivity, SBML/Antimony/Tellurium/libRoadRunner practice, or modeling standards and databases (SBML, SBGN, MIRIAM, SBO)."
+   },
+   "tellurium": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'tellurium' Skill? That Skill covers: Model, simulate, inspect, manipulate and analyse biochemical systems with Tellurium. Use for Antimony model building, te.loada / loadSBMLModel, RoadRunner simulate and integrator settings, stochastic (gillespie) simulation, steadyState and steady-state solvers, selections and amounts-vs-concentrations, reset / resetAll / resetToOrigin, computing metabolic control analysis quantities (getCC, getEE, elasticity and control-coefficient matrices; the MCA concepts, theorems and interpretation are in the mca Skill), stoichiometric and structural analysis (link matrix, conserved moieties), Jacobian and eigenvalues, parameter scans, plotting and r.draw, SBML / CellML / MATLAB conversion, and SED-ML / phraSED-ML / COMBINE inline-OMEX archives - or when debugging Tellurium code, output or install problems."
+   }
+  },
+  "mps": {
+   "mca": 0.0014,
+   "pathway-modeling": 0.0001,
+   "tellurium": 0.001
+  },
+  "expected": {
+   "mca": 0.0014,
+   "pathway-modeling": 0.0001,
+   "tellurium": 0.001
+  }
+ },
+ {
+  "state": {
+   "request": "I have a model of glycolysis with hexokinase, phosphofructokinase and pyruvate kinase. Please explain step by step how the flux control coefficients are distributed, compare with the elasticities measured in yeast extracts, and tell me which enzyme dominates control. I have a model of glycolysis with hexokinase, phosphofructokinase and pyruvate kinase. Please explain step by step how the flux control coefficients are distributed, compare with the elasticities measured in yeast extracts, and tell me which enzyme dominates control. I have a model of glycolysis with hexokinase, phosphofructokinase and pyruvate kinase. Please explain step by step how the flux control coefficients are distributed, compare with the elasticities measured in yeast extracts, and tell me which enzyme dominates control. I have a model of glycolysis with hexokinase, phosphofructokinase and pyruvate kinase. Please explain step by step how the flux control coefficients are distributed, compare with the elasticities measured in yeast extracts, and tell me which enzyme dominates control. I have a model of glycolysis with hexokinase, phosphofructokinase and pyruvate kinase. Please explain step by step how the flux control coefficients are distributed, compare with the elasticities measured in yeast extracts, and tell me which enzyme dominates control. I have a model of glycolysis with hexokinase, phosphofructokinase and pyruvate kinase. Please explain step by step how the flux control coefficients are distributed, compare with the elasticities measured in yeast extracts, and tell me which enzyme dominates control. I have a model of glycolysis with hexokinase, phosphofructokinase and pyruvate kinase. Please explain step by step how the flux control coefficients are distributed, compare with the elasticities measured in yeast extracts, and tell me which enzyme dominates control. I have a model of glycolysis with hexokinase, phosphofructokinase and pyruvate kinase. Please explain step by step how the f",
+   "loaded": [],
+   "recent": [
+    "user",
+    "assistant",
+    "user",
+    "assistant",
+    "user",
+    "assistant"
+   ],
+   "model": "has model",
+   "step": 5
+  },
+  "questions": {
+   "mca": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'mca' Skill? That Skill covers: Metabolic Control Analysis for biochemical pathways. Use when a question involves elasticity coefficients, flux or concentration control coefficients, response coefficients, summation/connectivity/branch-point theorems, how control is distributed across a pathway, rate-limiting steps, front loading, negative feedback and loop gain, steady-state stability and the Jacobian, moiety conservation laws, conserved cycles, ultrasensitivity or cascades - or when interpreting, validating or debugging MCA numbers, tables and simulation output (Tellurium/roadrunner getCC, getEE, conservation matrices)."
+   },
+   "pathway-modeling": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'pathway-modeling' Skill? That Skill covers: Biochemical pathway modeling from Sauro's \"Systems Biology: An Introduction to Pathway Modeling\". Use when a question involves building or analysing a kinetic model of a cellular network: mass-action and enzyme rate laws, stoichiometry matrices and mass-balance equations, ODE models and solvers, stochastic (Gillespie) models, bursting, stochastic focusing and chatter, steady-state computation, Jacobians, stability, bifurcation and phase portraits, bistability, parameter estimation and model fitting, Bayesian inference and MCMC, confidence intervals and identifiability, multicompartment and transport models, feedforward network motifs, moiety conserved cycles and ultrasensitivity, SBML/Antimony/Tellurium/libRoadRunner practice, or modeling standards and databases (SBML, SBGN, MIRIAM, SBO)."
+   },
+   "tellurium": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'tellurium' Skill? That Skill covers: Model, simulate, inspect, manipulate and analyse biochemical systems with Tellurium. Use for Antimony model building, te.loada / loadSBMLModel, RoadRunner simulate and integrator settings, stochastic (gillespie) simulation, steadyState and steady-state solvers, selections and amounts-vs-concentrations, reset / resetAll / resetToOrigin, computing metabolic control analysis quantities (getCC, getEE, elasticity and control-coefficient matrices; the MCA concepts, theorems and interpretation are in the mca Skill), stoichiometric and structural analysis (link matrix, conserved moieties), Jacobian and eigenvalues, parameter scans, plotting and r.draw, SBML / CellML / MATLAB conversion, and SED-ML / phraSED-ML / COMBINE inline-OMEX archives - or when debugging Tellurium code, output or install problems."
+   }
+  },
+  "mps": {
+   "mca": 0.9963,
+   "pathway-modeling": 0.0417,
+   "tellurium": 0.992
+  },
+  "expected": {
+   "mca": 0.9963,
+   "pathway-modeling": 0.0417,
+   "tellurium": 0.992
+  }
+ },
+ {
+  "state": {
+   "request": "이 모델을 100초 동안 시뮬레이션하고 결과를 그래프로 보여줘",
+   "loaded": [],
+   "recent": [],
+   "model": "has model",
+   "step": 0
+  },
+  "questions": {
+   "mca": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'mca' Skill? That Skill covers: Metabolic Control Analysis for biochemical pathways. Use when a question involves elasticity coefficients, flux or concentration control coefficients, response coefficients, summation/connectivity/branch-point theorems, how control is distributed across a pathway, rate-limiting steps, front loading, negative feedback and loop gain, steady-state stability and the Jacobian, moiety conservation laws, conserved cycles, ultrasensitivity or cascades - or when interpreting, validating or debugging MCA numbers, tables and simulation output (Tellurium/roadrunner getCC, getEE, conservation matrices)."
+   },
+   "pathway-modeling": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'pathway-modeling' Skill? That Skill covers: Biochemical pathway modeling from Sauro's \"Systems Biology: An Introduction to Pathway Modeling\". Use when a question involves building or analysing a kinetic model of a cellular network: mass-action and enzyme rate laws, stoichiometry matrices and mass-balance equations, ODE models and solvers, stochastic (Gillespie) models, bursting, stochastic focusing and chatter, steady-state computation, Jacobians, stability, bifurcation and phase portraits, bistability, parameter estimation and model fitting, Bayesian inference and MCMC, confidence intervals and identifiability, multicompartment and transport models, feedforward network motifs, moiety conserved cycles and ultrasensitivity, SBML/Antimony/Tellurium/libRoadRunner practice, or modeling standards and databases (SBML, SBGN, MIRIAM, SBO)."
+   },
+   "tellurium": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'tellurium' Skill? That Skill covers: Model, simulate, inspect, manipulate and analyse biochemical systems with Tellurium. Use for Antimony model building, te.loada / loadSBMLModel, RoadRunner simulate and integrator settings, stochastic (gillespie) simulation, steadyState and steady-state solvers, selections and amounts-vs-concentrations, reset / resetAll / resetToOrigin, computing metabolic control analysis quantities (getCC, getEE, elasticity and control-coefficient matrices; the MCA concepts, theorems and interpretation are in the mca Skill), stoichiometric and structural analysis (link matrix, conserved moieties), Jacobian and eigenvalues, parameter scans, plotting and r.draw, SBML / CellML / MATLAB conversion, and SED-ML / phraSED-ML / COMBINE inline-OMEX archives - or when debugging Tellurium code, output or install problems."
+   }
+  },
+  "mps": {
+   "mca": 0.9977,
+   "pathway-modeling": 0.0025,
+   "tellurium": 0.998
+  },
+  "expected": {
+   "mca": 0.9977,
+   "pathway-modeling": 0.0025,
+   "tellurium": 0.998
+  }
+ },
+ {
+  "state": {
+   "request": "Berechne bitte die Elastizitätskoeffizienten für alle Reaktionen im stationären Zustand.",
+   "loaded": [],
+   "recent": [
+    "user"
+   ],
+   "model": "has model",
+   "step": 1
+  },
+  "questions": {
+   "mca": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'mca' Skill? That Skill covers: Metabolic Control Analysis for biochemical pathways. Use when a question involves elasticity coefficients, flux or concentration control coefficients, response coefficients, summation/connectivity/branch-point theorems, how control is distributed across a pathway, rate-limiting steps, front loading, negative feedback and loop gain, steady-state stability and the Jacobian, moiety conservation laws, conserved cycles, ultrasensitivity or cascades - or when interpreting, validating or debugging MCA numbers, tables and simulation output (Tellurium/roadrunner getCC, getEE, conservation matrices)."
+   },
+   "pathway-modeling": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'pathway-modeling' Skill? That Skill covers: Biochemical pathway modeling from Sauro's \"Systems Biology: An Introduction to Pathway Modeling\". Use when a question involves building or analysing a kinetic model of a cellular network: mass-action and enzyme rate laws, stoichiometry matrices and mass-balance equations, ODE models and solvers, stochastic (Gillespie) models, bursting, stochastic focusing and chatter, steady-state computation, Jacobians, stability, bifurcation and phase portraits, bistability, parameter estimation and model fitting, Bayesian inference and MCMC, confidence intervals and identifiability, multicompartment and transport models, feedforward network motifs, moiety conserved cycles and ultrasensitivity, SBML/Antimony/Tellurium/libRoadRunner practice, or modeling standards and databases (SBML, SBGN, MIRIAM, SBO)."
+   },
+   "tellurium": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'tellurium' Skill? That Skill covers: Model, simulate, inspect, manipulate and analyse biochemical systems with Tellurium. Use for Antimony model building, te.loada / loadSBMLModel, RoadRunner simulate and integrator settings, stochastic (gillespie) simulation, steadyState and steady-state solvers, selections and amounts-vs-concentrations, reset / resetAll / resetToOrigin, computing metabolic control analysis quantities (getCC, getEE, elasticity and control-coefficient matrices; the MCA concepts, theorems and interpretation are in the mca Skill), stoichiometric and structural analysis (link matrix, conserved moieties), Jacobian and eigenvalues, parameter scans, plotting and r.draw, SBML / CellML / MATLAB conversion, and SED-ML / phraSED-ML / COMBINE inline-OMEX archives - or when debugging Tellurium code, output or install problems."
+   }
+  },
+  "mps": {
+   "mca": 0.9985,
+   "pathway-modeling": 0.0161,
+   "tellurium": 0.9984
+  },
+  "expected": {
+   "mca": 0.9985,
+   "pathway-modeling": 0.0161,
+   "tellurium": 0.9984
+  }
+ },
+ {
+  "state": {
+   "request": "plot the time course of S1 and S2 using tellurium",
+   "loaded": [
+    "tellurium"
+   ],
+   "recent": [
+    "user",
+    "assistant"
+   ],
+   "model": "has model",
+   "step": 3
+  },
+  "questions": {
+   "mca": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'mca' Skill? That Skill covers: Metabolic Control Analysis for biochemical pathways. Use when a question involves elasticity coefficients, flux or concentration control coefficients, response coefficients, summation/connectivity/branch-point theorems, how control is distributed across a pathway, rate-limiting steps, front loading, negative feedback and loop gain, steady-state stability and the Jacobian, moiety conservation laws, conserved cycles, ultrasensitivity or cascades - or when interpreting, validating or debugging MCA numbers, tables and simulation output (Tellurium/roadrunner getCC, getEE, conservation matrices)."
+   },
+   "pathway-modeling": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'pathway-modeling' Skill? That Skill covers: Biochemical pathway modeling from Sauro's \"Systems Biology: An Introduction to Pathway Modeling\". Use when a question involves building or analysing a kinetic model of a cellular network: mass-action and enzyme rate laws, stoichiometry matrices and mass-balance equations, ODE models and solvers, stochastic (Gillespie) models, bursting, stochastic focusing and chatter, steady-state computation, Jacobians, stability, bifurcation and phase portraits, bistability, parameter estimation and model fitting, Bayesian inference and MCMC, confidence intervals and identifiability, multicompartment and transport models, feedforward network motifs, moiety conserved cycles and ultrasensitivity, SBML/Antimony/Tellurium/libRoadRunner practice, or modeling standards and databases (SBML, SBGN, MIRIAM, SBO)."
+   }
+  },
+  "mps": {
+   "mca": 0.9985,
+   "pathway-modeling": 0.001
+  },
+  "expected": {
+   "mca": 0.9985,
+   "pathway-modeling": 0.001
+  }
+ },
+ {
+  "state": {
+   "request": "add a negative feedback loop from the product to the first enzyme",
+   "loaded": [
+    "pathway-modeling"
+   ],
+   "recent": [],
+   "model": "has model",
+   "step": 1
+  },
+  "questions": {
+   "mca": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'mca' Skill? That Skill covers: Metabolic Control Analysis for biochemical pathways. Use when a question involves elasticity coefficients, flux or concentration control coefficients, response coefficients, summation/connectivity/branch-point theorems, how control is distributed across a pathway, rate-limiting steps, front loading, negative feedback and loop gain, steady-state stability and the Jacobian, moiety conservation laws, conserved cycles, ultrasensitivity or cascades - or when interpreting, validating or debugging MCA numbers, tables and simulation output (Tellurium/roadrunner getCC, getEE, conservation matrices)."
+   },
+   "tellurium": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'tellurium' Skill? That Skill covers: Model, simulate, inspect, manipulate and analyse biochemical systems with Tellurium. Use for Antimony model building, te.loada / loadSBMLModel, RoadRunner simulate and integrator settings, stochastic (gillespie) simulation, steadyState and steady-state solvers, selections and amounts-vs-concentrations, reset / resetAll / resetToOrigin, computing metabolic control analysis quantities (getCC, getEE, elasticity and control-coefficient matrices; the MCA concepts, theorems and interpretation are in the mca Skill), stoichiometric and structural analysis (link matrix, conserved moieties), Jacobian and eigenvalues, parameter scans, plotting and r.draw, SBML / CellML / MATLAB conversion, and SED-ML / phraSED-ML / COMBINE inline-OMEX archives - or when debugging Tellurium code, output or install problems."
+   }
+  },
+  "mps": {
+   "mca": 0.9984,
+   "tellurium": 0.9987
+  },
+  "expected": {
+   "mca": 0.9984,
+   "tellurium": 0.9987
+  }
+ },
+ {
+  "state": {
+   "request": "run a parameter scan of k1 from 0.1 to 10 and show the steady state of S3",
+   "loaded": [],
+   "recent": [
+    "user",
+    "assistant",
+    "user"
+   ],
+   "model": "has model",
+   "step": 4
+  },
+  "questions": {
+   "mca": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'mca' Skill? That Skill covers: Metabolic Control Analysis for biochemical pathways. Use when a question involves elasticity coefficients, flux or concentration control coefficients, response coefficients, summation/connectivity/branch-point theorems, how control is distributed across a pathway, rate-limiting steps, front loading, negative feedback and loop gain, steady-state stability and the Jacobian, moiety conservation laws, conserved cycles, ultrasensitivity or cascades - or when interpreting, validating or debugging MCA numbers, tables and simulation output (Tellurium/roadrunner getCC, getEE, conservation matrices)."
+   },
+   "pathway-modeling": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'pathway-modeling' Skill? That Skill covers: Biochemical pathway modeling from Sauro's \"Systems Biology: An Introduction to Pathway Modeling\". Use when a question involves building or analysing a kinetic model of a cellular network: mass-action and enzyme rate laws, stoichiometry matrices and mass-balance equations, ODE models and solvers, stochastic (Gillespie) models, bursting, stochastic focusing and chatter, steady-state computation, Jacobians, stability, bifurcation and phase portraits, bistability, parameter estimation and model fitting, Bayesian inference and MCMC, confidence intervals and identifiability, multicompartment and transport models, feedforward network motifs, moiety conserved cycles and ultrasensitivity, SBML/Antimony/Tellurium/libRoadRunner practice, or modeling standards and databases (SBML, SBGN, MIRIAM, SBO)."
+   },
+   "tellurium": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'tellurium' Skill? That Skill covers: Model, simulate, inspect, manipulate and analyse biochemical systems with Tellurium. Use for Antimony model building, te.loada / loadSBMLModel, RoadRunner simulate and integrator settings, stochastic (gillespie) simulation, steadyState and steady-state solvers, selections and amounts-vs-concentrations, reset / resetAll / resetToOrigin, computing metabolic control analysis quantities (getCC, getEE, elasticity and control-coefficient matrices; the MCA concepts, theorems and interpretation are in the mca Skill), stoichiometric and structural analysis (link matrix, conserved moieties), Jacobian and eigenvalues, parameter scans, plotting and r.draw, SBML / CellML / MATLAB conversion, and SED-ML / phraSED-ML / COMBINE inline-OMEX archives - or when debugging Tellurium code, output or install problems."
+   }
+  },
+  "mps": {
+   "mca": 0.9985,
+   "pathway-modeling": 0.0007,
+   "tellurium": 0.9985
+  },
+  "expected": {
+   "mca": 0.9985,
+   "pathway-modeling": 0.0007,
+   "tellurium": 0.9985
+  }
+ },
+ {
+  "state": {
+   "request": "what is metabolic control analysis?",
+   "loaded": [
+    "mca"
+   ],
+   "recent": [],
+   "model": "empty",
+   "step": 0
+  },
+  "questions": {
+   "pathway-modeling": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'pathway-modeling' Skill? That Skill covers: Biochemical pathway modeling from Sauro's \"Systems Biology: An Introduction to Pathway Modeling\". Use when a question involves building or analysing a kinetic model of a cellular network: mass-action and enzyme rate laws, stoichiometry matrices and mass-balance equations, ODE models and solvers, stochastic (Gillespie) models, bursting, stochastic focusing and chatter, steady-state computation, Jacobians, stability, bifurcation and phase portraits, bistability, parameter estimation and model fitting, Bayesian inference and MCMC, confidence intervals and identifiability, multicompartment and transport models, feedforward network motifs, moiety conserved cycles and ultrasensitivity, SBML/Antimony/Tellurium/libRoadRunner practice, or modeling standards and databases (SBML, SBGN, MIRIAM, SBO)."
+   },
+   "tellurium": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'tellurium' Skill? That Skill covers: Model, simulate, inspect, manipulate and analyse biochemical systems with Tellurium. Use for Antimony model building, te.loada / loadSBMLModel, RoadRunner simulate and integrator settings, stochastic (gillespie) simulation, steadyState and steady-state solvers, selections and amounts-vs-concentrations, reset / resetAll / resetToOrigin, computing metabolic control analysis quantities (getCC, getEE, elasticity and control-coefficient matrices; the MCA concepts, theorems and interpretation are in the mca Skill), stoichiometric and structural analysis (link matrix, conserved moieties), Jacobian and eigenvalues, parameter scans, plotting and r.draw, SBML / CellML / MATLAB conversion, and SED-ML / phraSED-ML / COMBINE inline-OMEX archives - or when debugging Tellurium code, output or install problems."
+   }
+  },
+  "mps": {
+   "pathway-modeling": 0.0005,
+   "tellurium": 0.9977
+  },
+  "expected": {
+   "pathway-modeling": 0.0005,
+   "tellurium": 0.9977
+  }
+ },
+ {
+  "state": {
+   "request": "Export the model as SBML and also write the Antimony text",
+   "loaded": [],
+   "recent": [
+    "user",
+    "assistant",
+    "user",
+    "assistant",
+    "user",
+    "assistant"
+   ],
+   "model": "has model",
+   "step": 7
+  },
+  "questions": {
+   "mca": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'mca' Skill? That Skill covers: Metabolic Control Analysis for biochemical pathways. Use when a question involves elasticity coefficients, flux or concentration control coefficients, response coefficients, summation/connectivity/branch-point theorems, how control is distributed across a pathway, rate-limiting steps, front loading, negative feedback and loop gain, steady-state stability and the Jacobian, moiety conservation laws, conserved cycles, ultrasensitivity or cascades - or when interpreting, validating or debugging MCA numbers, tables and simulation output (Tellurium/roadrunner getCC, getEE, conservation matrices)."
+   },
+   "pathway-modeling": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'pathway-modeling' Skill? That Skill covers: Biochemical pathway modeling from Sauro's \"Systems Biology: An Introduction to Pathway Modeling\". Use when a question involves building or analysing a kinetic model of a cellular network: mass-action and enzyme rate laws, stoichiometry matrices and mass-balance equations, ODE models and solvers, stochastic (Gillespie) models, bursting, stochastic focusing and chatter, steady-state computation, Jacobians, stability, bifurcation and phase portraits, bistability, parameter estimation and model fitting, Bayesian inference and MCMC, confidence intervals and identifiability, multicompartment and transport models, feedforward network motifs, moiety conserved cycles and ultrasensitivity, SBML/Antimony/Tellurium/libRoadRunner practice, or modeling standards and databases (SBML, SBGN, MIRIAM, SBO)."
+   },
+   "tellurium": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'tellurium' Skill? That Skill covers: Model, simulate, inspect, manipulate and analyse biochemical systems with Tellurium. Use for Antimony model building, te.loada / loadSBMLModel, RoadRunner simulate and integrator settings, stochastic (gillespie) simulation, steadyState and steady-state solvers, selections and amounts-vs-concentrations, reset / resetAll / resetToOrigin, computing metabolic control analysis quantities (getCC, getEE, elasticity and control-coefficient matrices; the MCA concepts, theorems and interpretation are in the mca Skill), stoichiometric and structural analysis (link matrix, conserved moieties), Jacobian and eigenvalues, parameter scans, plotting and r.draw, SBML / CellML / MATLAB conversion, and SED-ML / phraSED-ML / COMBINE inline-OMEX archives - or when debugging Tellurium code, output or install problems."
+   }
+  },
+  "mps": {
+   "mca": 0.9985,
+   "pathway-modeling": 0.996,
+   "tellurium": 0.9984
+  },
+  "expected": {
+   "mca": 0.9985,
+   "pathway-modeling": 0.996,
+   "tellurium": 0.9984
+  }
+ },
+ {
+  "state": {
+   "request": "modélise une cascade MAPK avec trois niveaux de phosphorylation",
+   "loaded": [],
+   "recent": [],
+   "model": "empty",
+   "step": 0
+  },
+  "questions": {
+   "mca": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'mca' Skill? That Skill covers: Metabolic Control Analysis for biochemical pathways. Use when a question involves elasticity coefficients, flux or concentration control coefficients, response coefficients, summation/connectivity/branch-point theorems, how control is distributed across a pathway, rate-limiting steps, front loading, negative feedback and loop gain, steady-state stability and the Jacobian, moiety conservation laws, conserved cycles, ultrasensitivity or cascades - or when interpreting, validating or debugging MCA numbers, tables and simulation output (Tellurium/roadrunner getCC, getEE, conservation matrices)."
+   },
+   "pathway-modeling": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'pathway-modeling' Skill? That Skill covers: Biochemical pathway modeling from Sauro's \"Systems Biology: An Introduction to Pathway Modeling\". Use when a question involves building or analysing a kinetic model of a cellular network: mass-action and enzyme rate laws, stoichiometry matrices and mass-balance equations, ODE models and solvers, stochastic (Gillespie) models, bursting, stochastic focusing and chatter, steady-state computation, Jacobians, stability, bifurcation and phase portraits, bistability, parameter estimation and model fitting, Bayesian inference and MCMC, confidence intervals and identifiability, multicompartment and transport models, feedforward network motifs, moiety conserved cycles and ultrasensitivity, SBML/Antimony/Tellurium/libRoadRunner practice, or modeling standards and databases (SBML, SBGN, MIRIAM, SBO)."
+   },
+   "tellurium": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'tellurium' Skill? That Skill covers: Model, simulate, inspect, manipulate and analyse biochemical systems with Tellurium. Use for Antimony model building, te.loada / loadSBMLModel, RoadRunner simulate and integrator settings, stochastic (gillespie) simulation, steadyState and steady-state solvers, selections and amounts-vs-concentrations, reset / resetAll / resetToOrigin, computing metabolic control analysis quantities (getCC, getEE, elasticity and control-coefficient matrices; the MCA concepts, theorems and interpretation are in the mca Skill), stoichiometric and structural analysis (link matrix, conserved moieties), Jacobian and eigenvalues, parameter scans, plotting and r.draw, SBML / CellML / MATLAB conversion, and SED-ML / phraSED-ML / COMBINE inline-OMEX archives - or when debugging Tellurium code, output or install problems."
+   }
+  },
+  "mps": {
+   "mca": 0.9983,
+   "pathway-modeling": 0.9972,
+   "tellurium": 0.9979
+  },
+  "expected": {
+   "mca": 0.9983,
+   "pathway-modeling": 0.9972,
+   "tellurium": 0.9979
+  }
+ },
+ {
+  "state": {
+   "request": "summarize what we did so far [MASK] please",
+   "loaded": [
+    "mca",
+    "tellurium"
+   ],
+   "recent": [
+    "assistant"
+   ],
+   "model": "has model",
+   "step": 9
+  },
+  "questions": {
+   "pathway-modeling": {
+    "type": "noul",
+    "instructions": "Given the request and what the agent has already done, will the agent's NEXT steps need the 'pathway-modeling' Skill? That Skill covers: Biochemical pathway modeling from Sauro's \"Systems Biology: An Introduction to Pathway Modeling\". Use when a question involves building or analysing a kinetic model of a cellular network: mass-action and enzyme rate laws, stoichiometry matrices and mass-balance equations, ODE models and solvers, stochastic (Gillespie) models, bursting, stochastic focusing and chatter, steady-state computation, Jacobians, stability, bifurcation and phase portraits, bistability, parameter estimation and model fitting, Bayesian inference and MCMC, confidence intervals and identifiability, multicompartment and transport models, feedforward network motifs, moiety conserved cycles and ultrasensitivity, SBML/Antimony/Tellurium/libRoadRunner practice, or modeling standards and databases (SBML, SBGN, MIRIAM, SBO)."
+   }
+  },
+  "mps": {
+   "pathway-modeling": 0.0007
+  },
+  "expected": {
+   "pathway-modeling": 0.0007
+  }
+ }
+]

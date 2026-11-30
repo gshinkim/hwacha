@@ -1,0 +1,152 @@
+{
+ "blocks": [
+  {
+   "command": "meta",
+   "name": null,
+   "properties": {
+    "title": "Two-step decay",
+    "author": "H. Sauro",
+    "description": "Demonstrates metadata-driven presets in Iridium."
+   },
+   "line": 30
+  },
+  {
+   "command": "simulate",
+   "name": "wt",
+   "properties": {
+    "timestart": 0,
+    "timeend": 20,
+    "points": 200
+   },
+   "line": 30
+  },
+  {
+   "command": "plot",
+   "name": null,
+   "properties": {
+    "source": "wt",
+    "y": [
+     "A",
+     "B",
+     "C"
+    ],
+    "title": "Wild type",
+    "xlabel": "time",
+    "ylabel": "concentration",
+    "gridy": true,
+    "series": {
+     "A": {
+      "color": "#1f77b4",
+      "line_width": 3
+     },
+     "B": {
+      "color": "#d62728",
+      "line_style": "dashed"
+     },
+     "C": {
+      "color": "#2ca02c",
+      "marker_style": "circle",
+      "marker_size": 5
+     }
+    }
+   },
+   "line": 30
+  },
+  {
+   "command": "output",
+   "name": null,
+   "properties": {
+    "source": "wt",
+    "file": "wildtype.csv",
+    "columns": [
+     "time",
+     "A",
+     "B",
+     "C"
+    ],
+    "precision": 8,
+    "notes": "Baseline run. Compare against the slow experiment."
+   },
+   "line": 30
+  },
+  {
+   "command": "simulate",
+   "name": "slow",
+   "properties": {
+    "timestart": 0,
+    "timeend": 120,
+    "steps": 600
+   },
+   "line": 30
+  },
+  {
+   "command": "plot",
+   "name": null,
+   "properties": {
+    "source": "slow",
+    "y": [
+     "B"
+    ],
+    "title": "Slow run, B only",
+    "logy": true
+   },
+   "line": 30
+  },
+  {
+   "command": "scan",
+   "name": "sweep",
+   "properties": {
+    "source": "wt",
+    "parameter": "k1",
+    "start": 0.05,
+    "end": 2,
+    "points": 25,
+    "spacing": "log",
+    "observables": [
+     "B"
+    ],
+    "measure": "peakvalue"
+   },
+   "line": 30
+  },
+  {
+   "command": "plot",
+   "name": null,
+   "properties": {
+    "source": "sweep",
+    "logx": true,
+    "y": [
+     "B"
+    ],
+    "title": "Peak B vs k1",
+    "xlabel": "k1"
+   },
+   "line": 30
+  },
+  {
+   "command": "steadystate",
+   "name": "ss",
+   "properties": {
+    "presimulate": 50,
+    "observables": [
+     "A",
+     "B",
+     "C"
+    ]
+   },
+   "line": 30
+  }
+ ],
+ "diagnostics": [
+  {
+   "severity": "warning",
+   "line": 22,
+   "message": "Comment contains @commands but does not start with '@', so it is not metadata."
+  },
+  {
+   "severity": "warning",
+   "line": 30,
+   "message": "@bifurcation is not supported; skipped."
+  }
+ ]
+}

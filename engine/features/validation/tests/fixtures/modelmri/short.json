@@ -1,0 +1,58 @@
+{
+ "model": "J1: X0 -> S1; k1*X0; J2: S1 -> ; k2*S1; k1 = 0.5; k2 = 0.2; X0 = 10; S1 = 0; const X0",
+ "payload": {
+  "data": {
+   "time": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0,
+    2.5
+   ],
+   "series": {
+    "S1": [
+     0.0,
+     2.3790644026819456,
+     4.5317315891414225,
+     6.4795451556459875,
+     8.241999780989644,
+     9.836733529818513
+    ]
+   }
+  }
+ },
+ "report": {
+  "tool": "modelmri",
+  "verdict": "inconclusive",
+  "summary": "Too few data points (need >= 12 per series) to test residuals.",
+  "findings": [
+   {
+    "severity": "info",
+    "message": "S1: only 6 finite points (< 12); residual tests skipped.",
+    "where": "S1",
+    "evidence": {
+     "n": 6
+    }
+   }
+  ],
+  "limitations": [
+   "The model is simulated as written (no re-fitting); a fail means 'this parameterisation does not explain the data', not that the structure is wrong.",
+   "Whiteness tests assume independent measurement noise; densely sampled data with correlated instrument noise or drift will fail even for a correct model.",
+   "Structural vs parameter error cannot be told apart from residuals alone: in ModelMRI's own benchmark every method, topology included, was at chance on that question.",
+   "ModelMRI's topological (persistent homology) diagnostics are not included: they did not beat these conventional diagnostics in its held-out benchmark.",
+   "Period, amplitude and phase comparisons are heuristics (FFT peak, 5-95% range, cross-correlation lag) and are reported as evidence, not tests.",
+   "Data times are taken on the model's own clock starting at its initial state (t = 0)."
+  ],
+  "scores": {},
+  "alpha": 0.05,
+  "time": [
+   0.0,
+   0.5,
+   1.0,
+   1.5,
+   2.0,
+   2.5
+  ]
+ }
+}

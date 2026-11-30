@@ -1,0 +1,23 @@
+{
+ "model": "J1: X0 -> S1; k1*X0; J2: S1 -> ; k2*S1; k1 = 0.5; k2 = 0.2; X0 = 10; S1 = 0; const X0",
+ "payload": {
+  "data": {
+   "time": [],
+   "series": {}
+  }
+ },
+ "report": {
+  "tool": "modelmri",
+  "verdict": "error",
+  "summary": "No data: expected {data: {time: [...], series: {id: [...]}}}.",
+  "findings": [],
+  "limitations": [
+   "The model is simulated as written (no re-fitting); a fail means 'this parameterisation does not explain the data', not that the structure is wrong.",
+   "Whiteness tests assume independent measurement noise; densely sampled data with correlated instrument noise or drift will fail even for a correct model.",
+   "Structural vs parameter error cannot be told apart from residuals alone: in ModelMRI's own benchmark every method, topology included, was at chance on that question.",
+   "ModelMRI's topological (persistent homology) diagnostics are not included: they did not beat these conventional diagnostics in its held-out benchmark.",
+   "Period, amplitude and phase comparisons are heuristics (FFT peak, 5-95% range, cross-correlation lag) and are reported as evidence, not tests.",
+   "Data times are taken on the model's own clock starting at its initial state (t = 0)."
+  ]
+ }
+}

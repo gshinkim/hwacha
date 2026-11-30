@@ -1,0 +1,57 @@
+{
+ "model": "A = 20; B = 30; k = 0.3; compartment c = 2; S in c; S = 4; J: S -> ; k*S; T := A + B; P := A*k",
+ "payload": {
+  "assertions": [
+   {
+    "id": "n",
+    "expr": "A*k == 6"
+   },
+   {
+    "id": "u",
+    "expr": "Z == 1"
+   }
+  ]
+ },
+ "report": {
+  "tool": "bioreceipt",
+  "limitations": [
+   "Linear fragment only: nonlinear rules and assertions are listed as not analysed, never approximated.",
+   "No dynamics: rate rules, reactions, events and delays are not encoded; a model can be dynamically impossible and still pass.",
+   "Floating-point LP (HiGHS) with tolerance ~1e-9, not exact rational arithmetic as in the original BioReceipt.",
+   "One deletion-minimal core is reported; other, alternative cores may exist (no MUS enumeration).",
+   "A core says these assertions cannot all hold; it does not say which one is wrong.",
+   "Conservation laws and unit consistency from the original tool are not ported."
+  ],
+  "verdict": "pass",
+  "findings": [
+   {
+    "severity": "warning",
+    "message": "Assertion n 'A*k == 6' rejected: product of variables",
+    "where": "n",
+    "evidence": {}
+   },
+   {
+    "severity": "warning",
+    "where": "u",
+    "evidence": {
+     "unknown": [
+      "Z"
+     ]
+    },
+    "message": "Assertion u 'Z == 1' rejected: unknown symbol(s) Z"
+   },
+   {
+    "severity": "info",
+    "message": "Not analysed: rule:P (product of variables)",
+    "where": null,
+    "evidence": {}
+   }
+  ],
+  "counts": {
+   "model": 6,
+   "user": 0,
+   "notAnalysed": 1
+  },
+  "summary": "6 linear assertions (0 user-supplied) are jointly satisfiable."
+ }
+}

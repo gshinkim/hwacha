@@ -1,0 +1,9 @@
+[package]
+name = "hwacha-bifurcation"
+version = "0.1.0"
+edition = "2021"
+description = "Hwacha bifurcation analysis: bifurcata over a private RoadRunner model"
+
+[dependencies]
+hwacha-engine = { path = "../.." }
+bifurcata = { git = "https://github.com/sys-bio/bifurcata-rs", rev = "b9bcbb26839b1aec9516f3b3d220efa7a54ed8d0", default-features = false }

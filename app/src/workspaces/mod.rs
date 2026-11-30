@@ -1,0 +1,161 @@
+//! Workspaces: wide tabs beside the Model tab (Pathway, Calibrate, Validate, ...).
+//!
+//! Adding one takes two lines outside your own file:
+//! 1. `app/src/workspaces/<name>.rs` with a type implementing [`Workspace`], plus
+//!    `mod <name>;` and one `Box::new(..)` line in [`registered`] below.
+//! 2. If it calls a feature crate: one dependency line in `app/Cargo.toml` and one
+//!    `<crate>::handlers()` line in `app/src/registry.rs::build()`.
+//!
+//! [`AppCtx`] is all a workspace sees of the app: the model text, model proposals (shown to the
+//! user as a diff to apply, never applied silently), background engine jobs, the theme,
+//! toasts, and [`plot`] for charts that match the Results plot.
+//!
+//! ```no_run
+//! use hwacha::workspaces::{AppCtx, Job, Series, Workspace, plot};
+//! use hwacha_engine::serde_json::json;
+//!
+//! #[derive(Default)]
+//! struct Decay { job: Option<Job>, points: Vec<[f64; 2]> }
+//!
+//! impl Workspace for Decay {
+//!     fn name(&self) -> &'static str { "decay" }
+//!     fn tab_label(&self) -> &str { "Decay" }
+//!     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
+//!         if ui.button("Run").clicked() {
+//!             self.job = Some(ctx.spawn("model.info", json!({})));   // engine call on a thread
+//!         }
+//!         if let Some(job) = &mut self.job {
+//!             for p in job.progress.try_iter() { ui.label(p.to_string()); }
+//!             if ui.button("Stop").clicked() { job.cancel(); }
+//!             match job.take() {
+//!                 Some(Ok(v)) => { ctx.toast(format!("Done: {v}")); self.job = None; }
+//!                 Some(Err(e)) => { ctx.error(e); self.job = None; }   // engine text, verbatim
+//!                 None => { ui.spinner(); }
+//!             }
+//!         }
+//!         if ui.button("Add a comment").clicked() {
+//!             let text = format!("{}\n// reviewed\n", ctx.antimony());
+//!             ctx.propose_model("Add a review comment", text);        // user sees a diff first
+//!         }
+//!         plot(ui, "decay_plot", "time", "S1", &[Series::line("S1", self.points.clone())]);
+//!     }
+//! }
+//! ```
+#[cfg(feature = "assistant")]
+mod ai;
+mod bifurcation;
+mod calibration;
+mod pathway;
+mod validation;
+use crate::jobs::Runner;
+pub use crate::jobs::Job;
+use elegance::{BadgeTone, Theme, Toast};
+use hwacha_engine::serde_json::Value;
+
+/// One wide tab beside the Model tab.
+pub trait Workspace {
+    /// Stable id (persisted layout, tests). Lowercase, no spaces.
+    fn name(&self) -> &'static str;
+    /// Text on the tab.
+    fn tab_label(&self) -> &str;
+    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx);
+}
+
+/// Every workspace the app shows, in tab order. One line per workspace.
+pub fn registered() -> Vec<Box<dyn Workspace>> {
+    vec![
+        #[cfg(feature = "assistant")]
+        Box::new(ai::Assistant::default()),
+        Box::new(bifurcation::Bifurcation::default()),
+        Box::new(calibration::Calibrate::default()),
+        Box::new(validation::Validate::default()),
+        Box::new(pathway::Pathway::default()),
+    ]
+}
+
+/// A model text a workspace wants to put in the editor; the user applies or discards it.
+#[derive(Clone, Debug)]
+pub struct Proposal { pub title: String, pub text: String }
+
+/// The app, as a workspace sees it.
+pub struct AppCtx<'a> {
+    pub(crate) antimony: &'a str,
+    pub(crate) theme: &'a Theme,
+    pub(crate) proposal: &'a mut Option<Proposal>,
+    pub(crate) runner: &'a Runner,
+}
+
+impl AppCtx<'_> {
+    /// The current Antimony text in the editor.
+    pub fn antimony(&self) -> &str { self.antimony }
+    /// Offer `text` as the new model. Shown as a diff; replaces any earlier pending proposal.
+    pub fn propose_model(&mut self, title: impl Into<String>, text: impl Into<String>) {
+        *self.proposal = Some(Proposal { title: title.into(), text: text.into() });
+    }
+    /// Run registry feature `name` on a worker thread with the current model loaded.
+    pub fn spawn(&self, name: &str, payload: Value) -> Job<Value> { self.runner.call(self.antimony, name, payload) }
+    pub fn theme(&self) -> &Theme { self.theme }
+    pub fn toast(&self, text: impl Into<String>) { Toast::new(text).tone(BadgeTone::Ok).show(&self.runner.egui) }
+    /// An error toast that stays until dismissed; pass engine errors unchanged.
+    pub fn error(&self, text: impl Into<String>) {
+        Toast::new("Error").tone(BadgeTone::Danger).description(text).persistent().show(&self.runner.egui)
+    }
+}
+
+/// One plotted series for [`plot`].
+#[derive(Clone, Debug)]
+pub struct Series {
+    pub name: String, pub points: Vec<[f64; 2]>, pub markers: bool,
+    /// palette slot (None = position in the list); 0 solid, 1 dashed, 2 dotted
+    pub color: Option<usize>, pub dash: u8,
+}
+
+impl Series {
+    pub fn line(name: impl Into<String>, points: Vec<[f64; 2]>) -> Series { Series { name: name.into(), points, markers: false, color: None, dash: 0 } }
+    /// Points only, no line (measured data).
+    pub fn markers(name: impl Into<String>, points: Vec<[f64; 2]>) -> Series { Series { markers: true, ..Series::line(name, points) } }
+    /// Fixed colour slot and dash style, to group related curves (e.g. one colour per scan value).
+    pub fn styled(mut self, color: usize, dash: u8) -> Series { (self.color, self.dash) = (Some(color), dash); self }
+}
+
+/// Categorical series colours (Okabe-Ito first), readable on both elegance palettes; repeats after 12.
+pub fn series_color(i: usize, dark: bool) -> egui::Color32 {
+    const DARK: [u32; 12] = [0x56B4E9, 0xE69F00, 0x009E73, 0xF0E442, 0xCC79A7, 0xD55E00, 0x7FA6FF, 0xBBBBBB, 0x9EDC6B, 0xFF8FA3, 0x4FD1C5, 0xC9A2FF];
+    const LIGHT: [u32; 12] = [0x0072B2, 0xD55E00, 0x009E73, 0xB8860B, 0xCC79A7, 0x8B4513, 0x4B5FC8, 0x555555, 0x4D8B1F, 0xC2185B, 0x00838F, 0x6A3FB5];
+    let c = if dark { DARK } else { LIGHT }[i % 12];
+    egui::Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
+/// A line chart with legend (click an entry to hide it), drag to pan, scroll/pinch to zoom,
+/// double-click to reset, and a hover readout of the nearest point.
+pub fn plot(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series]) -> egui_plot::PlotResponse<()> {
+    let dark = ui.visuals().dark_mode;
+    egui_plot::Plot::new(id)
+        .legend(egui_plot::Legend::default().position(egui_plot::Corner::RightTop).text_style(egui::TextStyle::Small))
+        .x_axis_label(x_label)
+        .y_axis_label(y_label)
+        .label_formatter(|h| match h {
+            egui_plot::HoverPosition::NearDataPoint { plot_name, position, .. } =>
+                Some(format!("{plot_name}\nx = {}\ny = {}", num(position.x), num(position.y))),
+            _ => None,
+        })
+        .show(ui, |p| {
+            for (i, s) in series.iter().enumerate() {
+                let c = series_color(s.color.unwrap_or(i), dark);
+                let pts: egui_plot::PlotPoints = s.points.clone().into();
+                if s.markers {
+                    p.add(egui_plot::Points::new(s.name.clone(), pts).color(c).radius(2.5));
+                } else {
+                    let style = [egui_plot::LineStyle::Solid, egui_plot::LineStyle::dashed_dense(), egui_plot::LineStyle::dotted_dense()][s.dash as usize % 3];
+                    p.add(egui_plot::Line::new(s.name.clone(), pts).color(c).width(1.5).style(style));
+                }
+            }
+        })
+}
+
+/// Compact number text for readouts and tables: 6 significant digits.
+pub fn num(v: f64) -> String {
+    if !v.is_finite() { return v.to_string(); }
+    let a = v.abs();
+    if a != 0.0 && !(1e-4..1e6).contains(&a) { format!("{v:.5e}") } else { format!("{}", (v * 1e6).round() / 1e6) }
+}

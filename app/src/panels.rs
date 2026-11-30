@@ -1,0 +1,452 @@
+//! Task panel (left), Model tab (editor + sliders) and the Results tabs.
+use crate::app::{Action, ModelStatus, NumField, State, Task, ago, range_for, save_file};
+use crate::sim::{self, Outcome};
+use crate::workspaces::{self, Series, num};
+use egui::RichText;
+use elegance::{
+    Accent, Button, Callout, CalloutTone, Checkbox, CollapsingSection, ProgressBar, ResponseCommitExt, SegmentedControl,
+    Select, Slider, TextInput, Theme, glyphs,
+};
+use hwacha_engine::NamedMatrix;
+use std::collections::HashMap;
+
+/// A number box: on Enter / focus loss the text is checked; a bad value is refused with a reason
+/// and the previous value kept (§7.1). Returns true when `value` changed.
+/// A `label` starting with `#` names the box for screen readers without drawing it.
+fn num_field(ui: &mut egui::Ui, fields: &mut HashMap<String, NumField>, key: &str, label: &str, width: f32, value: &mut f64, int: bool,
+             check: impl Fn(f64) -> Result<(), String>) -> bool {
+    let f = fields.entry(key.to_string()).or_default();
+    let mut changed = false;
+    ui.vertical(|ui| {
+        ui.set_width(width);
+        let id = egui::Id::unique(("num", key));
+        let focused = ui.memory(|m| m.has_focus(id.with("elegance_text_input")) || m.has_focus(id));
+        if !focused && f.synced != Some(*value) { f.text = num(*value); f.synced = Some(*value); }
+        let r = match label.strip_prefix('#') {
+            Some(name) => ui.add(TextInput::new(&mut f.text).desired_width(width).id_salt(id)).accessible_name(name),
+            None => ui.add(TextInput::new(&mut f.text).label(label).desired_width(width).id_salt(id)),
+        };
+        if r.lost_focus() {
+            let old = num(*value);
+            let t = f.text.trim();
+            let parsed: Result<f64, String> = t.parse::<f64>().map_err(|_| "Not a number (digits only, e.g. 1000 or 1e3)".to_string())
+                .and_then(|v| if int && v.fract() != 0.0 { Err(format!("Must be a whole number; kept {old}")) } else { Ok(v) })
+                .and_then(|v| check(v).map(|_| v).map_err(|e| format!("{e}; kept {old}")));
+            match parsed {
+                Ok(v) => { f.msg = None; if v != *value { *value = v; changed = true; } f.synced = Some(*value); f.text = num(v); }
+                Err(e) => { f.msg = Some(e); f.text = old; }
+            }
+        }
+        if let Some(m) = &f.msg { ui.label(RichText::new(m).small().color(Theme::current(ui.ctx()).palette.danger)); }
+    });
+    changed
+}
+
+fn section(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(6.0);
+    ui.label(RichText::new(text).strong().size(12.0).color(Theme::current(ui.ctx()).palette.text_muted));
+}
+
+impl State {
+    pub(crate) fn task_panel(&mut self, ui: &mut egui::Ui) {
+        let pal = Theme::current(ui.ctx()).palette;
+        let tasks = [Task::TimeCourse, Task::Steady, Task::Scan, Task::History];
+        let mut i = tasks.iter().position(|t| *t == self.task).unwrap();
+        ui.add(SegmentedControl::new(&mut i, ["Time Course", "Steady", "Scan", "History"]).id_salt("task"));
+        self.task = tasks[i];
+        ui.add_space(6.0);
+        if self.task != Task::History {
+            if self.run.is_some() {
+                if crate::jobs::stop_clicked(&ui.add(Button::icon_text(glyphs::STOP, "Stop").accent(Accent::Red).full_width()).on_hover_text("Cancel the run (⌘.)")) { self.push(Action::Stop); }
+                if let Some((d, t)) = self.progress { ui.add(ProgressBar::new(d as f32 / t as f32).text(format!("{d} of {t}"))); }
+            } else {
+                let label = match self.task { Task::TimeCourse => "Simulate", Task::Steady => "Compute", _ => "Run Scan" };
+                if ui.add(Button::icon_text(glyphs::PLAY, label).full_width()).on_hover_text("Run (⌘↵)").clicked() { self.push(Action::Run); }
+            }
+        }
+        if let Some(e) = &self.run_error { ui.label(RichText::new(e).small().color(pal.danger)); }
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.task {
+            Task::TimeCourse => { self.time_fields(ui, "tc"); self.y_axis(ui, true); }
+            Task::Steady => {
+                section(ui, "Steady state");
+                ui.label(RichText::new("Finds the steady state from the model's starting values (with slider values applied), then the eigenvalues, Jacobian and control coefficients.").color(pal.text_muted));
+            }
+            Task::Scan => self.scan_panel(ui),
+            Task::History => self.history_panel(ui),
+        });
+    }
+
+    fn time_fields(&mut self, ui: &mut egui::Ui, key: &str) {
+        let Some(p) = &mut self.project else { return };
+        let tc = &mut p.time_course;
+        if key == "tc" { section(ui, "Simulation"); }
+        let w = ((ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0).floor();
+        let (start, end) = (tc.start, tc.end);
+        ui.horizontal_top(|ui| {
+            num_field(ui, &mut self.fields, &format!("{key}.start"), "Start Time", w, &mut tc.start, false, |v| {
+                if !(0.0..=1e7).contains(&v) { Err("Must be between 0 and 10,000,000".into()) } else if v >= end { Err(format!("Must be below End Time ({})", num(end))) } else { Ok(()) }
+            });
+            num_field(ui, &mut self.fields, &format!("{key}.end"), "End Time", w, &mut tc.end, false, |v| {
+                if !(0.0..=1e7).contains(&v) { Err("Must be between 0 and 10,000,000".into()) } else if v <= start { Err(format!("Must be above Start Time ({})", num(start))) } else { Ok(()) }
+            });
+            let mut pts = tc.points as f64;
+            if num_field(ui, &mut self.fields, &format!("{key}.points"), "Points", w, &mut pts, true, |v| {
+                if v < 2.0 { Err("Must be at least 2".into()) } else if v > 1e7 { Err("Must be at most 10,000,000".into()) } else { Ok(()) }
+            }) { tc.points = pts as usize; }
+        });
+        if key != "tc" { return; }
+        ui.add(Checkbox::new(&mut tc.reset, "Always reset initial conditions"));
+        ui.add(Checkbox::new(&mut tc.stochastic, "Stochastic (Gillespie)"));
+        if tc.stochastic {
+            if !tc.reset { ui.label(RichText::new("Stochastic runs need Always reset initial conditions.").small().color(Theme::current(ui.ctx()).palette.warning)); }
+            ui.horizontal_top(|ui| {
+                let w = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
+                let mut seed = tc.seed as f64;
+                if num_field(ui, &mut self.fields, "tc.seed", "Seed", w, &mut seed, true, |v| if v < 0.0 { Err("Must be 0 or more".into()) } else { Ok(()) }) { tc.seed = seed as u64; }
+                let mut n = tc.replicates as f64;
+                if num_field(ui, &mut self.fields, "tc.reps", "Replicates (mean ± sd)", w, &mut n, true, |v| if !(1.0..=1000.0).contains(&v) { Err("Must be from 1 to 1000".into()) } else { Ok(()) }) { tc.replicates = n as usize; }
+            });
+        }
+    }
+
+    /// X Axis (time course only) and the grouped Y Axis list (§7.1).
+    fn y_axis(&mut self, ui: &mut egui::Ui, x_axis: bool) {
+        let Some(info) = &self.info else {
+            if let ModelStatus::Error(_) = self.status { ui.label(RichText::new("Fix the model error to choose variables.").color(Theme::current(ui.ctx()).palette.text_muted)); }
+            return;
+        };
+        let groups = sim::variable_groups(info);
+        let default = groups[0].1.clone();
+        let p = self.project.as_mut().unwrap();
+        if x_axis {
+            let mut opts = vec![("time".to_string(), "time".to_string())];
+            opts.extend(groups.iter().take(2).flat_map(|g| g.1.iter().map(|v| (v.clone(), v.clone()))));
+            ui.add(Select::new("xaxis", &mut p.x_axis).options(opts).label("X Axis").width(ui.available_width()));
+        }
+        section(ui, "Y Axis");
+        let mut names = vec![(0usize, "All".to_string())];
+        names.extend(groups.iter().enumerate().filter(|g| !g.1.1.is_empty()).map(|(i, g)| (i + 1, g.0.to_string())));
+        ui.add(Select::new("show", &mut self.var_group).options(names).label("Show").width(ui.available_width()));
+        ui.add(TextInput::new(&mut self.var_filter).hint("Variable Name").desired_width(ui.available_width()).id_salt("varfilter")).accessible_name("Filter variables");
+        let f = self.var_filter.to_lowercase();
+        let shown: Vec<(usize, Vec<String>)> = groups.iter().enumerate()
+            .filter(|(i, _)| self.var_group == 0 || self.var_group == i + 1)
+            .map(|(i, g)| (i, g.1.iter().filter(|v| v.to_lowercase().contains(&f)).cloned().collect::<Vec<_>>()))
+            .filter(|g| !g.1.is_empty()).collect();
+        if p.selection.is_empty() { p.selection = default; }
+        ui.horizontal(|ui| {
+            if ui.add(Button::new("Select All").outline()).clicked() {
+                for v in shown.iter().flat_map(|g| &g.1) { if !p.selection.contains(v) { p.selection.push(v.clone()); } }
+            }
+            if ui.add(Button::new("Unselect All").outline()).clicked() {
+                p.selection.retain(|s| !shown.iter().any(|g| g.1.contains(s)));
+            }
+        });
+        for (gi, vars) in &shown {
+            let n_on = vars.iter().filter(|v| p.selection.contains(v)).count();
+            let mut all = n_on == vars.len();
+            if ui.add(Checkbox::new(&mut all, RichText::new(groups[*gi].0).strong()).indeterminate(n_on > 0 && n_on < vars.len())).changed() {
+                p.selection.retain(|s| !vars.contains(s));
+                if all { p.selection.extend(vars.iter().cloned()); }
+            }
+            ui.indent(*gi, |ui| {
+                for v in vars {
+                    let mut on = p.selection.contains(v);
+                    if ui.add(Checkbox::new(&mut on, v)).changed() {
+                        if on { p.selection.push(v.clone()); } else { p.selection.retain(|s| s != v); }
+                    }
+                }
+            });
+        }
+        // empty means "default (floating species)": a blank marker keeps Unselect All honest
+        if p.selection.is_empty() { p.selection.push(String::new()); }
+    }
+
+    fn scan_panel(&mut self, ui: &mut egui::Ui) {
+        let set = self.info.as_ref().map(sim::settable).unwrap_or_default();
+        {
+            let Some(p) = &mut self.project else { return };
+            section(ui, "Simulation");
+            let mut mode = p.scan.steady as usize;
+            ui.add(SegmentedControl::new(&mut mode, ["Time Course", "Steady State"]).fill().id_salt("scanmode"));
+            p.scan.steady = mode == 1;
+        }
+        if !self.project.as_ref().unwrap().scan.steady { self.time_fields(ui, "scan"); }
+        let p = self.project.as_mut().unwrap();
+        let s = &mut p.scan;
+        if set.is_empty() { ui.label("The model has nothing to vary."); } else {
+            ui.add(Select::new("scanparam", &mut s.parameter).options(set.iter().map(|(n, l, _)| (n.clone(), l.clone()))).label("Varying Parameter").width(ui.available_width()));
+        }
+        ui.add(Checkbox::new(&mut s.use_list, "Use number list"));
+        if s.use_list {
+            ui.add(TextInput::new(&mut s.list).label("Numbers (separate by spaces)").desired_width(ui.available_width()).id_salt("scanlist"));
+        } else {
+            let w = ((ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0).floor();
+            let (lo, hi, log) = (s.min, s.max, s.log);
+            ui.horizontal_top(|ui| {
+                num_field(ui, &mut self.fields, "scan.min", "Min", w, &mut s.min, false, |v| {
+                    if v >= hi { Err(format!("Min must be below Max ({})", num(hi))) } else if log && v <= 0.0 { Err("Min must be above 0 on a log scale".into()) } else { Ok(()) }
+                });
+                num_field(ui, &mut self.fields, "scan.max", "Max", w, &mut s.max, false, |v| if v <= lo { Err(format!("Max must be above Min ({})", num(lo))) } else { Ok(()) });
+                let mut n = s.count as f64;
+                if num_field(ui, &mut self.fields, "scan.count", "Values", w, &mut n, true, |v| if !(2.0..=1000.0).contains(&v) { Err("Use a whole number, 2 to 1000 values".into()) } else { Ok(()) }) { s.count = n as usize; }
+            });
+            ui.add(Checkbox::new(&mut s.log, "Use logarithmic distribution"));
+        }
+        self.y_axis(ui, false);
+    }
+
+    fn history_panel(&mut self, ui: &mut egui::Ui) {
+        let pal = Theme::current(ui.ctx()).palette;
+        let Some(p) = &self.project else { return };
+        if p.history.is_empty() { ui.label(RichText::new("Runs appear here. Click one to bring back its result and model text.").color(pal.text_muted)); }
+        let mut pick = None;
+        for (i, h) in p.history.iter().enumerate() {
+            let r = ui.add(egui::Button::new(RichText::new(format!("{}\n{} · {}", p.name, h.kind, ago(h.when)))).frame(false).wrap())
+                .on_hover_text("Restore this result and its model text (⌘Z undoes the text)");
+            if r.clicked() { pick = Some(i); }
+            ui.separator();
+        }
+        if let Some(i) = pick { self.push(Action::Restore(i)); }
+    }
+
+    pub(crate) fn model_tab(&mut self, ui: &mut egui::Ui) {
+        let pal = Theme::current(ui.ctx()).palette;
+        if !self.settings.hide_sliders {
+            egui::Panel::bottom("sliders").resizable(true).default_size(190.0).min_size(80.0)
+                .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 4)))
+                .show(ui, |ui| self.sliders(ui));
+        }
+        let err = if let ModelStatus::Error(e) = &self.status { Some(e.clone()) } else { None };
+        if let Some(e) = &err {
+            let line = sim::error_line(e);
+            let title = match line { Some(l) => format!("Model error on line {l}"), None => "Model error".into() };
+            Callout::new(CalloutTone::Danger).title(title).body(RichText::new(e).monospace().size(12.0)).multiline().tinted().show(ui, |_| {});
+        }
+        let line = err.as_deref().and_then(sim::error_line);
+        egui::Frame::NONE.fill(pal.input_bg).corner_radius(4.0).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
+            if self.editor.ui(ui, line, 13.0) { self.model_changed(0.4); }
+        });
+    }
+
+    fn sliders(&mut self, ui: &mut egui::Ui) {
+        let pal = Theme::current(ui.ctx()).palette;
+        let (mut rerun, mut reload) = (false, false);
+        let scanned = match &self.outcome { Some(Outcome::Scan { .. }) => self.project.as_ref().map(|p| p.scan.parameter.clone()), _ => None };
+        let addable: Vec<(String, String, f64)> = self.info.as_ref().map(sim::settable).unwrap_or_default().into_iter()
+            .filter(|(n, _, _)| !self.project.as_ref().unwrap().sliders.iter().any(|s| &s.name == n)).collect();
+        let ok = !matches!(self.status, ModelStatus::Error(_));
+        let Some(p) = &mut self.project else { return };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Sliders").strong().size(12.0).color(pal.text_muted));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add(Button::icon(glyphs::REFRESH, "Reset every slider to its model value").outline())
+                    .on_hover_text("Reset every slider to its model value").clicked() {
+                    for s in &mut p.sliders { s.value = s.model_value; }
+                    rerun = true;
+                }
+                if ui.add(Button::new("Copy Slider Values to Model").outline())
+                    .on_hover_text("Append the moved sliders to the model as a commented parameter set").clicked() {
+                    let moved: Vec<String> = p.sliders.iter().filter(|s| s.value != s.model_value).map(|s| format!("// {} = {}", s.label, num(s.value))).collect();
+                    if moved.is_empty() {
+                        elegance::Toast::new("Sliders unchanged").show(ui.ctx());
+                    } else {
+                        let mut t = self.editor.text.trim_end().to_string();
+                        t.push_str(&format!("\n\n// Parameter Set: Unnamed\n{}\n", moved.join("\n")));
+                        self.editor.replace(t);
+                        reload = true;
+                    }
+                }
+                ui.add(TextInput::new(&mut self.slider_filter).hint("Filter parameters…").desired_width(ui.available_width()).id_salt("sfilter")).accessible_name("Filter sliders");
+            });
+        });
+        if p.sliders.is_empty() { ui.label(RichText::new("Parameters and boundary species get a slider when the model loads.").color(pal.text_muted)); }
+        else if !ok { ui.label(RichText::new("Sliders of the last model that loaded; fix the model error to use them.").color(pal.text_muted)); }
+        let f = self.slider_filter.to_lowercase();
+        let mut remove = None;
+        // right of each slider: three 64 px number boxes and two 30 px icon buttons
+        let sp = ui.spacing().item_spacing.x;
+        let fixed = 3.0 * (64.0 + sp) + 2.0 * (30.0 + sp);
+        egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("slider_scroll").show(ui, |ui| {
+            if !p.sliders.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.add_space(ui.available_width() - fixed - ui.spacing().item_spacing.x);
+                    for h in ["Value", "Min", "Max"] { ui.add_sized([64.0, 14.0], egui::Label::new(RichText::new(h).small().color(pal.text_faint))); }
+                });
+            }
+            for (i, s) in p.sliders.iter_mut().enumerate() {
+                if !s.label.to_lowercase().contains(&f) { continue; }
+                let enabled = ok && scanned.as_deref() != Some(&s.name);
+                let name_col = RichText::new(&s.label).monospace().color(if s.value != s.model_value { pal.focus } else { pal.text });
+                // a narrow pane puts the name above its slider so the slider keeps a usable length
+                let narrow = ui.available_width() < 128.0 + 120.0 + fixed;
+                if narrow { ui.add_enabled(enabled, egui::Label::new(name_col.clone()).truncate()).on_hover_text(&s.name); }
+                ui.add_enabled_ui(enabled, |ui| ui.horizontal(|ui| {
+                    if !narrow {
+                        ui.allocate_ui_with_layout(egui::vec2(120.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(egui::Label::new(name_col).truncate()).on_hover_text(&s.name);
+                        });
+                        ui.add_space(8.0);
+                    }
+                    let w = (ui.available_width() - fixed - ui.spacing().item_spacing.x).max(60.0);
+                    let r = ui.add(Slider::new(&mut s.value, s.min..=s.max).show_value(false).desired_width(w)).accessible_name(&s.label);
+                    if r.changed() { rerun = true; }
+                    if r.committed() && (s.value <= s.min || s.value >= s.max) && s.value != 0.0 { (s.min, s.max) = range_for(s.value); }
+                    let (lo, hi) = (s.min, s.max);
+                    if num_field(ui, &mut self.fields, &format!("sv.{}", s.name), &format!("#{} value", s.label), 64.0, &mut s.value, false, |_| Ok(())) {
+                        if s.value < s.min || s.value > s.max { (s.min, s.max) = range_for(s.value); }
+                        rerun = true;
+                    }
+                    num_field(ui, &mut self.fields, &format!("smin.{}", s.name), &format!("#{} minimum", s.label), 64.0, &mut s.min, false, |v| if v >= hi { Err(format!("Must be below max ({})", num(hi))) } else { Ok(()) });
+                    num_field(ui, &mut self.fields, &format!("smax.{}", s.name), &format!("#{} maximum", s.label), 64.0, &mut s.max, false, |v| if v <= lo { Err(format!("Must be above min ({})", num(lo))) } else { Ok(()) });
+                    if ui.add(Button::icon(glyphs::REFRESH, format!("Reset {} to model value", s.label)).outline())
+                        .on_hover_text(format!("Reset {} to model value ({})", s.label, num(s.model_value))).clicked() { s.value = s.model_value; rerun = true; }
+                    // parameters and boundary species always have a slider; added ones can go
+                    if s.label.ends_with(" (initial)") && ui.add(Button::icon(glyphs::X, format!("Remove {} slider", s.label)).outline())
+                        .on_hover_text(format!("Remove {} slider", s.label)).clicked() { remove = Some(i); }
+                }));
+            }
+            if !addable.is_empty() {
+                ui.horizontal(|ui| {
+                    if !addable.iter().any(|a| a.0 == self.add_slider) { self.add_slider = addable[0].0.clone(); }
+                    ui.label(RichText::new("Add a slider for").color(pal.text_muted));
+                    ui.add(Select::new("addslider", &mut self.add_slider).options(addable.iter().map(|(n, l, _)| (n.clone(), l.clone()))).width(180.0))
+                        .accessible_name("Value to add a slider for");
+                    if ui.add(Button::icon(glyphs::PLUS, "Add slider").outline()).on_hover_text("Add the slider").clicked() {
+                        if let Some((n, l, v)) = addable.iter().find(|a| a.0 == self.add_slider) {
+                            let (lo, hi) = range_for(*v);
+                            p.sliders.push(crate::project::SliderState { name: n.clone(), label: l.clone(), value: *v, min: lo, max: hi, model_value: *v });
+                        }
+                    }
+                });
+            }
+        });
+        if let Some(i) = remove { let s = p.sliders.remove(i); if s.value != s.model_value { rerun = true; } }
+        if reload { self.model_changed(0.0); }
+        if rerun { self.start(Task::TimeCourse); }
+    }
+
+    /// (x label, series) of the current outcome, as the Plotting tab draws it.
+    pub(crate) fn series(&self) -> (String, Vec<Series>) {
+        let Some(t) = self.outcome.as_ref().and_then(Outcome::table) else { return (String::new(), vec![]) };
+        let x_name = self.project.as_ref().map(|p| p.x_axis.clone()).unwrap_or_default();
+        let x = match &self.outcome { Some(Outcome::TimeCourse(_)) => t.columns.iter().position(|c| *c == x_name).unwrap_or(0), _ => 0 };
+        let xs: Vec<f64> = t.column(x).collect();
+        let per = match &self.outcome { Some(Outcome::Scan { per_value, .. }) => *per_value, _ => 0 };
+        let s = t.columns.iter().enumerate().filter(|(i, _)| *i != x).map(|(i, c)| {
+            let pts = xs.iter().zip(t.column(i)).filter(|(a, b)| a.is_finite() && b.is_finite()).map(|(a, b)| [*a, b]).collect();
+            if per == 0 { return Series::line(c.clone(), pts); }
+            // time-course scan: one colour per scan value, one dash style per variable; legend reads "[k1=0.1] S1"
+            let name = c.rsplit_once(" [").map_or(c.clone(), |(v, k)| format!("[{k} {v}"));
+            Series::line(name, pts).styled((i - 1) / per, ((i - 1) % per) as u8)
+        }).collect();
+        (t.columns[x].clone(), s)
+    }
+
+    fn empty(ui: &mut egui::Ui, text: &str) {
+        let pal = Theme::current(ui.ctx()).palette;
+        ui.centered_and_justified(|ui| ui.label(RichText::new(text).color(pal.text_muted)));
+    }
+
+    fn results_header(&mut self, ui: &mut egui::Ui) {
+        if let Some((d, t)) = self.progress { ui.add(ProgressBar::new(d as f32 / t as f32).text(format!("Scan {d} of {t}"))); }
+        if let Some(e) = &self.run_error {
+            Callout::new(CalloutTone::Danger).title("Run failed").body(RichText::new(e).monospace().size(12.0)).multiline().tinted().show(ui, |_| {});
+        }
+    }
+
+    pub(crate) fn plot_tab(&mut self, ui: &mut egui::Ui) {
+        self.results_header(ui);
+        let (x, series) = self.series();
+        if series.is_empty() { return Self::empty(ui, "No plot yet. Press Simulate (⌘↵)."); }
+        ui.horizontal(|ui| {
+            if ui.add(Button::icon_text(glyphs::FILE_IMAGE, "Export PNG").outline()).clicked() { self.push(Action::ExportPng); }
+            if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Export CSV").outline()).clicked() { self.push(Action::ExportCsv); }
+            let pal = Theme::current(ui.ctx()).palette;
+            ui.add(egui::Label::new(RichText::new("Click a legend entry to hide it. Drag to pan, scroll to zoom, double-click to fit.").small().color(pal.text_faint)).truncate());
+        });
+        let kind = self.outcome.as_ref().map(Outcome::kind).unwrap_or("");
+        let y = if kind.starts_with("Steady") { "steady-state value" } else { "value" };
+        let r = workspaces::plot(ui, "results_plot", &x, y, &series);
+        self.plot_rect = r.response.rect;
+    }
+
+    /// The 3D results tab: the plotted series drawn in depth, one lane per curve.
+    pub(crate) fn plot3d_tab(&mut self, ui: &mut egui::Ui) {
+        self.results_header(ui);
+        let (x, series) = self.series();
+        if series.is_empty() { return Self::empty(ui, "No plot yet. Press Simulate (⌘↵)."); }
+        let z = if matches!(self.outcome, Some(Outcome::Scan { steady: true, .. })) { "steady-state value" } else { "value" };
+        if let Some(r) = crate::plot3d::tab(ui, crate::plot3d::Source::Lines { x: &x, z, series: &series }) { self.plot_rect = r.rect; if r.export { self.push(Action::ExportPng); } }
+    }
+
+    pub(crate) fn text_tab(&mut self, ui: &mut egui::Ui) {
+        self.results_header(ui);
+        let Some(t) = self.outcome.as_ref().and_then(Outcome::table).cloned() else { return Self::empty(ui, "No results yet. Press Simulate (⌘↵).") };
+        ui.horizontal(|ui| {
+            if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Download CSV").outline()).clicked() { self.push(Action::ExportCsv); }
+            ui.label(RichText::new(format!("{} rows × {} columns", t.rows.len(), t.columns.len())).small().color(Theme::current(ui.ctx()).palette.text_muted));
+        });
+        let pal = Theme::current(ui.ctx()).palette;
+        let w = 104.0;
+        egui::ScrollArea::horizontal().id_salt("text_h").show(ui, |ui| {
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| for c in &t.columns { ui.add_sized([w, 18.0], egui::Label::new(RichText::new(c).strong().monospace()).truncate()); });
+                let h = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0;
+                egui::ScrollArea::vertical().id_salt("text_v").auto_shrink([false, false]).show_rows(ui, h, t.rows.len(), |ui, range| {
+                    for r in &t.rows[range] {
+                        ui.horizontal(|ui| for v in r {
+                            ui.add_sized([w, h], egui::Label::new(RichText::new(num(*v)).monospace().color(pal.text)));
+                        });
+                    }
+                });
+            });
+        });
+    }
+
+    pub(crate) fn steady_tab(&mut self, ui: &mut egui::Ui) {
+        if self.run.as_ref().is_some_and(|r| r.1 == Task::Steady) { ui.spinner(); }
+        if let Some(e) = &self.run_error { Callout::new(CalloutTone::Danger).title("Run failed").body(RichText::new(e).monospace().size(12.0)).multiline().tinted().show(ui, |_| {}); }
+        let Some(ss) = self.steady.clone() else { return Self::empty(ui, "No steady state yet. Open Steady and press Compute (⌘↵).") };
+        if let Some(r) = crate::plot3d::tab(ui, crate::plot3d::Source::Steady(&ss)) { self.plot_rect = r.rect; if r.export { self.push(Action::ExportPng); } return; }
+        let pal = Theme::current(ui.ctx()).palette;
+        ui.horizontal(|ui| {
+            let mut d = self.decimals as u32;
+            ui.add(Slider::new(&mut d, 0..=12).label("Decimal Places").desired_width(160.0));
+            self.decimals = d as usize;
+            let bad = !(ss.value.abs() < 1e-6);
+            ui.label(RichText::new(format!("Residual: {:.3e}", ss.value)).monospace().color(if bad { pal.warning } else { pal.text_muted }))
+                .on_hover_text("Size of the remaining rates of change at the point found. Near 0: a true steady state. Large: do not trust these tables.");
+        });
+        let d = self.decimals;
+        let f = |v: f64| if v.is_finite() { format!("{v:.d$}") } else { String::new() };
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            let conc = NamedMatrix { rows: ss.concentrations.iter().map(|c| c.name.clone()).collect(), columns: vec!["Value".into()], values: ss.concentrations.iter().map(|c| vec![c.value]).collect() };
+            let eig = NamedMatrix { rows: (1..=ss.eigen_values.len()).map(|i| i.to_string()).collect(), columns: vec!["Real".into(), "Imaginary".into()], values: ss.eigen_values.iter().map(|e| vec![e.0, e.1]).collect() };
+            for (title, m, corner) in [("Concentrations", &conc, "Symbol"), ("Eigenvalues", &eig, "#"), ("Jacobian", &ss.jacobian, ""), ("Flux Control", &ss.flux_control, ""),
+                                       ("Concentration Control", &ss.concentration_control, ""), ("Elasticities", &ss.elasticities, "")] {
+                CollapsingSection::new(title, title).default_open(true).show(ui, |ui| {
+                    if m.rows.is_empty() { ui.label(RichText::new("Not available: the model needs floating species (and reactions for control coefficients).").color(pal.text_muted)); return; }
+                    if ui.add(Button::icon_text(glyphs::DOWNLOAD, "CSV").outline()).on_hover_text(format!("Download {title} as CSV")).clicked() {
+                        let cols: Vec<String> = std::iter::once(if corner.is_empty() { String::new() } else { corner.to_string() }).chain(m.columns.iter().cloned()).collect();
+                        let mut body = sim::csv(&cols, &[]);
+                        for (r, row) in m.rows.iter().zip(&m.values) { body.push_str(&format!("{r},{}\n", row.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(","))); }
+                        save_file(self, "CSV", &["csv"], &format!("{}.csv", title.to_lowercase().replace(' ', "_")), || Ok(body.into_bytes()));
+                    }
+                    egui::ScrollArea::horizontal().id_salt(title).show(ui, |ui| {
+                        egui::Grid::new(("grid", title)).striped(true).spacing([14.0, 2.0]).show(ui, |ui| {
+                            ui.label(RichText::new(corner).strong());
+                            for c in &m.columns { ui.label(RichText::new(c).strong().monospace()); }
+                            ui.end_row();
+                            for (r, row) in m.rows.iter().zip(&m.values) {
+                                ui.label(RichText::new(r).monospace().strong());
+                                for v in row { ui.label(RichText::new(f(*v)).monospace()); }
+                                ui.end_row();
+                            }
+                        });
+                    });
+                });
+            }
+        });
+    }
+}

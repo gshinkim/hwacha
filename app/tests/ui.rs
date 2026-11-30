@@ -1,0 +1,197 @@
+//! Headless UI tests: the real window, the real engine, rendered with wgpu.
+//! Snapshots: `UPDATE_SNAPSHOTS=true cargo test --test ui` rewrites tests/snapshots/*.png.
+use egui_kittest::{Harness, SnapshotOptions, kittest::Queryable};
+use hwacha::{HwachaApp, ModelStatus, Tab, Task};
+
+fn harness(tag: &str, light: bool) -> Harness<'static, HwachaApp> {
+    let dir = std::env::temp_dir().join(format!("hwacha-ui-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let ctx = egui::Context::default();
+    let mut app = HwachaApp::new(ctx, Some(dir));
+    app.set_light(light);
+    Harness::builder().with_size(egui::vec2(1360.0, 860.0)).with_pixels_per_point(1.0).wgpu()
+        .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app)
+}
+
+/// Step frames until no load or run is in flight (engine work happens on threads).
+fn settle(h: &mut Harness<'_, HwachaApp>) {
+    for _ in 0..600 {
+        h.step();
+        if !h.state_mut().is_busy() { break; }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    h.run_steps(4);
+    assert!(!h.state_mut().is_busy(), "engine work did not finish");
+}
+
+#[test]
+fn time_course_matches_closed_form() {
+    let mut h = harness("decay", false);
+    settle(&mut h);
+    // A -> B at rate k*A: A(t) = A0 exp(-k t)
+    h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = 10\nB = 0\n");
+    settle(&mut h);
+    assert_eq!(h.state().status(), &ModelStatus::Loaded);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    assert_eq!(h.state().run_error(), None);
+    let series = h.state().plotted();
+    let a = series.iter().find(|s| s.name == "A").expect("A is plotted");
+    assert_eq!(a.points.len(), 200);
+    for p in &a.points {
+        let exact = 10.0 * (-0.5 * p[0]).exp();
+        assert!((p[1] - exact).abs() < 1e-4 * 10.0, "A({}) = {} vs {exact}", p[0], p[1]);
+    }
+    let b = series.iter().find(|s| s.name == "B").unwrap();
+    let last = b.points.last().unwrap();
+    assert!((last[1] - 10.0 * (1.0 - (-0.5 * last[0]).exp())).abs() < 1e-3);
+}
+
+#[test]
+fn example_runs_and_steady_state() {
+    let mut h = harness("example", false);
+    settle(&mut h);
+    h.state_mut().load_example("Simple Three Step Pathway");
+    settle(&mut h);
+    assert!(!h.state().plotted().is_empty(), "{:?}", h.state().run_error());
+    h.state_mut().run_task(Task::Steady);
+    settle(&mut h);
+    let ss = h.state().steady_state().expect("steady state");
+    assert!(ss.value.abs() < 1e-6, "residual {}", ss.value);
+}
+
+fn snapshot(light: bool, name: &str) {
+    let mut h = harness(name, light);
+    settle(&mut h);
+    h.state_mut().load_example("Jana Wolf Glycolytic Model");
+    settle(&mut h);
+    h.state_mut().hide_run_time();
+    h.run_steps(6);
+    h.snapshot_options(name, &SnapshotOptions::new().max_failed_pixels(400));
+}
+
+#[test]
+fn main_window_dark() { snapshot(false, "main_dark"); }
+
+#[test]
+fn main_window_light() { snapshot(true, "main_light"); }
+
+#[test]
+fn steady_state_tab_dark() {
+    let mut h = harness("ss", false);
+    settle(&mut h);
+    h.state_mut().load_example("Simple Three Step Pathway");
+    settle(&mut h);
+    h.state_mut().run_task(Task::Steady);
+    settle(&mut h);
+    h.state_mut().hide_run_time();
+    h.run_steps(6);
+    h.snapshot_options("steady_dark", &SnapshotOptions::new().max_failed_pixels(400));
+}
+
+#[test]
+fn parameter_scan_light() {
+    let mut h = harness("scan", true);
+    settle(&mut h);
+    h.state_mut().load_example("Simple Three Step Pathway");
+    settle(&mut h);
+    h.state_mut().run_task(Task::Scan);
+    settle(&mut h);
+    assert_eq!(h.state().run_error(), None);
+    // default scan: first parameter, 5 values -> 5 curves per plotted species
+    assert_eq!(h.state().plotted().len() % 5, 0);
+    h.state_mut().show_tab(Tab::Plot);
+    h.state_mut().hide_run_time();
+    h.run_steps(6);
+    h.snapshot_options("scan_light", &SnapshotOptions::new().max_failed_pixels(400));
+}
+
+#[test]
+fn gillespie_replicates_and_stop() {
+    let mut h = harness("ssa", false);
+    settle(&mut h);
+    h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = 100\nB = 0\n");
+    settle(&mut h);
+    let tc = &mut h.state_mut().project_mut().unwrap().time_course;
+    (tc.stochastic, tc.replicates, tc.seed) = (true, 4, 7);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    assert_eq!(h.state().run_error(), None);
+    let names: Vec<String> = h.state().plotted().into_iter().map(|s| s.name).collect();
+    assert!(names.contains(&"A + sd".to_string()) && names.contains(&"A - sd".to_string()), "{names:?}");
+
+    // a long scan, stopped right away: partial result or the engine's cancel message, never a hang
+    let p = h.state_mut().project_mut().unwrap();
+    p.time_course.stochastic = false;
+    (p.scan.use_list, p.scan.list, p.scan.parameter) = (true, (1..=1000).map(|i| format!("{} ", i as f64 / 100.0)).collect(), "k".into());
+    h.state_mut().run_task(Task::Scan);
+    h.step();
+    h.state_mut().stop();
+    settle(&mut h);
+    let curves = h.state().plotted().len();
+    assert!(curves < 2 * 1000 || h.state().run_error().is_some(), "scan was not stopped ({curves} curves)");
+}
+
+#[test]
+fn model_error_shown_with_line() {
+    let mut h = harness("err", false);
+    settle(&mut h);
+    let good = h.state().editor_text().to_string();
+    h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = = 10\n");
+    settle(&mut h);
+    let ModelStatus::Error(e) = h.state().status().clone() else { panic!("expected a model error") };
+    assert!(e.contains("(3:"), "engine message names line 3: {e}");
+    h.run_steps(4);
+    h.snapshot_options("model_error_dark", &SnapshotOptions::new().max_failed_pixels(400));
+    // the last good model's variables are not offered as this model's; its sliders are off and come back on recovery
+    assert!(h.query_by_label("Fix the model error to choose variables.").is_some() && h.query_by_label("_J1").is_none());
+    assert!(h.query_by_label_contains("Sliders of the last model that loaded").is_some());
+    h.state_mut().set_editor_text(&good);
+    settle(&mut h);
+    assert!(h.query_by_label("_J1").is_some() && h.query_by_label_contains("Sliders of the last model").is_none());
+}
+
+#[test]
+fn start_screen_light() {
+    let mut h = harness("start", true);
+    settle(&mut h);
+    h.state_mut().close_project();
+    h.run_steps(6);
+    h.snapshot_options("start_light", &SnapshotOptions::new().max_failed_pixels(400));
+}
+
+#[test]
+fn exports_write_real_files() {
+    let mut h = harness("export", false);
+    settle(&mut h);
+    h.state_mut().load_example("Simple Three Step Pathway");
+    settle(&mut h);
+    let dir = std::env::temp_dir().join(format!("hwacha-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (kind, file) in [("sbml", "m.xml"), ("sedml", "m.sedml"), ("omex", "m.omex"), ("python", "m.py")] {
+        h.state_mut().export(kind, dir.join(file));
+    }
+    settle(&mut h);
+    let sbml = std::fs::read_to_string(dir.join("m.xml")).unwrap();
+    let mut rr = hwacha_engine::RoadRunner::new();
+    rr.load_sbml(&sbml, None).expect("exported SBML reloads in the engine");
+    assert_eq!(rr.floating_ids(), vec!["S1", "S2"]);
+    let sedml = std::fs::read_to_string(dir.join("m.sedml")).unwrap();
+    assert!(sedml.contains("<sedML") && sedml.contains("outputEndTime=\"20.0\""), "{sedml}");
+    let omex = std::fs::read(dir.join("m.omex")).unwrap();
+    assert!(omex.starts_with(b"PK\x03\x04"), "a zip");
+    assert_eq!(omex.windows(4).filter(|w| w == b"PK\x01\x02").count(), 3, "3 central-directory entries");
+    let py = std::fs::read_to_string(dir.join("m.py")).unwrap();
+    assert!(py.contains("te.loada(model)") && py.contains("r.simulate("), "{py}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn deterministic_stop_abandons_the_run() {
+    let mut h = harness("abandon", false);
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    h.state_mut().stop();
+    settle(&mut h);
+    assert!(h.state().plotted().is_empty(), "an abandoned run's result is discarded");
+}

@@ -1,0 +1,24 @@
+[package]
+name = "hwacha-layla"
+version = "0.1.0"
+edition = "2021"
+description = "Layla, the local Skill-router model (ModernBERT-large + decision head), in pure Rust"
+
+[lib]
+name = "hwacha_layla"
+
+[dependencies]
+candle-core = "0.9"
+candle-nn = "0.9"
+# preserve_order: the state is serialized the way Python's json.dumps does it, in insertion order.
+serde_json = { version = "1", features = ["preserve_order"] }
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+sha2 = "0.10"
+tar = { version = "0.4", default-features = false }
+candle-transformers = "0.9"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+candle-core = { version = "0.9", features = ["accelerate", "metal"] }
+candle-nn = { version = "0.9", features = ["accelerate", "metal"] }
+candle-transformers = { version = "0.9", features = ["accelerate", "metal"] }

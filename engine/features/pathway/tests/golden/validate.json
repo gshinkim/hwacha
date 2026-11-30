@@ -1,0 +1,174 @@
+[
+ {
+  "antimony": "J1: S1 -> ; k*(; S1 = 1",
+  "report": {
+   "tool": "pathway.validateEdit",
+   "verdict": "fail",
+   "summary": "The edited model does not compile.",
+   "findings": [
+    {
+     "severity": "error",
+     "message": "does not compile: (1:16): error: Syntax error: \";\" cannot start an expression [dcSyntaxError]\n",
+     "where": null,
+     "evidence": {}
+    }
+   ],
+   "limitations": []
+  }
+ },
+ {
+  "antimony": "// toy chain, comment must survive\nJ1: X0 -> S1; k1*X0   // inflow\nJ2: S1 -> S2; k2*S1\nk1 = 0.5; k2 = 0.2; X0 = 10; S1 = 0; S2 = 0; const X0\n/* @iridium {\"note\": \"metadata block stays\"} */\nspecies Lonely; Lonely = 1\n",
+  "report": {
+   "tool": "pathway.validateEdit",
+   "verdict": "pass",
+   "summary": "Compiles and simulates; 2 warning(s).",
+   "findings": [
+    {
+     "severity": "warning",
+     "message": "Lonely is in no reaction (dangling species)",
+     "where": "species Lonely",
+     "evidence": {}
+    },
+    {
+     "severity": "warning",
+     "message": "[structure] S2 is produced but never consumed; it can only accumulate.",
+     "where": "species S2",
+     "evidence": {
+      "producedBy": [
+       "J2"
+      ]
+     }
+    },
+    {
+     "severity": "info",
+     "message": "[structure] Lonely takes part in no reaction (net stoichiometry 0); it stays constant.",
+     "where": "species Lonely",
+     "evidence": {}
+    },
+    {
+     "severity": "info",
+     "message": "[structure] Steady-state solver failed, flux read at t=1000 instead.",
+     "where": null,
+     "evidence": {
+      "error": "steady state not found (Newton failed from the current state)"
+     }
+    }
+   ],
+   "limitations": [
+    "Short simulation only (t = 0..10, 51 points); later failures are not detected.",
+    "Mass balance is not checked: no offline formula source for annotated species."
+   ]
+  }
+ },
+ {
+  "antimony": "J1: S1 -> ; k/S1; k = 1; S1 = 0",
+  "report": {
+   "tool": "pathway.validateEdit",
+   "verdict": "fail",
+   "summary": "1 error(s), 2 warning(s).",
+   "findings": [
+    {
+     "severity": "error",
+     "message": "simulation 0..10 failed: integration failed (atol 1e-12 and 1e-12)",
+     "where": null,
+     "evidence": {}
+    },
+    {
+     "severity": "info",
+     "message": "[structure] S1 is consumed but never produced; it can only deplete.",
+     "where": "species S1",
+     "evidence": {
+      "consumedBy": [
+       "J1"
+      ]
+     }
+    },
+    {
+     "severity": "warning",
+     "message": "[structure] S1 starts at 0 and no reaction chain from the initial state can produce it.",
+     "where": "species S1",
+     "evidence": {}
+    },
+    {
+     "severity": "warning",
+     "message": "[structure] Reaction J1 can never fire: a reactant is unreachable.",
+     "where": "reaction J1",
+     "evidence": {}
+    }
+   ],
+   "limitations": [
+    "Short simulation only (t = 0..10, 51 points); later failures are not detected.",
+    "Mass balance is not checked: no offline formula source for annotated species."
+   ]
+  }
+ },
+ {
+  "antimony": "J1: S1 -> ; k; k = 1; S1 = 1",
+  "report": {
+   "tool": "pathway.validateEdit",
+   "verdict": "fail",
+   "summary": "1 error(s), 1 warning(s).",
+   "findings": [
+    {
+     "severity": "warning",
+     "message": "[S1] goes negative (min -9)",
+     "where": "[S1]",
+     "evidence": {
+      "min": -9.0
+     }
+    },
+    {
+     "severity": "info",
+     "message": "[structure] S1 is consumed but never produced; it can only deplete.",
+     "where": "species S1",
+     "evidence": {
+      "consumedBy": [
+       "J1"
+      ]
+     }
+    },
+    {
+     "severity": "error",
+     "message": "[structure] S1 goes negative (min -99 at t=100).",
+     "where": "species S1",
+     "evidence": {
+      "min": -99.0,
+      "time": 100.0
+     }
+    },
+    {
+     "severity": "info",
+     "message": "[structure] Steady-state solver failed, flux read at t=1000 instead.",
+     "where": null,
+     "evidence": {
+      "error": "steady state not found (Newton failed from the current state)"
+     }
+    }
+   ],
+   "limitations": [
+    "Short simulation only (t = 0..10, 51 points); later failures are not detected.",
+    "Mass balance is not checked: no offline formula source for annotated species."
+   ]
+  }
+ },
+ {
+  "antimony": "J1: -> ; k; k = 1",
+  "report": {
+   "tool": "pathway.validateEdit",
+   "verdict": "pass",
+   "summary": "Compiles and simulates; 1 warning(s).",
+   "findings": [
+    {
+     "severity": "warning",
+     "message": "J1 has no reactants or products",
+     "where": "reaction J1",
+     "evidence": {}
+    }
+   ],
+   "limitations": [
+    "Short simulation only (t = 0..10, 51 points); later failures are not detected.",
+    "Mass balance is not checked: no offline formula source for annotated species."
+   ]
+  }
+ }
+]

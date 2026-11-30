@@ -1,0 +1,205 @@
+//! Projects as plain JSON files in the OS user data directory, app settings, bundled examples.
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const STARTER: &str = include_str!("../assets/default.ant");
+
+pub fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TimeCourseSettings { pub start: f64, pub end: f64, pub points: usize, pub reset: bool, pub stochastic: bool, pub seed: u64, pub replicates: usize }
+impl Default for TimeCourseSettings {
+    fn default() -> Self { TimeCourseSettings { start: 0.0, end: 20.0, points: 200, reset: true, stochastic: false, seed: 0, replicates: 1 } }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ScanSettings {
+    pub steady: bool, pub parameter: String, pub min: f64, pub max: f64, pub count: usize, pub log: bool,
+    pub use_list: bool, pub list: String,
+}
+impl Default for ScanSettings {
+    fn default() -> Self { ScanSettings { steady: false, parameter: String::new(), min: 0.1, max: 1.0, count: 5, log: false, use_list: false, list: String::new() } }
+}
+
+/// A slider: `name` is the engine setValue name (parameter id or `init([S])`).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SliderState { pub name: String, pub label: String, pub value: f64, pub min: f64, pub max: f64, pub model_value: f64 }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HistoryEntry { pub kind: String, pub when: u64, pub model: String, pub result: crate::sim::Outcome }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Project {
+    pub id: String, pub name: String, pub created: u64, pub updated: u64, pub model: String,
+    pub time_course: TimeCourseSettings, pub scan: ScanSettings,
+    /// plotted variables (UI names); empty = all floating species
+    pub selection: Vec<String>, pub x_axis: String,
+    pub sliders: Vec<SliderState>, pub history: Vec<HistoryEntry>,
+}
+impl Default for Project {
+    fn default() -> Self {
+        Project { id: String::new(), name: String::new(), created: 0, updated: 0, model: STARTER.into(), time_course: Default::default(),
+                  scan: Default::default(), selection: vec![], x_axis: "time".into(), sliders: vec![], history: vec![] }
+    }
+}
+
+/// App-wide settings (not per project).
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Settings { pub light: bool, pub last_project: Option<String>, pub hide_sliders: bool }
+
+/// Summary row for the start screen.
+#[derive(Clone, Debug)]
+pub struct Listed { pub id: String, pub name: String, pub created: u64, pub updated: u64 }
+
+pub struct Store { root: PathBuf }
+
+impl Store {
+    /// `root` defaults to the OS data dir (macOS `~/Library/Application Support/Hwacha`).
+    pub fn new(root: Option<PathBuf>) -> Store {
+        let root = root.or_else(|| directories::ProjectDirs::from("", "", "Hwacha").map(|d| d.data_dir().to_path_buf()))
+            .unwrap_or_else(|| PathBuf::from("Hwacha"));
+        Store { root }
+    }
+    fn dir(&self) -> PathBuf { self.root.join("projects") }
+    fn path(&self, id: &str) -> PathBuf { self.dir().join(format!("{id}.json")) }
+
+    pub fn settings(&self) -> Settings {
+        std::fs::read(self.root.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+    pub fn save_settings(&self, s: &Settings) -> std::io::Result<()> {
+        write_atomic(&self.root.join("settings.json"), &serde_json::to_vec_pretty(s)?)
+    }
+
+    pub fn list(&self) -> Vec<Listed> {
+        let mut v: Vec<Listed> = std::fs::read_dir(self.dir()).into_iter().flatten().flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+            .filter_map(|e| self.load(e.path().file_stem()?.to_str()?).ok())
+            .map(|p| Listed { id: p.id, name: p.name, created: p.created, updated: p.updated }).collect();
+        v.sort_by(|a, b| b.updated.cmp(&a.updated));
+        v
+    }
+    pub fn load(&self, id: &str) -> Result<Project, String> {
+        let b = std::fs::read(self.path(id)).map_err(|e| e.to_string())?;
+        serde_json::from_slice(&b).map_err(|e| e.to_string())
+    }
+    pub fn save(&self, p: &Project) -> Result<(), String> {
+        let b = serde_json::to_vec(p).map_err(|e| e.to_string())?;
+        write_atomic(&self.path(&p.id), &b).map_err(|e| e.to_string())
+    }
+    pub fn delete(&self, id: &str) -> Result<(), String> { std::fs::remove_file(self.path(id)).map_err(|e| e.to_string()) }
+
+    /// A new project named `base`, or `base 2`, `base 3`, ... if taken.
+    pub fn create(&self, base: &str, model: &str) -> Result<Project, String> {
+        let names: Vec<String> = self.list().into_iter().map(|l| l.name).collect();
+        let name = (1..).map(|i| if i == 1 { base.to_string() } else { format!("{base} {i}") }).find(|n| !names.contains(n)).unwrap();
+        let t = now();
+        let mut id = format!("{}", SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
+        while self.path(&id).exists() { id.push('x'); }
+        let p = Project { id, name, created: t, updated: t, model: model.into(), ..Default::default() };
+        self.save(&p)?;
+        Ok(p)
+    }
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(tmp, path)
+}
+
+/// Bundled example: display name, text, time-course preset (start, end, points), x axis.
+pub struct Example { pub name: String, pub text: &'static str, pub preset: Option<(f64, f64, usize)>, pub x_axis: Option<&'static str> }
+
+macro_rules! ex { ($f:literal) => { ($f, include_str!(concat!("../assets/examples/", $f))) } }
+const FILES: &[(&str, &str)] = &[
+    ex!("BIOMD0000000010.ant"), ex!("BIOMD0000000042.ant"), ex!("BIOMD0000000833.ant"),
+    ex!("Schokker2013-A-mathematical-model-representing-cellular-immune-development-and-response-to-Salmonella-of-chicken-intestinal-tissue.ant"),
+    ex!("Two-Tank-Model.ant"), ex!("default-model.ant"), ex!("enzyme-catalyzed-three-step-pathway.txt"),
+    ex!("example-big-model.ant"), ex!("example-large-model.txt"), ex!("feedback-oscillator-model.txt"),
+    ex!("five-step-closed-mass-action-pathway.ant"), ex!("five-step-mass-action-pathway.ant"),
+    ex!("jana-wolf-glycolytic-model.txt"), ex!("lorenz-attractor-phase-plot.ant"), ex!("lorenz-attractor.txt"),
+    ex!("metadata-demo.ant"), ex!("model-1.ant"), ex!("model-2.ant"), ex!("model-3.ant"), ex!("phosphorylation.ant"),
+    ex!("relaxation-oscillator-from-heinrich-1997-review.txt"), ex!("simple-bistable-model.txt"), ex!("simple-output-demo.ant"),
+    ex!("simple-three-step-pathway.txt"), ex!("smallest-bistable-model-by-thomas-wilhelm.txt"),
+    ex!("smallest-hopf-model-by-wilhelm-and-heinrich.txt"), ex!("tau-doyle-integral-controller.txt"),
+    ex!("three-step-reversible-mass-action-pathway.ant"), ex!("twenty-step-mass-action-pathway.txt"),
+    ex!("two-moiety-converved-cycle-model.txt"),
+];
+/// Presets from the React app's `examplePresets`.
+const PRESETS: &[(&str, f64, f64, usize, Option<&str>)] = &[
+    ("enzyme-catalyzed-three-step-pathway", 0.0, 20.0, 200, None), ("example-large-model", 0.0, 20.0, 200, None),
+    ("feedback-oscillator-model", 0.0, 20.0, 200, None), ("jana-wolf-glycolytic-model", 0.0, 5.0, 500, None),
+    ("lorenz-attractor", 0.0, 20.0, 2000, Some("u")), ("relaxation-oscillator-from-heinrich-1997-review", 0.0, 10.0, 200, None),
+    ("simple-bistable-model", 0.0, 10.0, 200, None), ("smallest-bistable-model-by-thomas-wilhelm", 0.0, 15.0, 100, None),
+    ("smallest-hopf-model-by-wilhelm-and-heinrich", 0.0, 50.0, 500, None), ("tau-doyle-integral-controller", 0.0, 100.0, 500, None),
+    ("twenty-step-mass-action-pathway", 0.0, 60.0, 200, None), ("two-moiety-converved-cycle-model", 0.0, 7.0, 100, None),
+    ("three-step-reversible-mass-action-pathway", 0.0, 40.0, 100, None), ("example-big-model", 0.0, 20.0, 400, None),
+    ("lorenz-attractor-phase-plot", 0.0, 40.0, 2500, Some("u")), ("metadata-demo", 0.0, 20.0, 200, None),
+];
+
+/// "jana-wolf-glycolytic-model.txt" -> "Jana Wolf Glycolytic Model" (React `formatName`).
+pub fn format_name(file: &str) -> String {
+    let stem = file.split('.').next().unwrap_or(file);
+    stem.split('-').map(|w| { let mut c = w.chars(); c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default() })
+        .collect::<Vec<String>>().join(" ")
+}
+
+pub fn examples() -> Vec<Example> {
+    FILES.iter().map(|(f, text)| {
+        let stem = f.split('.').next().unwrap();
+        let p = PRESETS.iter().find(|p| p.0 == stem);
+        Example { name: format_name(f), text, preset: p.map(|p| (p.1, p.2, p.3)), x_axis: p.and_then(|p| p.4) }
+    }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storage_round_trip() {
+        let dir = std::env::temp_dir().join(format!("hwacha-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Store::new(Some(dir.clone()));
+        let mut a = s.create("Starter Project", "A -> B; k*A; k = 1; A = 1").unwrap();
+        let b = s.create("Starter Project", "x = 1").unwrap();
+        assert_eq!(b.name, "Starter Project 2");
+        a.time_course.end = 42.0;
+        a.selection = vec!["A".into()];
+        a.sliders.push(SliderState { name: "k".into(), label: "k".into(), value: 2.0, min: 0.1, max: 10.0, model_value: 1.0 });
+        s.save(&a).unwrap();
+        let back = s.load(&a.id).unwrap();
+        assert_eq!((back.model.as_str(), back.time_course.end, back.selection.clone()), (a.model.as_str(), 42.0, a.selection.clone()));
+        assert_eq!(back.sliders, a.sliders);
+        assert_eq!(s.list().len(), 2);
+        s.delete(&b.id).unwrap();
+        assert_eq!(s.list().len(), 1);
+        s.save_settings(&Settings { light: true, last_project: Some(a.id.clone()), hide_sliders: false }).unwrap();
+        assert!(s.settings().light);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn examples_have_names_and_presets() {
+        let ex = examples();
+        assert_eq!(ex.len(), 30);
+        let jw = ex.iter().find(|e| e.name == "Jana Wolf Glycolytic Model").unwrap();
+        assert_eq!(jw.preset, Some((0.0, 5.0, 500)));
+    }
+
+    #[test]
+    fn every_example_loads_and_simulates() {
+        for e in examples() {
+            let mut rr = hwacha_engine::load(e.text).unwrap_or_else(|err| panic!("{}: {err:?}", e.name));
+            (rr.start, rr.end, rr.points) = e.preset.unwrap_or((0.0, 10.0, 100));
+            let n = rr.simulate().unwrap_or_else(|err| panic!("{}: {err:?}", e.name)).data.len();
+            assert!(n > 0, "{}", e.name);
+        }
+    }
+}

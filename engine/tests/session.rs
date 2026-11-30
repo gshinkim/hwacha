@@ -1,0 +1,154 @@
+//! Port of tests/test_server.py onto the in-process API. Run: cargo test (in engine/).
+use hwacha_engine::serde_json::json;
+use hwacha_engine::*;
+use std::sync::atomic::AtomicBool;
+
+const ANT: &str = "J1: X0 -> S1; k1*X0; J2: S1 -> ; k2*S1; k1 = 0.5; k2 = 0.2; X0 = 10; S1 = 0; const X0";
+// compartment != 1, assignment rules (parameter + species), a rate rule and an event
+const RULES: &str = "compartment C = 2; species S1 in C, S2 in C, S3 in C
+J1: S1 -> S2; k1*S1; J2: S2 -> ; k2*S2
+k1 = 0.5; k2 = 0.3; S1 = 10; S2 = 0
+A := S1 + S2; S3 := 2*S1; p' = 0.1; p = 1
+E1: at time > 5: k1 = 0.01";
+const SSA: &str = "J1: S1 -> S2; k1*S1; k1 = 0.1; S1 = 40; S2 = 0";
+
+fn tc(sel: &[&str]) -> TimeCourseRequest {
+    TimeCourseRequest { start_time: 0.0, end_time: 50.0, number_of_points: 51, selection_list: sel.iter().map(|s| s.to_string()).collect(), ..Default::default() }
+}
+fn vv(k: &str, v: f64) -> Values { vec![(k.into(), v)] }
+fn scan(k: &str, v: f64) -> Option<ScanOptions> { Some(ScanOptions { varying_parameter: k.into(), varying_parameter_value: v }) }
+fn last(r: &TimeCourse) -> &Vec<f64> { r.rows.last().unwrap() }
+const NO: AtomicBool = AtomicBool::new(false);
+
+#[test]
+fn chain_time_course_and_steady_state() {
+    let mut s = Session::new();
+    let no = NO;
+    let m = s.load_model(Some(ANT)).unwrap();
+    assert_eq!(m.parameters, vec![("k1".into(), 0.5), ("k2".into(), 0.2)]);
+    assert_eq!(m.floating_species, vec![("S1".into(), 0.0)]);
+    assert_eq!(m.boundary_species, vec![("X0".into(), 10.0)]);
+    assert_eq!(m.reactions, vec!["J1", "J2"]);
+
+    let r = s.time_course(None, &tc(&["time", "S1", "X0", "J2", "S1'", "k1"]), &no).unwrap();
+    assert_eq!(r.column_names, vec!["time", "S1", "X0", "J2", "S1'", "k1"]);
+    let l = last(&r);
+    assert!((l[1] - 25.0 * (1.0 - (-10f64).exp())).abs() < 1e-3, "{l:?}"); // S1(t) = 25(1 - e^{-0.2t})
+    assert!(l[2] == 10.0 && (l[3] - 0.2 * l[1]).abs() < 1e-9 && l[5] == 0.5, "{l:?}");
+    assert!((l[4] - (5.0 - 0.2 * l[1])).abs() < 1e-6, "{l:?}"); // S1' = J1 - J2
+
+    let r = s.time_course(None, &TimeCourseRequest { variable_values: vv("k2", 0.5), ..tc(&["S1"]) }, &no).unwrap();
+    assert!((last(&r)[1] - 10.0).abs() < 1e-3);
+    let r = s.time_course(None, &TimeCourseRequest { variable_values: vv("init([X0])", 4.0), ..tc(&["S1"]) }, &no).unwrap();
+    assert!((last(&r)[1] - 10.0 * (1.0 - (-10f64).exp())).abs() < 1e-3);
+    let r = s.time_course(None, &TimeCourseRequest { parameter_scan_options: scan("init([S1])", 25.0), ..tc(&["S1"]) }, &no).unwrap();
+    assert!((r.rows[0][1] - 25.0).abs() < 1e-9);
+    // a slider moved back to default must not stay applied (dirty_init reload)
+    let r = s.time_course(None, &tc(&["S1"]), &no).unwrap();
+    assert_eq!(r.rows[0][1], 0.0);
+    for k in [0.1, 0.2, 0.3, 0.4, 0.5] {
+        let p = TimeCourseRequest { end_time: 200.0, number_of_points: 11, parameter_scan_options: scan("k2", k), ..tc(&["S1"]) };
+        assert!((last(&s.time_course(None, &p, &no).unwrap())[1] - 5.0 / k).abs() < 1e-2);
+    }
+    // reset off continues from the last state
+    let a = s.time_course(None, &TimeCourseRequest { end_time: 5.0, number_of_points: 6, ..tc(&["S1"]) }, &no).unwrap();
+    let b = s.time_course(None, &TimeCourseRequest { end_time: 5.0, number_of_points: 6, reset_initial_conditions: false, ..tc(&["S1"]) }, &no).unwrap();
+    assert!((b.rows[0][1] - last(&a)[1]).abs() < 1e-9);
+
+    let ss = s.steady_state(None, &SteadyStateRequest::default()).unwrap();
+    assert_eq!(ss.concentrations.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["S1", "X0"]);
+    assert!((ss.concentrations[0].value - 25.0).abs() < 1e-6);
+    let f = &ss.flux_control;
+    let (j, c) = (f.rows.iter().position(|x| x == "J2").unwrap(), f.columns.iter().position(|x| x == "J1").unwrap());
+    assert!((f.values[j][c] - 1.0).abs() < 1e-4); // J1 controls all flux in this chain
+    assert!((ss.eigen_values[0].0 + 0.2).abs() < 1e-6);
+    assert_eq!((ss.jacobian.rows.clone(), ss.jacobian.columns.clone(), ss.jacobian.values.clone()), (vec!["S1".into()], vec!["S1".into()], vec![vec![-0.2]]));
+    let cc = &ss.concentration_control;
+    assert!(cc.rows == ["S1"] && cc.columns == ["J1", "J2"] && (cc.values[0][0] - 1.0).abs() < 1e-4 && (cc.values[0][1] + 1.0).abs() < 1e-4);
+    let el = &ss.elasticities;
+    assert!(el.rows == ["J1", "J2"] && el.columns == ["S1"] && (el.values[1][0] - 1.0).abs() < 1e-6);
+    let ss = s.steady_state(None, &SteadyStateRequest { variable_values: vv("k1", 1.0), parameter_scan_options: scan("k2", 0.5) }).unwrap();
+    assert!((ss.concentrations[0].value - 20.0).abs() < 1e-6);
+}
+
+#[test]
+fn rules_events_compartment() {
+    let mut s = Session::new();
+    let m = s.load_model(Some(RULES)).unwrap();
+    let mut p: Vec<_> = m.parameters.iter().map(|x| x.0.as_str()).collect();
+    p.sort();
+    assert_eq!(p, ["k1", "k2", "p"]);
+    assert!(m.rate_rules == ["p"] && m.assignment_rules == ["A"] && m.rule_species == ["S3"], "{m:?}");
+    let r = s.time_course(None, &TimeCourseRequest { end_time: 10.0, number_of_points: 11, ..tc(&["time", "S1", "S1'", "S3", "A", "p", "J1"]) }, &NO).unwrap();
+    let l = last(&r);
+    let (s1, ds1, s3, p_, j1) = (l[1], l[2], l[3], l[5], l[6]);
+    let exact = 10.0 * (-0.25f64 * 5.0).exp() * (-0.005f64 * 5.0).exp(); // event at t=5 drops k1 to 0.01
+    assert!((s1 - exact).abs() < 1e-3 && (ds1 + 0.01 * s1 / 2.0).abs() < 1e-6, "{l:?}");
+    assert!((s3 - 2.0 * s1).abs() < 1e-9 && (p_ - 2.0).abs() < 1e-6 && (j1 - 0.01 * s1).abs() < 1e-9, "{l:?}");
+    let e = s.time_course(None, &TimeCourseRequest { variable_values: vv("A", 1.0), ..tc(&["S1"]) }, &NO).unwrap_err();
+    assert_eq!(e.to_string(), "ValueError: 'A' is set by an assignment rule; change the rule or its inputs instead.");
+}
+
+#[test]
+fn gillespie() {
+    let mut s = Session::new();
+    let sto = |n, seed| TimeCourseRequest { end_time: 40.0, number_of_points: 9, stochastic: Some(Stochastic { replicates: n, seed }), ..tc(&["time", "S1", "S2", "J1"]) };
+    let g1 = s.time_course(Some(SSA), &sto(1, 1), &NO).unwrap();
+    assert_eq!(g1.rows, s.time_course(None, &sto(1, 1), &NO).unwrap().rows, "same seed must reproduce");
+    assert_eq!(g1.column_names, ["time", "S1", "S2", "J1"]);
+    assert_eq!(g1.rows[0][1..3], [40.0, 0.0]);
+    assert!(g1.rows.iter().all(|r| r[1].fract() == 0.0 && r[1] + r[2] == 40.0));
+    assert_ne!(g1.rows, s.time_course(None, &sto(1, 2), &NO).unwrap().rows, "other seed, other path");
+    let g = s.time_course(None, &sto(200, 1), &NO).unwrap();
+    assert_eq!(g.column_names, ["time", "S1", "S2", "J1", "S1 + sd", "S2 + sd", "S1 - sd", "S2 - sd"]);
+    assert_eq!((g.replicates, g.cancelled), (Some(200), Some(false)));
+    for row in &g.rows {
+        let (ode, sd, t) = (40.0 * (-0.1 * row[0]).exp(), row[4] - row[1], row[0]);
+        assert!((row[1] - ode).abs() < 4.0 * (40.0f64 * 0.25 / 200.0).sqrt() + 1e-9, "{row:?}");
+        assert!((sd - (40.0 * (-0.1 * t).exp() * (1.0 - (-0.1 * t).exp())).sqrt()).abs() < 1.0, "{row:?}");
+        assert!((row[6] - (row[1] - sd)).abs() < 1e-9);
+    }
+    let e = s.time_course(None, &TimeCourseRequest { reset_initial_conditions: false, ..sto(2, 1) }, &NO).unwrap_err();
+    assert!(e.message.contains("Reset initial conditions"), "{e}");
+    assert_eq!(s.time_course(None, &sto(0, 1), &NO).unwrap_err().to_string(), "ValueError: Replicates must be between 1 and 1000.");
+    // cancel: before the first replicate -> error; from another thread mid-run -> partial result
+    let yes = AtomicBool::new(true);
+    assert_eq!(s.time_course(None, &sto(5, 1), &yes).unwrap_err().to_string(), "RuntimeError: Cancelled before the first replicate finished.");
+    let flag = std::sync::Arc::new(AtomicBool::new(false));
+    let f2 = flag.clone();
+    let big = "J1: S1 -> S2; k1*S1; k1 = 0.1; S1 = 100000; S2 = 0"; // ~1e5 firings per replicate: 1000 take seconds
+    let t = std::thread::spawn(move || hwacha_engine::gillespie(big, &sto(1000, 1), &f2));
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    flag.store(true, std::sync::atomic::Ordering::Relaxed);
+    let g = t.join().unwrap().unwrap();
+    assert!(g.cancelled == Some(true) && g.replicates.unwrap() < 1000, "{:?}", g.replicates);
+}
+
+#[test]
+fn registry_and_ctx() {
+    let reg = Registry::new(vec![hwacha_engine::handlers()]);
+    let ctx = Ctx::for_source(ANT).unwrap();
+    assert_eq!(reg.call("core.ping", &ctx, &json!({"x": 1})).unwrap()["echo"], json!({"x": 1}));
+    assert_eq!(reg.call("model.info", &ctx, &json!(null)).unwrap()["reactions"], json!(["J1", "J2"]));
+    assert_eq!(reg.call("nope", &ctx, &json!(null)).unwrap_err().to_string(), "KeyError: \"Unknown request type 'nope'\"");
+    assert!(Session::new().time_course(Some("this is not antimony ->"), &tc(&["S1"]), &NO).is_err());
+    let empty = Ctx::new(Default::default(), |_| {}, Default::default());
+    assert_eq!(reg.call("model.info", &empty, &json!(null)).unwrap_err().to_string(), "RuntimeError: No model loaded.");
+    // Job: a handler on its own thread, progress through a channel
+    fn slow(ctx: &Ctx, _: &serde_json::Value) -> Result<serde_json::Value, Error> {
+        ctx.progress(json!({"step": 1}));
+        while !ctx.cancelled() { std::thread::yield_now(); }
+        Ok(json!({"cancelled": true}))
+    }
+    let reg = std::sync::Arc::new(Registry::new(vec![hwacha_engine::handlers(), vec![("test.slow", slow)]]));
+    let job = Job::spawn(reg, "test.slow".into(), Default::default(), json!({}));
+    assert_eq!(job.progress.recv().unwrap(), json!({"step": 1}));
+    job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(job.join().unwrap(), json!({"cancelled": true}));
+}
+
+#[test]
+#[should_panic(expected = "duplicate handler core.ping")]
+fn duplicate_handler_panics() {
+    Registry::new(vec![hwacha_engine::handlers(), hwacha_engine::handlers()]);
+}

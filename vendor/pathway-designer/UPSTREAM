@@ -1,0 +1,3 @@
+https://github.com/sys-bio/PathwayDesigner-rs 0732fe1cf0cc591d863986979cf0132136cb69b7
+crates/pd-app (plus the files it includes: Models, help, README.md, assets/fonts/Hack-Regular.ttf, assets/icon/icon-256.png, ExampleModels/mapk_cascade.json, Escher/e_coli_core.Core metabolism.json) with hwacha.patch applied.
+Cargo.toml: workspace keys written out, pd-core/pd-export as git dependencies at the same rev.

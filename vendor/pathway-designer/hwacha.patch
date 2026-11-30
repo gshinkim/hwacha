@@ -1,0 +1,342 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 1eb1cc0..fb69744 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -21,6 +21,8 @@ pd-export = { path = "crates/pd-export" }
+ sbml-io = { path = "crates/sbml-io" }
+ # eframe's defaults minus `default_fonts`: the app uses only the bundled font
+ # (SPEC-Rust §5.4), and egui's own fonts include one under the Ubuntu Font Licence.
++# The renderer (wgpu) is pd-app's `wgpu` feature, so an app embedding pd-app
++# can keep its own.
+ eframe = { version = "0.37", default-features = false, features = [
+     "accesskit",
+     "clipboard",
+@@ -29,7 +31,6 @@ eframe = { version = "0.37", default-features = false, features = [
+     "persistence",
+     "wayland",
+     "web_screen_reader",
+-    "wgpu",
+     "x11",
+ ] }
+ # Text shaping and font metrics. These are the versions egui 0.37 uses, so the
+diff --git a/crates/pd-app/Cargo.toml b/crates/pd-app/Cargo.toml
+index 05d776f..ff18dbe 100644
+--- a/crates/pd-app/Cargo.toml
++++ b/crates/pd-app/Cargo.toml
+@@ -6,9 +6,21 @@ edition.workspace = true
+ license.workspace = true
+ build = "build.rs"
+ 
++[lib]
++name = "pd_app"
++path = "src/lib.rs"
++
+ [[bin]]
+ name = "pathway-designer"
+ path = "src/main.rs"
++required-features = ["wgpu"]
++
++[features]
++default = ["wgpu"]
++# The renderer the app draws with, one at least. An app embedding the editor
++# (`PathwayApp::embedded`) turns default features off and picks its own.
++wgpu = ["eframe/wgpu"]
++glow = ["eframe/glow"]
+ 
+ [dependencies]
+ pd-core.workspace = true
+diff --git a/crates/pd-app/src/antimony_panel.rs b/crates/pd-app/src/antimony_panel.rs
+index c1dbd6f..0c167a2 100644
+--- a/crates/pd-app/src/antimony_panel.rs
++++ b/crates/pd-app/src/antimony_panel.rs
+@@ -41,7 +41,7 @@ pub struct AntimonyPanel {
+     export_notes: Vec<String>,
+     /// Whether to offer to lay out the import: not when the text placed
+     /// every species itself (Antimony's layout statements).
+-    offer_layout: bool,
++    pub(crate) offer_layout: bool,
+     /// Put the cursor at this (line, column) on the next frame.
+     jump: Option<(usize, usize)>,
+     /// Get Antimony writes the drawing too, as a diagram comment.
+diff --git a/crates/pd-app/src/app.rs b/crates/pd-app/src/app.rs
+index e0582fa..aa7036c 100644
+--- a/crates/pd-app/src/app.rs
++++ b/crates/pd-app/src/app.rs
+@@ -265,6 +265,8 @@ pub struct PathwayApp {
+     layout_params: LayoutParams,
+     /// Layout iterations per frame, adjusted to take about 8 ms (SPEC-Rust §7.2).
+     layout_iterations: u32,
++    /// Shown inside another app's window ([`PathwayApp::embedded`]).
++    embedded: bool,
+ }
+ 
+ /// Aim for this much layout work per frame.
+@@ -290,10 +292,18 @@ fn clock_seed() -> u64 {
+ 
+ impl PathwayApp {
+     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+-        fonts::install(&cc.egui_ctx);
+-        cc.egui_ctx.set_visuals(egui::Visuals::light());
++        Self::make(&cc.egui_ctx, cc.storage, false)
++    }
++
++    fn make(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>, embedded: bool) -> Self {
++        if embedded {
++            fonts::add(ctx);
++        } else {
++            fonts::install(ctx);
++            ctx.set_visuals(egui::Visuals::light());
++        }
+         let mut app = Self {
+-            ctx: cc.egui_ctx.clone(),
++            ctx: ctx.clone(),
+             view: DiagramView::default(),
+             canvas: CanvasState::default(),
+             inspector: Inspector::default(),
+@@ -305,7 +315,7 @@ impl PathwayApp {
+             structure: Default::default(),
+             right_tab: RightTab::default(),
+             style_editor: None,
+-            prefs: Preferences::load(cc.storage),
++            prefs: Preferences::load(storage),
+             dialog: None,
+             keys_help: false,
+             help: Default::default(),
+@@ -321,7 +331,7 @@ impl PathwayApp {
+             export_messages: Vec::new(),
+             export_settings: crate::export::ExportSettings::default(),
+             #[cfg(not(target_arch = "wasm32"))]
+-            recent: crate::recent::Recent::load(cc.storage),
++            recent: crate::recent::Recent::load(storage),
+             #[cfg(target_os = "macos")]
+             mac_menu: None,
+             notice: None,
+@@ -340,6 +350,7 @@ impl PathwayApp {
+                 ..LayoutParams::default()
+             },
+             layout_iterations: LAYOUT_START_ITERATIONS,
++            embedded,
+         };
+         // Saved preferences apply from the start (fixes D-2).
+         app.view.show_null_species = app.prefs.show_null_species;
+@@ -351,12 +362,13 @@ impl PathwayApp {
+         app.layout_params.method = app.prefs.layout_method;
+         app.layout_params.spacing = f64::from(app.prefs.layout_spacing) / 100.0;
+         app.view.layout_spacing = app.layout_params.spacing;
+-        app.view.set_my_styles(crate::my_styles::load(cc.storage));
+-        app.perform(Action::OpenSample(START_SAMPLE));
++        app.view.set_my_styles(crate::my_styles::load(storage));
++        if !embedded {
++            app.perform(Action::OpenSample(START_SAMPLE));
++        }
+         app.notice = None;
+         // Changes lost last time (a closed tab, a crash): offer them back.
+-        let lost = cc
+-            .storage
++        let lost = storage
+             .and_then(|s| s.get_string(autosave::KEY))
+             .and_then(|t| Autosave::decode(&t));
+         if let Some(a) = lost {
+@@ -457,7 +469,7 @@ impl PathwayApp {
+     /// Starts an auto-layout with the toolbar's settings.
+     pub(crate) fn start_layout(&mut self) {
+         self.layout_iterations = LAYOUT_START_ITERATIONS;
+-        self.view.start_layout(self.layout_params, clock_seed());
++        self.view.start_layout(self.layout_params, self.seed());
+     }
+ 
+     fn ask_rename(&mut self, id: &str) {
+@@ -802,16 +814,19 @@ impl PathwayApp {
+                     }
+                     ui.add(b).clicked()
+                 };
+-                if item(ui, "New", Some(&NEW)) {
++                // An embedding app has its own New, Open, Save and Quit.
++                if !self.embedded && item(ui, "New", Some(&NEW)) {
+                     self.request(Action::New);
+                     ui.close();
+                 }
+-                if item(ui, "Open…", Some(&OPEN)) {
++                if !self.embedded && item(ui, "Open…", Some(&OPEN)) {
+                     self.request(Action::Open);
+                     ui.close();
+                 }
+                 #[cfg(not(target_arch = "wasm32"))]
+-                self.recent_menu(ui);
++                if !self.embedded {
++                    self.recent_menu(ui);
++                }
+                 if item(ui, "Open from Gallery…", None) {
+                     self.gallery.open = true;
+                     ui.close();
+@@ -832,11 +847,11 @@ impl PathwayApp {
+                         }
+                     }
+                 });
+-                if item(ui, "Save", Some(&SAVE)) {
++                if !self.embedded && item(ui, "Save", Some(&SAVE)) {
+                     self.save(false);
+                     ui.close();
+                 }
+-                if item(ui, "Save As…", Some(&SAVE_AS)) {
++                if !self.embedded && item(ui, "Save As…", Some(&SAVE_AS)) {
+                     self.save(true);
+                     ui.close();
+                 }
+@@ -902,7 +917,7 @@ impl PathwayApp {
+                 #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
+                 {
+                     ui.separator();
+-                    if item(ui, "Quit", None) {
++                    if !self.embedded && item(ui, "Quit", None) {
+                         self.request(Action::Quit);
+                         ui.close();
+                     }
+@@ -2055,7 +2070,42 @@ impl PathwayApp {
+ impl PathwayApp {
+     /// How Antimony is imported: species placed at random, from the clock.
+     pub(crate) fn import_options(&self) -> ImportOptions {
+-        ImportOptions { seed: clock_seed() }
++        ImportOptions { seed: self.seed() }
++    }
++
++    /// For random placement and layout: from the clock, or fixed when
++    /// embedded, so a host's model is drawn the same way each time.
++    fn seed(&self) -> u64 {
++        if self.embedded { 1 } else { clock_seed() }
++    }
++}
++
++/// Embedding: the editor shown in one of another egui app's panels or tabs.
++/// The host keeps its own fonts, look, window title and close handling; the
++/// diagram's fonts are added to its own.
++#[allow(dead_code)] // the library's (lib.rs); the binary doesn't embed
++impl PathwayApp {
++    pub fn embedded(ctx: &egui::Context) -> Self {
++        Self::make(ctx, None, true)
++    }
++
++    /// Opens a file's text (Antimony, SBML, PathwayDesigner JSON, an Escher
++    /// map) as the diagram, as File ▸ Open does. Antimony with no drawing is
++    /// laid out. False, and the diagram unchanged, if it can't be read.
++    pub fn open(&mut self, name: &str, text: &str) -> bool {
++        let opened = self.open_text(name, text, None);
++        if opened && std::mem::take(&mut self.antimony.offer_layout) {
++            self.start_layout();
++        }
++        opened
++    }
++
++    pub fn view(&self) -> &DiagramView {
++        &self.view
++    }
++
++    pub fn view_mut(&mut self) -> &mut DiagramView {
++        &mut self.view
+     }
+ }
+ 
+@@ -2079,6 +2129,13 @@ impl eframe::App for PathwayApp {
+     }
+ 
+     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
++        self.show(ui);
++    }
++}
++
++impl PathwayApp {
++    /// The whole app in `ui`: menus, toolbars, panels and the canvas.
++    pub fn show(&mut self, ui: &mut egui::Ui) {
+         let ctx = ui.ctx().clone();
+         // What the last delete took with it (docs/sbml-app-design.md A7).
+         if let Some(notice) = removed_notice(&self.view.take_removed()) {
+@@ -2108,8 +2165,10 @@ impl eframe::App for PathwayApp {
+         if self.view.set_marks(self.marks.shown(review.as_ref())) {
+             ctx.request_repaint();
+         }
+-        self.check_close();
+-        self.update_title();
++        if !self.embedded {
++            self.check_close();
++            self.update_title();
++        }
+         self.shortcuts(&ctx);
+         self.clipboard_commands(&ctx);
+         self.run_layout(&ctx);
+diff --git a/crates/pd-app/src/fonts.rs b/crates/pd-app/src/fonts.rs
+index 368fd9e..b00832b 100644
+--- a/crates/pd-app/src/fonts.rs
++++ b/crates/pd-app/src/fonts.rs
+@@ -70,6 +70,27 @@ pub fn install(ctx: &egui::Context) {
+     ctx.set_fonts(font_definitions());
+ }
+ 
++/// For embedding: the diagram's own families (labels and the free-text
++/// faces) added to the host's fonts, which are kept. They hold only the
++/// bundled fonts, so labels still match what `pd_core::text` measured.
++pub fn add(ctx: &egui::Context) {
++    let defs = font_definitions();
++    for (family, names) in defs.families {
++        if matches!(family, FontFamily::Name(_)) {
++            for name in names {
++                ctx.add_font(egui::epaint::text::FontInsert::new(
++                    &name,
++                    (*defs.font_data[&name]).clone(),
++                    vec![egui::epaint::text::InsertFontFamily {
++                        family: family.clone(),
++                        priority: egui::epaint::text::FontPriority::Lowest,
++                    }],
++                ));
++            }
++        }
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/pd-app/src/lib.rs b/crates/pd-app/src/lib.rs
+new file mode 100644
+index 0000000..49b3ef9
+--- /dev/null
++++ b/crates/pd-app/src/lib.rs
+@@ -0,0 +1,39 @@
++//! PathwayDesigner as a library, for an egui app that shows the editor in one
++//! of its own panels: [`PathwayApp::embedded`], then [`PathwayApp::show`] each
++//! frame. The `pathway-designer` binary (main.rs) is the app on its own.
++#![allow(dead_code)]
++
++mod annotate_tab;
++mod annotation_panel;
++mod antimony_panel;
++mod app;
++mod autosave;
++mod canvas;
++mod clipboard;
++mod document;
++mod entry_names;
++mod events_tab;
++mod export;
++mod files;
++mod fonts;
++mod gallery;
++mod help;
++mod inspector;
++mod kegg_names;
++mod keys_help;
++#[cfg(target_os = "macos")]
++mod macos_menu;
++mod marks;
++mod my_styles;
++mod prefs;
++#[cfg(not(target_arch = "wasm32"))]
++mod recent;
++mod renderer;
++mod samples;
++mod structure_panel;
++mod styles_panel;
++mod tree;
++#[cfg(target_arch = "wasm32")]
++mod web;
++
++pub use app::PathwayApp;

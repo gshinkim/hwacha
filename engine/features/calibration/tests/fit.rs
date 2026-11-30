@@ -1,0 +1,275 @@
+//! Port of tests/test_calibration.py (minus calib.script and the Python batch-engine parity), plus a
+//! recovery test for every method: each must recover known parameters from noise-free synthetic data.
+use hwacha_calibration::{handlers, run_fit, substitute_antimony, validate_problem, COND_MAX, FINE_POINTS};
+use hwacha_engine::{load, serde_json::{json, Value}, Ctx, Session};
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex};
+
+const ANT: &str = "model m()
+  J1: S1 -> S2; k1*S1;
+  J2: S2 -> ; k2*S2;
+  S1 = 10; S2 = 0;
+  k1 = 0.3; // rate constant
+  k2 = 0.1;
+end";
+
+fn synth(src: &str, params: &[(&str, f64)], cond: &[(&str, f64)], t: &[f64], sel: &[&str]) -> Vec<Vec<f64>> {
+    let mut rr = load(src).unwrap();
+    // at the engine fitting core's accuracy (rtol 1e-8): RoadRunner's default 1e-6 leaves ~2e-5 relative error in
+    // the data, which a fit with exact sensitivities reproduces as a ~1e-6 error in the estimates
+    rr.integrator_mut().set("relative_tolerance", hwacha_engine::roadrunner_nitro::rr::Value::Double(1e-10)).unwrap();
+    rr.reset_all().unwrap();
+    for (k, v) in cond.iter().chain(params) { rr.set_value(k, *v).unwrap(); }
+    rr.set_selections(&sel.iter().map(|s| format!("[{s}]")).collect::<Vec<_>>()).unwrap();
+    rr.times = Some(t.to_vec());
+    let m = rr.simulate().unwrap();
+    (0..sel.len()).map(|j| (0..m.nr).map(|i| m.get(i, j)).collect()).collect()
+}
+
+fn t() -> Vec<f64> { (0..21).map(|i| i as f64).collect() }
+const TRUE: [(&str, f64); 2] = [("k1", 0.5), ("k2", 0.2)];
+
+fn exp(id: &str, cond: &[(&str, f64)], sel: &[&str], src: &str, truth: &[(&str, f64)]) -> Value {
+    let y = synth(src, truth, cond, &t(), sel);
+    let obs: serde_json::Map<String, Value> = sel.iter().zip(y).map(|(s, v)| (s.to_string(), json!({"expr": s, "values": v, "sd": null}))).collect();
+    json!({"id": id, "conditions": cond.iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>(), "time": t(), "observables": obs})
+}
+use hwacha_engine::serde_json;
+
+fn params(start: &[(&str, f64)]) -> Value {
+    json!(start.iter().map(|(k, v)| json!({"id": k, "value": v, "lower": 1e-3, "upper": 10, "scale": "log10", "fit": true, "boundSource": "user"})).collect::<Vec<_>>())
+}
+
+fn fit_ctx(problem: &Value, ctx: &Ctx) -> Value {
+    let f = handlers().into_iter().find(|h| h.0 == "calib.fit").unwrap().1;
+    f(ctx, &json!({"problem": problem})).unwrap()
+}
+fn fit(problem: &Value) -> Value { fit_ctx(problem, &Ctx::for_source(ANT).unwrap()) }
+
+fn est(r: &Value) -> Vec<(String, f64)> { r["parameters"].as_array().unwrap().iter().map(|p| (p["id"].as_str().unwrap().into(), p["estimate"].as_f64().unwrap())).collect() }
+fn close(r: &Value, truth: &[(&str, f64)], tol: f64) -> bool {
+    let e = est(r);
+    truth.iter().all(|(k, v)| e.iter().any(|(id, x)| id == k && ((x - v) / v).abs() < tol))
+}
+
+fn base() -> Value {
+    json!({"experiments": [exp("e1", &[], &["S1", "S2"], ANT, &TRUE)], "parameters": params(&[("k1", 0.35), ("k2", 0.3)]), "objective": "sse", "method": "trf"})
+}
+
+#[test]
+fn local_trf_recovers_with_cis_and_antimony() {
+    let r = fit(&base());
+    assert!(close(&r, &TRUE, 1e-3) && r["status"] == "converged" && r["nFailures"] == 0, "{}", r["message"]);
+    for p in r["parameters"].as_array().unwrap() {
+        let (lo, e, hi) = (p["ci95"][0].as_f64().unwrap(), p["estimate"].as_f64().unwrap(), p["ci95"][1].as_f64().unwrap());
+        assert!(lo < e && e < hi);
+    }
+    assert!(r["conditionNumber"].as_f64().unwrap() < COND_MAX && r["rmse"].as_f64().unwrap() < 1e-5);
+    assert!(r["trajectories"]["e1"]["time"].as_array().unwrap().len() >= FINE_POINTS);
+    let a = r["antimony"].as_str().unwrap();
+    assert!(a.contains("k1 = 0.5") && a.contains("// rate constant"), "{a}");
+    assert!((load(a).unwrap().get_value("k2").unwrap() - 0.2).abs() < 1e-4);
+}
+
+#[test]
+fn every_method_recovers_known_parameters() {
+    // local methods from a perturbed start; global ones and multistart from far away
+    for m in ["lbfgsb", "nelder", "lm"] {
+        let mut p = base();
+        p["method"] = json!(m);
+        let r = fit(&p);
+        assert!(close(&r, &TRUE, 1e-2), "{m}: {:?} {}", est(&r), r["message"]);
+    }
+    for (m, opts) in [("de", json!({"seed": 1})), ("pso", json!({"seed": 1})), ("shade", json!({"seed": 1})), ("dual_annealing", json!({"seed": 1, "maxiter": 50})), ("hybrid", json!({"seed": 0, "maxiter": 60})),
+                      ("multistart", json!({"starts": 8, "sampler": "lhs", "seed": 2})), ("multistart", json!({"starts": 8, "sampler": "random", "seed": 2}))] {
+        let mut p = base();
+        p["parameters"] = params(&[("k1", 8.0), ("k2", 0.002)]);
+        p["method"] = json!(m);
+        p["options"] = opts;
+        let r = fit(&p);
+        assert!(close(&r, &TRUE, 1e-2), "{m}: {:?} {}", est(&r), r["message"]);
+        assert!(r["message"].as_str().unwrap().contains("not guaranteed"), "{}", r["message"]);
+    }
+}
+
+#[test]
+fn multistart_far_starts_sobol() {
+    let mut p = base();
+    p["parameters"] = params(&[("k1", 8.0), ("k2", 0.002)]);
+    p["method"] = json!("multistart");
+    p["options"] = json!({"starts": 8, "sampler": "sobol", "seed": 1});
+    let r = fit(&p);
+    assert!(close(&r, &TRUE, 1e-3) && r["starts"].as_array().unwrap().len() == 8, "{}", r["message"]);
+    assert!(r["message"].as_str().unwrap().contains("not guaranteed"));
+}
+
+#[test]
+fn multi_experiment_hybrid_gauss_nll() {
+    let p = json!({"experiments": [exp("e1", &[], &["S1"], ANT, &TRUE), exp("e2", &[("init([S1])", 4.0)], &["S2"], ANT, &TRUE)],
+                   "parameters": params(&[("k1", 1.0), ("k2", 1.0)]), "objective": "gauss_nll", "method": "hybrid", "options": {"seed": 0, "maxiter": 60}});
+    let r = fit(&p);
+    assert!(close(&r, &TRUE, 1e-2) && !r["aic"].is_null(), "{:?} {}", est(&r), r["message"]);
+    assert_eq!(r["residuals"].as_object().unwrap().keys().collect::<Vec<_>>(), ["e1", "e2"]);
+}
+
+#[test]
+fn non_identifiable_product_gets_no_ci() {
+    const NI: &str = "J1: S1 -> ; k1*k2*S1; S1 = 10; k1 = 1; k2 = 1;";
+    let p = json!({"experiments": [exp("e1", &[], &["S1"], NI, &[("k1", 0.5), ("k2", 0.4)])], "parameters": params(&[("k1", 1.0), ("k2", 1.0)]), "objective": "sse", "method": "trf"});
+    let r = fit_ctx(&p, &Ctx::for_source(NI).unwrap());
+    let pr: f64 = est(&r).iter().map(|e| e.1).product();
+    assert!((pr - 0.2).abs() < 1e-3 && r["parameters"].as_array().unwrap().iter().all(|p| p["ci95"].is_null()), "{r}");
+    assert!(r["conditionNumber"].is_null() || (r["conditionNumber"].as_f64().unwrap() > COND_MAX && r["message"].as_str().unwrap().contains("ill-conditioned")));
+}
+
+#[test]
+fn failures_are_counted_and_penalized() {
+    let mut p = base();
+    p["experiments"][0]["observables"] = json!({"x": {"expr": "1/(S1-10)", "values": vec![1.0; 21], "sd": null}});
+    let r = fit(&p);
+    // the engine rejects points it cannot evaluate (Hwacha's own path penalized them)
+    assert!(r["nFailures"].as_u64().unwrap() > 0 && r["message"].as_str().unwrap().contains("failed (simulation error or undefined observable) and were rejected"), "{}", r["message"]);
+    p["method"] = json!("nelder");
+    let r = fit(&p);
+    assert!(r["nFailures"].as_u64().unwrap() > 0 && r["message"].as_str().unwrap().contains("failed and were penalized"), "{}", r["message"]);
+}
+
+#[test]
+fn cancel_returns_partial_best() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut s = Session::new();
+    s.model(Some(ANT)).unwrap();
+    let (c2, events) = (cancel.clone(), Arc::new(Mutex::new(0)));
+    let ev = events.clone();
+    let ctx = Ctx::new(Arc::new(Mutex::new(s)), move |_| { *ev.lock().unwrap() += 1; c2.store(true, Ordering::Relaxed); }, cancel);
+    let mut p = base();
+    p["method"] = json!("multistart");
+    p["parameters"] = params(&[("k1", 8.0), ("k2", 0.002)]);
+    p["options"] = json!({"starts": 50, "seed": 0});
+    let r = fit_ctx(&p, &ctx);
+    assert!(r["status"] == "cancelled" && r["cancelled"] == true && r["starts"].as_array().unwrap().len() < 50, "{}", r["status"]);
+    assert!(*events.lock().unwrap() > 0 && !r["parameters"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn antimony_substitution() {
+    let s = substitute_antimony("model m()\n  x := k3*2; // k3 = 9\n  k3 = 1;\nend", &[("k3".into(), 2.5), ("k9".into(), 1.0)]);
+    assert!(s.contains("k3 = 2.5;") && s.contains("// k3 = 9") && s.contains("x := k3*2") && s.contains("k9 = 1;") && s.trim_end().ends_with("end"), "{s}");
+    assert_eq!(substitute_antimony("a = 1; b == 2\n/* a = 3\n a = 4 */ a = 5", &[("a".into(), 7.0)]), "a = 7; b == 2\n/* a = 3\n a = 4 */ a = 7");
+}
+
+#[test]
+fn review_fixes() {
+    let pk2 = json!([{"id": "k1", "value": 0.3, "lower": 1e-3, "upper": 10, "scale": "log10", "fit": true, "boundSource": "user"}, {"id": "k2", "value": 0.2, "fit": false}]);
+    // condition leak: experiment b must start from the model's S1 = 10, not a's init 3
+    let (ea, eb) = (exp("a", &[("init([S1])", 3.0)], &["S1"], ANT, &TRUE), exp("b", &[], &["S1"], ANT, &TRUE));
+    let r = fit(&json!({"experiments": [ea, eb.clone()], "parameters": pk2, "objective": "sse", "method": "trf"}));
+    assert!(r["trajectories"]["b"]["S1"][0] == 10.0 && r["cost"].as_f64().unwrap() < 1e-12, "{}", r["cost"]);
+    // failed at the estimate is never "converged"
+    let mut bad = exp("a", &[], &["S1"], ANT, &TRUE);
+    bad["observables"]["S1"]["expr"] = json!("log(S1-100)");
+    let r = fit(&json!({"experiments": [bad], "parameters": pk2, "objective": "sse", "method": "trf"}));
+    assert!(r["status"] == "failed" && !r["message"].as_str().unwrap().contains("identifiable"), "{}", r["message"]);
+    let r = fit(&json!({"experiments": [eb.clone()], "parameters": pk2, "objective": "sse", "method": "dual_annealing", "options": {"maxiter": 20}}));
+    assert_eq!(r["status"], "maxiter");
+    // sse with sd still reports CIs
+    let mut esd = exp("a", &[], &["S1"], ANT, &TRUE);
+    let v: Vec<f64> = esd["observables"]["S1"]["values"].as_array().unwrap().iter().enumerate().map(|(i, x)| x.as_f64().unwrap() + 0.05 * (1.3 * i as f64).sin()).collect();
+    esd["observables"]["S1"]["values"] = json!(v);
+    esd["observables"]["S1"]["sd"] = json!(vec![0.05; 21]);
+    let r = fit(&json!({"experiments": [esd], "parameters": pk2, "objective": "sse", "method": "trf"}));
+    assert!(!r["parameters"][0]["ci95"].is_null() && !r["conditionNumber"].is_null(), "{}", r["message"]);
+    let r = fit(&json!({"experiments": [eb], "parameters": pk2, "objective": "gauss_nll", "method": "multistart", "options": {"starts": 2, "local": "trf"}}));
+    assert!(r["message"].as_str().unwrap().contains("replaced by lbfgsb"), "{}", r["message"]);
+    let (errs, _) = validate_problem(&json!({"experiments": [exp("a", &[("k1", 0.0)], &["S1"], ANT, &TRUE)], "parameters": pk2, "objective": "sse", "method": "trf"}), &mut load(ANT).unwrap());
+    assert!(errs.iter().any(|e| e.contains("overwrite the condition")), "{errs:?}");
+}
+
+#[test]
+fn ultra_global_search() {
+    let src = "A -> B; k1*A; B -> C; k2*B; k1 = 0.2; k2 = 0.6; A = 10; B = 0; C = 0";
+    let tt = [0.0, 1.0, 2.0, 4.0, 6.0, 10.0, 15.0];
+    let b = synth(src, &[("k1", 0.5), ("k2", 0.15)], &[], &tt, &["B"]).remove(0);
+    let p = json!({"experiments": [{"id": "e", "conditions": {}, "time": tt, "observables": {"B": {"expr": "B", "values": b, "sd": null}}}],
+        "parameters": [{"id": "k1", "value": 0.2, "lower": 1e-3, "upper": 10, "scale": "log10", "fit": true, "boundSource": "user"},
+                       {"id": "k2", "value": 0.6, "lower": 1e-3, "upper": 10, "scale": "log10", "fit": true, "boundSource": "user"}],
+        "objective": "sse", "method": "ultra", "options": {"starts": 8, "sampler": "sobol", "seed": 0, "maxiter": 300, "local": "trf"}});
+    let r = run_fit(&p, src, load(src).unwrap(), None).unwrap();
+    // B alone cannot tell k1 from k2 (the curve is symmetric in them): either ordering is a correct recovery
+    let mut e: Vec<f64> = est(&r).iter().map(|x| (x.1 * 1000.0).round() / 1000.0).collect();
+    e.sort_by(f64::total_cmp);
+    assert_eq!(e, [0.15, 0.5], "{}", r["message"]);
+    let m = r["message"].as_str().unwrap();
+    assert!(m.contains("ultra:") && m.contains("global optimality not guaranteed"), "{m}");
+}
+
+/// Timing of one representative fit (printed; run with --release --nocapture): multistart, 20 trf starts,
+/// two experiments, from far starts.
+#[test]
+fn timing_representative() {
+    let mut p = json!({"experiments": [exp("e1", &[], &["S1", "S2"], ANT, &TRUE), exp("e2", &[("init([S1])", 4.0)], &["S2"], ANT, &TRUE)],
+                       "parameters": params(&[("k1", 8.0), ("k2", 0.002)]), "objective": "sse", "method": "multistart",
+                       "options": {"starts": 20, "sampler": "lhs", "seed": 3}});
+    for m in ["multistart", "trf"] {
+        p["method"] = json!(m);
+        let t0 = std::time::Instant::now();
+        let r = fit(&p);
+        println!("timing {m}: {:.4} s wall, runtimeSec {}, nEvals {}, cost {}", t0.elapsed().as_secs_f64(), r["runtimeSec"], r["nEvals"], r["cost"]);
+        assert!(close(&r, &TRUE, 1e-3) || m == "trf", "{m}: {}", r["message"]);
+    }
+}
+
+#[test]
+fn cancel_mid_fit_through_the_engine_callback() {
+    // a single engine trf: its Residuals::cancel hook sees the cancel flag the first progress frame sets
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut s = Session::new();
+    s.model(Some(ANT)).unwrap();
+    let c2 = cancel.clone();
+    let ctx = Ctx::new(Arc::new(Mutex::new(s)), move |_| c2.store(true, Ordering::Relaxed), cancel);
+    let mut p = base();
+    p["parameters"] = params(&[("k1", 8.0), ("k2", 0.002)]);
+    let r = fit_ctx(&p, &ctx);
+    assert!(r["status"] == "cancelled" && r["cancelled"] == true && r["nEvals"].as_u64().unwrap() < 5, "{} {}", r["status"], r["nEvals"]);
+    assert!(r["parameters"].as_array().unwrap().iter().all(|p| p["estimate"].as_f64().unwrap().is_finite()));
+}
+
+#[test]
+fn events_and_rules_fit_with_sensitivities() {
+    const EV: &str = "model m()\n  J1: S1 -> ; k1*S1;\n  S1 = 10; k1 = 0.3;\n  y := 2*S1;\n  E1: at time > 5: S1 = S1 + 5;\nend";
+    let y: Vec<f64> = synth(EV, &[("k1", 0.5)], &[], &t(), &["S1"]).remove(0).iter().map(|v| 2.0 * v).collect();
+    let p = json!({"experiments": [{"id": "e", "conditions": {}, "time": t(), "observables": {"y": {"expr": "y", "values": y, "sd": null}}}],
+                   "parameters": [{"id": "k1", "value": 0.3, "lower": 1e-3, "upper": 10, "scale": "log10"}], "objective": "sse", "method": "trf"});
+    let r = fit_ctx(&p, &Ctx::for_source(EV).unwrap());
+    assert!(close(&r, &[("k1", 0.5)], 1e-4) && r["derivatives"] == "sensitivities", "{:?} {}", est(&r), r["message"]);
+}
+
+#[test]
+fn information_criteria_include_aicc() {
+    let r = fit(&base());
+    let (aic, aicc) = (r["aic"].as_f64().unwrap(), r["aicc"].as_f64().unwrap());
+    // n = 42 points, k = 3 (k1, k2, the pooled sigma of sse): AICc = AIC + 2k(k+1)/(n-k-1)
+    assert!((aicc - aic - 24.0 / 38.0).abs() < 1e-9, "{aic} {aicc}");
+    let mut p = base();
+    p["method"] = json!("lm");
+    assert!(fit(&p)["aicc"].as_f64().is_some());
+}
+
+#[test]
+fn petab_import() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/petab/problem.yaml");
+    let f = handlers().into_iter().find(|h| h.0 == "calib.importPetab").unwrap().1;
+    let r = f(&Ctx::for_source(ANT).unwrap(), &json!({"path": path})).unwrap();
+    let pr = &r["problem"];
+    let ids: Vec<&str> = pr["experiments"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["c1", "c1_rep2", "c2"]);
+    assert_eq!(pr["experiments"][2]["conditions"], json!({"init([S1])": 4.0}));
+    assert_eq!(pr["parameters"].as_array().unwrap().len(), 2, "sd_B is a noise parameter, not a model parameter");
+    assert!(pr["experiments"][0]["observables"]["obsB"]["sd"].is_null() && pr["experiments"][0]["observables"]["obsA"]["sd"][0] == 0.05);
+    let ant = r["antimony"].as_str().unwrap();
+    let ctx = Ctx::for_source(ant).unwrap();
+    let (errs, _) = validate_problem(pr, &mut load(ant).unwrap());
+    assert!(errs.is_empty(), "{errs:?}");
+    let r = fit_ctx(pr, &ctx);
+    assert!(close(&r, &[("k1", 0.5), ("k2", 0.2)], 5e-2) && !r["sigma"]["c1"]["obsB"].is_null(), "{:?} {}", est(&r), r["message"]);
+    println!("petab fit: {:?} cost {} sigma {} aicc {} | {}", est(&r), r["cost"], r["sigma"], r["aicc"], r["message"]);
+}

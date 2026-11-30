@@ -1,0 +1,53 @@
+[package]
+name = "hwacha"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Hwacha: desktop systems-biology modelling (pure Rust, egui)"
+
+[[bin]]
+name = "hwacha"
+path = "src/main.rs"
+
+[lib]
+name = "hwacha"
+path = "src/lib.rs"
+
+[dependencies]
+hwacha-engine = { path = "../engine" }
+hwacha-ai = { path = "../engine/features/ai", optional = true }
+hwacha-bifurcation = { path = "../engine/features/bifurcation" }
+hwacha-calibration = { path = "../engine/features/calibration" }
+hwacha-export = { path = "../engine/features/export" }
+hwacha-pathway = { path = "../engine/features/pathway" }
+# PathwayDesigner (sys-bio/PathwayDesigner-rs @ 0732fe1): pd-app vendored with an embedding patch, drawn with our glow
+pd-app = { path = "../vendor/pathway-designer/crates/pd-app", default-features = false, features = ["glow"] }
+hwacha-validation = { path = "../engine/features/validation" }
+hwacha-sbml-import = { path = "../engine/features/sbmlimport" }
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui = "0.37"
+egui-elegance = "0.21"
+egui_plot = "0.38"
+rfd = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+directories = "6"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[features]
+# built-in AI assistant (Assistant tab, ai.* handlers, Skills, Layla router in Rust); build without it: --no-default-features
+default = ["assistant"]
+assistant = ["dep:hwacha-ai"]
+
+[[test]]
+name = "ai"
+required-features = ["assistant"]
+
+[dev-dependencies]
+egui_kittest = { version = "0.37", features = ["wgpu", "snapshot"] }
+
+# standalone: not part of another workspace
+[workspace]
+
+[profile.release]
+codegen-units = 4

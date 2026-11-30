@@ -1,0 +1,5681 @@
+{
+ "ratelaws": {
+  "clean": {
+   "source": "J1: S -> P; Vmax*S/(Km + S)\nJ2: P -> ; k*P\nS = 10; P = 0; Vmax = 2; Km = 0.5; k = 0.1;",
+   "payload": {
+    "behavioural": false
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure only: 0 error(s), 0 warning(s) over 2 reaction(s); 2 matched a registered law.",
+    "findings": [],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural pass not run (payload behavioural=false); 'no problems' covers structure only."
+    ],
+    "runtimeSec": 0.013,
+    "passes": [
+     "structural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "michaelis_menten_irrev",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "Vmax * S / (Km + S)"
+     },
+     {
+      "reaction": "J2",
+      "law": "mass_action_irrev",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "k * P"
+     }
+    ],
+    "lawsApplied": [
+     "mass_action_irrev",
+     "michaelis_menten_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "clean_b": {
+   "source": "J1: S -> P; Vmax*S/(Km + S)\nJ2: P -> ; k*P\nS = 10; P = 0; Vmax = 2; Km = 0.5; k = 0.1;",
+   "payload": {
+    "behavioural": true
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure and behaviour: 0 error(s), 0 warning(s) over 2 reaction(s); 2 matched a registered law.",
+    "findings": [],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural checks are heuristic: they sample a finite grid (log-spaced species 1e-3..1e3, parameters 1e-2..1e2 unless the law says otherwise); a claim that holds on the grid can still fail elsewhere."
+    ],
+    "runtimeSec": 0.004,
+    "passes": [
+     "structural",
+     "behavioural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "michaelis_menten_irrev",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "Vmax * S / (Km + S)"
+     },
+     {
+      "reaction": "J2",
+      "law": "mass_action_irrev",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "k * P"
+     }
+    ],
+    "lawsApplied": [
+     "mass_action_irrev",
+     "michaelis_menten_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "transposed": {
+   "source": "J1: S -> P; Km*S/(Vmax + S)\nS = 10; P = 0; Vmax = 2; Km = 0.5; k = 0.1;",
+   "payload": {
+    "behavioural": false
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "fail",
+    "summary": "Structure only: 1 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [
+     {
+      "severity": "error",
+      "message": "S007: the rate law has the right shape only if these names are read against their names; they look transposed",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "S007",
+       "law": "michaelis_menten_irrev",
+       "rateLaw": "Km * S / (Vmax + S)",
+       "found": "Vm = Km, Km = Vmax",
+       "expected": "Vm * S / (Km + S)",
+       "suggestion": "check that each parameter is playing the role its name suggests"
+      }
+     }
+    ],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural pass not run (payload behavioural=false); 'no problems' covers structure only."
+    ],
+    "runtimeSec": 0.004,
+    "passes": [
+     "structural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "michaelis_menten_irrev",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "Km * S / (Vmax + S)"
+     }
+    ],
+    "lawsApplied": [
+     "michaelis_menten_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "transposed_b": {
+   "source": "J1: S -> P; Km*S/(Vmax + S)\nS = 10; P = 0; Vmax = 2; Km = 0.5; k = 0.1;",
+   "payload": {
+    "behavioural": true
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "fail",
+    "summary": "Structure and behaviour: 1 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [
+     {
+      "severity": "error",
+      "message": "S007: the rate law has the right shape only if these names are read against their names; they look transposed",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "S007",
+       "law": "michaelis_menten_irrev",
+       "rateLaw": "Km * S / (Vmax + S)",
+       "found": "Vm = Km, Km = Vmax",
+       "expected": "Vm * S / (Km + S)",
+       "suggestion": "check that each parameter is playing the role its name suggests"
+      }
+     }
+    ],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural checks are heuristic: they sample a finite grid (log-spaced species 1e-3..1e3, parameters 1e-2..1e2 unless the law says otherwise); a claim that holds on the grid can still fail elsewhere."
+    ],
+    "runtimeSec": 0.004,
+    "passes": [
+     "structural",
+     "behavioural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "michaelis_menten_irrev",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "Km * S / (Vmax + S)"
+     }
+    ],
+    "lawsApplied": [
+     "michaelis_menten_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "dupkm": {
+   "source": "J1: S -> P; Vmax*S/(Km + Km)\nS = 10; P = 0; Vmax = 2; Km = 0.5; k = 0.1;",
+   "payload": {
+    "behavioural": false
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "fail",
+    "summary": "Structure only: 1 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [
+     {
+      "severity": "error",
+      "message": "S004: \"Km\" appears twice where \"Km\" and \"S\" were expected",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "S004",
+       "law": "michaelis_menten_irrev",
+       "rateLaw": "Vmax * S / (Km + Km)",
+       "found": "Km + Km",
+       "expected": "Km + S",
+       "suggestion": "one of the two \"Km\" should be \"S\""
+      }
+     }
+    ],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural pass not run (payload behavioural=false); 'no problems' covers structure only."
+    ],
+    "runtimeSec": 0.005,
+    "passes": [
+     "structural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "michaelis_menten_irrev",
+      "outcome": "inferred",
+      "detail": "a close structural match, distance 0.125",
+      "rateLaw": "Vmax * S / (Km + Km)"
+     }
+    ],
+    "lawsApplied": [
+     "michaelis_menten_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "dupkm_b": {
+   "source": "J1: S -> P; Vmax*S/(Km + Km)\nS = 10; P = 0; Vmax = 2; Km = 0.5; k = 0.1;",
+   "payload": {
+    "behavioural": true
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "fail",
+    "summary": "Structure and behaviour: 3 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [
+     {
+      "severity": "error",
+      "message": "S004: \"Km\" appears twice where \"Km\" and \"S\" were expected",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "S004",
+       "law": "michaelis_menten_irrev",
+       "rateLaw": "Vmax * S / (Km + Km)",
+       "found": "Km + Km",
+       "expected": "Km + S",
+       "suggestion": "one of the two \"Km\" should be \"S\""
+      }
+     },
+     {
+      "severity": "error",
+      "message": "D004: as S -> inf the rate settles at 5e+11, not Vm (0.01)",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "D004",
+       "law": "michaelis_menten_irrev",
+       "rateLaw": "Vmax * S / (Km + Km)",
+       "witness": {
+        "S": 1000000000000.0,
+        "Vm": 0.01,
+        "Km": 0.01
+       }
+      }
+     },
+     {
+      "severity": "error",
+      "message": "D006: the rate law and michaelis_menten_irrev diverge: up to 5e+06% apart (5e+06 against 99.999)",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "D006",
+       "law": "michaelis_menten_irrev",
+       "rateLaw": "Vmax * S / (Km + Km)",
+       "witness": {
+        "S": 1000.0,
+        "Vm": 100.0,
+        "Km": 0.01
+       }
+      }
+     }
+    ],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural checks are heuristic: they sample a finite grid (log-spaced species 1e-3..1e3, parameters 1e-2..1e2 unless the law says otherwise); a claim that holds on the grid can still fail elsewhere."
+    ],
+    "runtimeSec": 0.003,
+    "passes": [
+     "structural",
+     "behavioural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "michaelis_menten_irrev",
+      "outcome": "inferred",
+      "detail": "a close structural match, distance 0.125",
+      "rateLaw": "Vmax * S / (Km + Km)"
+     }
+    ],
+    "lawsApplied": [
+     "michaelis_menten_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "starplus": {
+   "source": "J1: S -> P; Vmax*S/(Km*S + S)\nS = 10; P = 0; Vmax = 2; Km = 0.5; k = 0.1;",
+   "payload": {
+    "behavioural": false
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "fail",
+    "summary": "Structure only: 1 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [
+     {
+      "severity": "error",
+      "message": "S010: the right quantities, but bracketed differently from this law",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "S010",
+       "law": "michaelis_menten_irrev",
+       "rateLaw": "Vmax * S / (Km * S + S)",
+       "found": "Vmax * S / (Km * S + S)",
+       "expected": "Vm * S / (Km + S)",
+       "suggestion": "the law reads Vm * S / (Km + S)"
+      }
+     }
+    ],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural pass not run (payload behavioural=false); 'no problems' covers structure only."
+    ],
+    "runtimeSec": 0.005,
+    "passes": [
+     "structural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "michaelis_menten_irrev",
+      "outcome": "inferred",
+      "detail": "a close structural match, distance 0.333",
+      "rateLaw": "Vmax * S / (Km * S + S)"
+     }
+    ],
+    "lawsApplied": [
+     "michaelis_menten_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "starplus_b": {
+   "source": "J1: S -> P; Vmax*S/(Km*S + S)\nS = 10; P = 0; Vmax = 2; Km = 0.5; k = 0.1;",
+   "payload": {
+    "behavioural": true
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "fail",
+    "summary": "Structure and behaviour: 5 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [
+     {
+      "severity": "error",
+      "message": "S010: the right quantities, but bracketed differently from this law",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "S010",
+       "law": "michaelis_menten_irrev",
+       "rateLaw": "Vmax * S / (Km * S + S)",
+       "found": "Vmax * S / (Km * S + S)",
+       "expected": "Vm * S / (Km + S)",
+       "suggestion": "the law reads Vm * S / (Km + S)"
+      }
+     },
+     {
+      "severity": "error",
+      "message": "D001: the rate law cannot be evaluated at S = 0",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "D001",
+       "law": "michaelis_menten_irrev",
+       "rateLaw": "Vmax * S / (Km * S + S)",
+       "witness": {
+        "S": 0.0,
+        "Vm": 0.01,
+        "Km": 0.01
+       }
+      }
+     },
+     {
+      "severity": "error",
+      "message": "D004: as S -> inf the rate settles at 0.00990099, not Vm (0.01)",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "D004",
+       "law": "michaelis_menten_irrev",
+       "rateLaw": "Vmax * S / (Km * S + S)",
+       "witness": {
+        "S": 1000000000000.0,
+        "Vm": 0.01,
+        "Km": 0.01
+       }
+      }
+     },
+     {
+      "severity": "error",
+      "message": "D005: the rate is 0.00990099 at S = Km, where the law promises Vm/2 (0.005)",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "D005",
+       "law": "michaelis_menten_irrev",
+       "rateLaw": "Vmax * S / (Km * S + S)",
+       "witness": {
+        "S": 0.01,
+        "Vm": 0.01,
+        "Km": 0.01
+       }
+      }
+     },
+     {
+      "severity": "error",
+      "message": "D006: the rate law and michaelis_menten_irrev diverge: up to 9.89e+04% apart (0.990099 against 0.00099999)",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "D006",
+       "law": "michaelis_menten_irrev",
+       "rateLaw": "Vmax * S / (Km * S + S)",
+       "witness": {
+        "S": 0.001,
+        "Vm": 100.0,
+        "Km": 100.0
+       }
+      }
+     }
+    ],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural checks are heuristic: they sample a finite grid (log-spaced species 1e-3..1e3, parameters 1e-2..1e2 unless the law says otherwise); a claim that holds on the grid can still fail elsewhere."
+    ],
+    "runtimeSec": 0.003,
+    "passes": [
+     "structural",
+     "behavioural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "michaelis_menten_irrev",
+      "outcome": "inferred",
+      "detail": "a close structural match, distance 0.333",
+      "rateLaw": "Vmax * S / (Km * S + S)"
+     }
+    ],
+    "lawsApplied": [
+     "michaelis_menten_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "annot": {
+   "source": "# @ratelaw no_such_law\nJ1: S -> P; Vmax*S/(Km + S)\nS = 10; P = 0; Vmax = 2; Km = 0.5; k = 0.1;",
+   "payload": {
+    "behavioural": false
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "fail",
+    "summary": "Structure only: 1 error(s), 0 warning(s) over 1 reaction(s); 0 matched a registered law, so nothing was checked against one.",
+    "findings": [
+     {
+      "severity": "error",
+      "message": "S013: the annotation names \"no_such_law\", which is not available here",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "S013",
+       "rateLaw": "Vmax * S / (Km + S)"
+      }
+     }
+    ],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural pass not run (payload behavioural=false); 'no problems' covers structure only."
+    ],
+    "runtimeSec": 0.003,
+    "passes": [
+     "structural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": null,
+      "outcome": "annotated but inapplicable",
+      "detail": "the annotation names \"no_such_law\", which is not available here",
+      "rateLaw": "Vmax * S / (Km + S)"
+     }
+    ],
+    "lawsApplied": [],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "annot_b": {
+   "source": "# @ratelaw no_such_law\nJ1: S -> P; Vmax*S/(Km + S)\nS = 10; P = 0; Vmax = 2; Km = 0.5; k = 0.1;",
+   "payload": {
+    "behavioural": true
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "fail",
+    "summary": "Structure and behaviour: 1 error(s), 0 warning(s) over 1 reaction(s); 0 matched a registered law, so nothing was checked against one.",
+    "findings": [
+     {
+      "severity": "error",
+      "message": "S013: the annotation names \"no_such_law\", which is not available here",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "S013",
+       "rateLaw": "Vmax * S / (Km + S)"
+      }
+     }
+    ],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural checks are heuristic: they sample a finite grid (log-spaced species 1e-3..1e3, parameters 1e-2..1e2 unless the law says otherwise); a claim that holds on the grid can still fail elsewhere."
+    ],
+    "runtimeSec": 0.003,
+    "passes": [
+     "structural",
+     "behavioural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": null,
+      "outcome": "annotated but inapplicable",
+      "detail": "the annotation names \"no_such_law\", which is not available here",
+      "rateLaw": "Vmax * S / (Km + S)"
+     }
+    ],
+    "lawsApplied": [],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "ma2": {
+   "source": "J1: A + B -> C; k*A*B\nA=1; B=1; k=1",
+   "payload": {
+    "behavioural": false
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure only: 0 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural pass not run (payload behavioural=false); 'no problems' covers structure only."
+    ],
+    "runtimeSec": 0.001,
+    "passes": [
+     "structural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "mass_action_irrev",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "k * A * B"
+     }
+    ],
+    "lawsApplied": [
+     "mass_action_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "ma2_b": {
+   "source": "J1: A + B -> C; k*A*B\nA=1; B=1; k=1",
+   "payload": {
+    "behavioural": true
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure and behaviour: 0 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural checks are heuristic: they sample a finite grid (log-spaced species 1e-3..1e3, parameters 1e-2..1e2 unless the law says otherwise); a claim that holds on the grid can still fail elsewhere."
+    ],
+    "runtimeSec": 0.001,
+    "passes": [
+     "structural",
+     "behavioural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "mass_action_irrev",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "k * A * B"
+     }
+    ],
+    "lawsApplied": [
+     "mass_action_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "dropped": {
+   "source": "J1: A + B -> C; k*A\nA=1; B=1; k=1",
+   "payload": {
+    "behavioural": false
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "fail",
+    "summary": "Structure only: 1 error(s), 1 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [
+     {
+      "severity": "warning",
+      "message": "S017: reactant \"B\" is consumed but the rate law does not depend on it",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "S017",
+       "rateLaw": "k * A"
+      }
+     },
+     {
+      "severity": "error",
+      "message": "S005: this part of the law is missing from the rate law",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "S005",
+       "law": "mass_action_irrev",
+       "rateLaw": "k * A",
+       "found": "A*k",
+       "expected": "B",
+       "suggestion": "add B"
+      }
+     }
+    ],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural pass not run (payload behavioural=false); 'no problems' covers structure only."
+    ],
+    "runtimeSec": 0.001,
+    "passes": [
+     "structural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "mass_action_irrev",
+      "outcome": "inferred",
+      "detail": "a close structural match, distance 0.286",
+      "rateLaw": "k * A"
+     }
+    ],
+    "lawsApplied": [
+     "mass_action_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "dropped_b": {
+   "source": "J1: A + B -> C; k*A\nA=1; B=1; k=1",
+   "payload": {
+    "behavioural": true
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "fail",
+    "summary": "Structure and behaviour: 3 error(s), 1 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [
+     {
+      "severity": "warning",
+      "message": "S017: reactant \"B\" is consumed but the rate law does not depend on it",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "S017",
+       "rateLaw": "k * A"
+      }
+     },
+     {
+      "severity": "error",
+      "message": "S005: this part of the law is missing from the rate law",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "S005",
+       "law": "mass_action_irrev",
+       "rateLaw": "k * A",
+       "found": "A*k",
+       "expected": "B",
+       "suggestion": "add B"
+      }
+     },
+     {
+      "severity": "error",
+      "message": "D005: the rate is 1e-05 at B = 0, where the law promises 0 (0)",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "D005",
+       "law": "mass_action_irrev",
+       "rateLaw": "k * A",
+       "witness": {
+        "k": 0.01,
+        "A": 0.001,
+        "B": 0.0
+       }
+      }
+     },
+     {
+      "severity": "error",
+      "message": "D006: the rate law and mass_action_irrev diverge: up to 9.99e+04% apart (100000 against 100)",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "D006",
+       "law": "mass_action_irrev",
+       "rateLaw": "k * A",
+       "witness": {
+        "k": 100.0,
+        "A": 1000.0,
+        "B": 0.001
+       }
+      }
+     }
+    ],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural checks are heuristic: they sample a finite grid (log-spaced species 1e-3..1e3, parameters 1e-2..1e2 unless the law says otherwise); a claim that holds on the grid can still fail elsewhere."
+    ],
+    "runtimeSec": 0.001,
+    "passes": [
+     "structural",
+     "behavioural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "mass_action_irrev",
+      "outcome": "inferred",
+      "detail": "a close structural match, distance 0.286",
+      "rateLaw": "k * A"
+     }
+    ],
+    "lawsApplied": [
+     "mass_action_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "km0": {
+   "source": "J1: S -> P; Vmax*S/(Km + S)\nS = 0; Vmax = 1; Km = 0",
+   "payload": {
+    "behavioural": false
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure only: 0 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural pass not run (payload behavioural=false); 'no problems' covers structure only."
+    ],
+    "runtimeSec": 0.002,
+    "passes": [
+     "structural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "michaelis_menten_irrev",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "Vmax * S / (Km + S)"
+     }
+    ],
+    "lawsApplied": [
+     "michaelis_menten_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "km0_b": {
+   "source": "J1: S -> P; Vmax*S/(Km + S)\nS = 0; Vmax = 1; Km = 0",
+   "payload": {
+    "behavioural": true
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "fail",
+    "summary": "Structure and behaviour: 1 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [
+     {
+      "severity": "error",
+      "message": "D101: the rate law evaluates to nan at the model's starting values, so the reaction cannot be simulated from time zero",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "D101",
+       "rateLaw": "Vmax * S / (Km + S)",
+       "witness": {
+        "Km": 0.0,
+        "S": 0.0,
+        "Vmax": 1.0
+       }
+      }
+     }
+    ],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural checks are heuristic: they sample a finite grid (log-spaced species 1e-3..1e3, parameters 1e-2..1e2 unless the law says otherwise); a claim that holds on the grid can still fail elsewhere."
+    ],
+    "runtimeSec": 0.003,
+    "passes": [
+     "structural",
+     "behavioural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "michaelis_menten_irrev",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "Vmax * S / (Km + S)"
+     }
+    ],
+    "lawsApplied": [
+     "michaelis_menten_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "nomatch": {
+   "source": "J1: S -> P; k*exp(-S)*sin(S)\nS=1; k=1",
+   "payload": {
+    "behavioural": false
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "inconclusive",
+    "summary": "Structure only: 0 error(s), 0 warning(s) over 1 reaction(s); 0 matched a registered law, so nothing was checked against one.",
+    "findings": [
+     {
+      "severity": "info",
+      "message": "S001: no registered law matches",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "S001",
+       "rateLaw": "k * exp(-S) * sin(S)"
+      }
+     }
+    ],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural pass not run (payload behavioural=false); 'no problems' covers structure only."
+    ],
+    "runtimeSec": 0.002,
+    "passes": [
+     "structural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": null,
+      "outcome": "none",
+      "detail": "no registered law matches",
+      "rateLaw": "k * exp(-S) * sin(S)"
+     }
+    ],
+    "lawsApplied": [],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "nomatch_b": {
+   "source": "J1: S -> P; k*exp(-S)*sin(S)\nS=1; k=1",
+   "payload": {
+    "behavioural": true
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "inconclusive",
+    "summary": "Structure and behaviour: 0 error(s), 0 warning(s) over 1 reaction(s); 0 matched a registered law, so nothing was checked against one.",
+    "findings": [
+     {
+      "severity": "info",
+      "message": "S001: no registered law matches",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "S001",
+       "rateLaw": "k * exp(-S) * sin(S)"
+      }
+     }
+    ],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural checks are heuristic: they sample a finite grid (log-spaced species 1e-3..1e3, parameters 1e-2..1e2 unless the law says otherwise); a claim that holds on the grid can still fail elsewhere."
+    ],
+    "runtimeSec": 0.001,
+    "passes": [
+     "structural",
+     "behavioural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": null,
+      "outcome": "none",
+      "detail": "no registered law matches",
+      "rateLaw": "k * exp(-S) * sin(S)"
+     }
+    ],
+    "lawsApplied": [],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "catalyst": {
+   "source": "J1: S -> P; Vmax*E*S/(Km + S)\nS=1; E=1; Vmax=1; Km=1",
+   "payload": {
+    "behavioural": false
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure only: 0 error(s), 1 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [
+     {
+      "severity": "warning",
+      "message": "S006: this term is not part of the law",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "S006",
+       "law": "michaelis_menten_irrev",
+       "rateLaw": "Vmax * E * S / (Km + S)",
+       "found": "E",
+       "expected": "S*Vm/(Km + S)"
+      }
+     }
+    ],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural pass not run (payload behavioural=false); 'no problems' covers structure only."
+    ],
+    "runtimeSec": 0.01,
+    "passes": [
+     "structural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "michaelis_menten_irrev",
+      "outcome": "inferred",
+      "detail": "a close structural match, distance 0.118",
+      "rateLaw": "Vmax * E * S / (Km + S)"
+     }
+    ],
+    "lawsApplied": [
+     "michaelis_menten_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "catalyst_b": {
+   "source": "J1: S -> P; Vmax*E*S/(Km + S)\nS=1; E=1; Vmax=1; Km=1",
+   "payload": {
+    "behavioural": true
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure and behaviour: 0 error(s), 1 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [
+     {
+      "severity": "warning",
+      "message": "S006: this term is not part of the law",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "S006",
+       "law": "michaelis_menten_irrev",
+       "rateLaw": "Vmax * E * S / (Km + S)",
+       "found": "E",
+       "expected": "S*Vm/(Km + S)"
+      }
+     },
+     {
+      "severity": "info",
+      "message": "D000: behaviour not tested against michaelis_menten_irrev: the rate law also depends on \"E\", which the law has no role for",
+      "where": "reaction J1",
+      "evidence": {
+       "code": "D000",
+       "law": "michaelis_menten_irrev",
+       "rateLaw": "Vmax * E * S / (Km + S)",
+       "witness": {}
+      }
+     }
+    ],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural checks are heuristic: they sample a finite grid (log-spaced species 1e-3..1e3, parameters 1e-2..1e2 unless the law says otherwise); a claim that holds on the grid can still fail elsewhere."
+    ],
+    "runtimeSec": 0.006,
+    "passes": [
+     "structural",
+     "behavioural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "michaelis_menten_irrev",
+      "outcome": "inferred",
+      "detail": "a close structural match, distance 0.118",
+      "rateLaw": "Vmax * E * S / (Km + S)"
+     }
+    ],
+    "lawsApplied": [
+     "michaelis_menten_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "hill": {
+   "source": "J1: S -> P; Vm*S^n/(K^n + S^n)\nS=1; Vm=1; K=1; n=2",
+   "payload": {
+    "behavioural": false
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure only: 0 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural pass not run (payload behavioural=false); 'no problems' covers structure only."
+    ],
+    "runtimeSec": 0.013,
+    "passes": [
+     "structural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "hill_activation",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "Vm * S^n / (K^n + S^n)"
+     }
+    ],
+    "lawsApplied": [
+     "hill_activation"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "hill_b": {
+   "source": "J1: S -> P; Vm*S^n/(K^n + S^n)\nS=1; Vm=1; K=1; n=2",
+   "payload": {
+    "behavioural": true
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure and behaviour: 0 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural checks are heuristic: they sample a finite grid (log-spaced species 1e-3..1e3, parameters 1e-2..1e2 unless the law says otherwise); a claim that holds on the grid can still fail elsewhere."
+    ],
+    "runtimeSec": 0.007,
+    "passes": [
+     "structural",
+     "behavioural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "hill_activation",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "Vm * S^n / (K^n + S^n)"
+     }
+    ],
+    "lawsApplied": [
+     "hill_activation"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "comp": {
+   "source": "J1: S -> P; Vm*S/(Km*(1 + I/Ki) + S)\nI -| J1\nS=1; I=1; Vm=1; Km=1; Ki=1",
+   "payload": {
+    "behavioural": false
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure only: 0 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural pass not run (payload behavioural=false); 'no problems' covers structure only."
+    ],
+    "runtimeSec": 0.013,
+    "passes": [
+     "structural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "competitive_inhibition",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "Vm * S / (Km * (1.0 + I / Ki) + S)"
+     }
+    ],
+    "lawsApplied": [
+     "competitive_inhibition"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "comp_b": {
+   "source": "J1: S -> P; Vm*S/(Km*(1 + I/Ki) + S)\nI -| J1\nS=1; I=1; Vm=1; Km=1; Ki=1",
+   "payload": {
+    "behavioural": true
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure and behaviour: 0 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural checks are heuristic: they sample a finite grid (log-spaced species 1e-3..1e3, parameters 1e-2..1e2 unless the law says otherwise); a claim that holds on the grid can still fail elsewhere."
+    ],
+    "runtimeSec": 0.007,
+    "passes": [
+     "structural",
+     "behavioural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "competitive_inhibition",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "Vm * S / (Km * (1.0 + I / Ki) + S)"
+     }
+    ],
+    "lawsApplied": [
+     "competitive_inhibition"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "revmm": {
+   "source": "J1: S -> P; (Vf*S/Ks - Vr*P/Kp)/(1 + S/Ks + P/Kp)\nS=1; P=1; Vf=1; Vr=1; Ks=1; Kp=1",
+   "payload": {
+    "behavioural": false
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure only: 0 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural pass not run (payload behavioural=false); 'no problems' covers structure only."
+    ],
+    "runtimeSec": 0.039,
+    "passes": [
+     "structural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "reversible_mm",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "(Vf * S / Ks - Vr * P / Kp) / (1.0 + S / Ks + P / Kp)"
+     }
+    ],
+    "lawsApplied": [
+     "reversible_mm"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "revmm_b": {
+   "source": "J1: S -> P; (Vf*S/Ks - Vr*P/Kp)/(1 + S/Ks + P/Kp)\nS=1; P=1; Vf=1; Vr=1; Ks=1; Kp=1",
+   "payload": {
+    "behavioural": true
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure and behaviour: 0 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural checks are heuristic: they sample a finite grid (log-spaced species 1e-3..1e3, parameters 1e-2..1e2 unless the law says otherwise); a claim that holds on the grid can still fail elsewhere."
+    ],
+    "runtimeSec": 0.017,
+    "passes": [
+     "structural",
+     "behavioural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "reversible_mm",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "(Vf * S / Ks - Vr * P / Kp) / (1.0 + S / Ks + P / Kp)"
+     }
+    ],
+    "lawsApplied": [
+     "reversible_mm"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "bibi": {
+   "source": "J1: A + B -> P; Vm*A*B/(KiA*KmB + KmB*A + KmA*B + A*B)\nA=1;B=1;Vm=1;KiA=1;KmA=1;KmB=1",
+   "payload": {
+    "behavioural": false
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure only: 0 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural pass not run (payload behavioural=false); 'no problems' covers structure only."
+    ],
+    "runtimeSec": 0.005,
+    "passes": [
+     "structural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "ordered_bi_bi",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "Vm * A * B / (KiA * KmB + KmB * A + KmA * B + A * B)"
+     }
+    ],
+    "lawsApplied": [
+     "ordered_bi_bi"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "bibi_b": {
+   "source": "J1: A + B -> P; Vm*A*B/(KiA*KmB + KmB*A + KmA*B + A*B)\nA=1;B=1;Vm=1;KiA=1;KmA=1;KmB=1",
+   "payload": {
+    "behavioural": true
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure and behaviour: 0 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural checks are heuristic: they sample a finite grid (log-spaced species 1e-3..1e3, parameters 1e-2..1e2 unless the law says otherwise); a claim that holds on the grid can still fail elsewhere."
+    ],
+    "runtimeSec": 0.003,
+    "passes": [
+     "structural",
+     "behavioural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "ordered_bi_bi",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "Vm * A * B / (KiA * KmB + KmB * A + KmA * B + A * B)"
+     }
+    ],
+    "lawsApplied": [
+     "ordered_bi_bi"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "massrev": {
+   "source": "J1: A -> B; kf*A - kr*B\nA=1;B=0;kf=1;kr=0.5",
+   "payload": {
+    "behavioural": false
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure only: 0 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural pass not run (payload behavioural=false); 'no problems' covers structure only."
+    ],
+    "runtimeSec": 0.006,
+    "passes": [
+     "structural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "mass_action_rev",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "kf * A - kr * B"
+     }
+    ],
+    "lawsApplied": [
+     "mass_action_rev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "massrev_b": {
+   "source": "J1: A -> B; kf*A - kr*B\nA=1;B=0;kf=1;kr=0.5",
+   "payload": {
+    "behavioural": true
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure and behaviour: 0 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural checks are heuristic: they sample a finite grid (log-spaced species 1e-3..1e3, parameters 1e-2..1e2 unless the law says otherwise); a claim that holds on the grid can still fail elsewhere."
+    ],
+    "runtimeSec": 0.004,
+    "passes": [
+     "structural",
+     "behavioural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "mass_action_rev",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "kf * A - kr * B"
+     }
+    ],
+    "lawsApplied": [
+     "mass_action_rev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "compvol": {
+   "source": "compartment C=2; species S in C, P in C; J1: S -> P; C*k*S\nS=1;k=1",
+   "payload": {
+    "behavioural": false
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure only: 0 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural pass not run (payload behavioural=false); 'no problems' covers structure only."
+    ],
+    "runtimeSec": 0.002,
+    "passes": [
+     "structural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "mass_action_irrev",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "C * k * S"
+     }
+    ],
+    "lawsApplied": [
+     "mass_action_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "compvol_b": {
+   "source": "compartment C=2; species S in C, P in C; J1: S -> P; C*k*S\nS=1;k=1",
+   "payload": {
+    "behavioural": true
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure and behaviour: 0 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural checks are heuristic: they sample a finite grid (log-spaced species 1e-3..1e3, parameters 1e-2..1e2 unless the law says otherwise); a claim that holds on the grid can still fail elsewhere."
+    ],
+    "runtimeSec": 0.001,
+    "passes": [
+     "structural",
+     "behavioural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "mass_action_irrev",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "C * k * S"
+     }
+    ],
+    "lawsApplied": [
+     "mass_action_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "zero": {
+   "source": "J1: -> P; k0\nk0=1;P=0",
+   "payload": {
+    "behavioural": false
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure only: 0 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural pass not run (payload behavioural=false); 'no problems' covers structure only."
+    ],
+    "runtimeSec": 0.001,
+    "passes": [
+     "structural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "mass_action_irrev",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "k0"
+     }
+    ],
+    "lawsApplied": [
+     "mass_action_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  },
+  "zero_b": {
+   "source": "J1: -> P; k0\nk0=1;P=0",
+   "payload": {
+    "behavioural": true
+   },
+   "report": {
+    "tool": "ratelaws",
+    "verdict": "pass",
+    "summary": "Structure and behaviour: 0 error(s), 0 warning(s) over 1 reaction(s); 1 matched a registered law.",
+    "findings": [],
+    "limitations": [
+     "Canonical form normalises writing, not algebra: an equivalent rewrite of a registered law can be reported as a regrouping (S010); the behavioural pass then says D008 (form only) or D006 (genuinely different).",
+     "Inhibitor and activator roles bind only to modifiers declared with -| or -o; undeclared modifiers fill only 'modifier' roles.",
+     "Rules are not resolved: a rate law that refers to an assignment-rule variable is compared as written.",
+     "The project-folder law layer is not loaded (the server is not told where the model file lives).",
+     "Behavioural checks are heuristic: they sample a finite grid (log-spaced species 1e-3..1e3, parameters 1e-2..1e2 unless the law says otherwise); a claim that holds on the grid can still fail elsewhere."
+    ],
+    "runtimeSec": 0.001,
+    "passes": [
+     "structural",
+     "behavioural"
+    ],
+    "associations": [
+     {
+      "reaction": "J1",
+      "law": "mass_action_irrev",
+      "outcome": "inferred",
+      "detail": "an exact structural match",
+      "rateLaw": "k0"
+     }
+    ],
+    "lawsApplied": [
+     "mass_action_irrev"
+    ],
+    "registry": {
+     "laws": [
+      {
+       "id": "catalytic_mass_action",
+       "name": "Catalytic mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "competitive_inhibition",
+       "name": "Competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "convenience_uni_uni",
+       "name": "Convenience kinetics (one substrate, one product)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation",
+       "name": "Hill activation",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_activation_lumped",
+       "name": "Hill activation (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression",
+       "name": "Hill repression",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_const",
+       "name": "Hill repression (constant numerator)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "hill_repression_lumped",
+       "name": "Hill repression (lumped half-saturation)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_irrev",
+       "name": "Irreversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "mass_action_rev",
+       "name": "Reversible mass action",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "michaelis_menten_irrev",
+       "name": "Irreversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "modifier_proportional",
+       "name": "Modifier-proportional (zero order in substrate)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "noncompetitive_inhibition",
+       "name": "Non-competitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "ordered_bi_bi",
+       "name": "Ordered bi-bi",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm",
+       "name": "Reversible Michaelis-Menten",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "reversible_mm_keq",
+       "name": "Reversible Michaelis-Menten (Haldane, with Keq)",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "uncompetitive_inhibition",
+       "name": "Uncompetitive inhibition",
+       "layer": "built-in",
+       "enabled": true
+      },
+      {
+       "id": "zero_order",
+       "name": "Zero order (constant rate)",
+       "layer": "built-in",
+       "enabled": true
+      }
+     ],
+     "rejected": [],
+     "userDir": "/Users/gio/Library/Application Support/Hwacha/ratelaws"
+    }
+   }
+  }
+ },
+ "structure": {
+  "mixed": {
+   "source": "\nJ1: S1 -> S2; k1*S1\nJ2: S2 -> ; k2*S2\nJ3: X -> S3; k3*S4\nJ4: Z -> W; kz*Z\nJ5: A -> B; -kn\nS1=10; S2=0; S3=0; S4=0; X=1; Z=0; W=0; A=1; B=0\nk1=0.1; k2=0.2; k3=1; kz=1; kn=1; kunused=5\n",
+   "payload": {
+    "timeEnd": 10
+   },
+   "report": {
+    "tool": "structure",
+    "verdict": "fail",
+    "summary": "1 errors, 6 warnings, 8 notes (flux read at t=100 (no steady state found)).",
+    "findings": [
+     {
+      "severity": "info",
+      "message": "S1 is consumed but never produced; it can only deplete.",
+      "where": "species S1",
+      "evidence": {
+       "consumedBy": [
+        "J1"
+       ]
+      }
+     },
+     {
+      "severity": "info",
+      "message": "X is consumed but never produced; it can only deplete.",
+      "where": "species X",
+      "evidence": {
+       "consumedBy": [
+        "J3"
+       ]
+      }
+     },
+     {
+      "severity": "warning",
+      "message": "S3 is produced but never consumed; it can only accumulate.",
+      "where": "species S3",
+      "evidence": {
+       "producedBy": [
+        "J3"
+       ]
+      }
+     },
+     {
+      "severity": "info",
+      "message": "Z is consumed but never produced; it can only deplete.",
+      "where": "species Z",
+      "evidence": {
+       "consumedBy": [
+        "J4"
+       ]
+      }
+     },
+     {
+      "severity": "warning",
+      "message": "W is produced but never consumed; it can only accumulate.",
+      "where": "species W",
+      "evidence": {
+       "producedBy": [
+        "J4"
+       ]
+      }
+     },
+     {
+      "severity": "info",
+      "message": "A is consumed but never produced; it can only deplete.",
+      "where": "species A",
+      "evidence": {
+       "consumedBy": [
+        "J5"
+       ]
+      }
+     },
+     {
+      "severity": "warning",
+      "message": "B is produced but never consumed; it can only accumulate.",
+      "where": "species B",
+      "evidence": {
+       "producedBy": [
+        "J5"
+       ]
+      }
+     },
+     {
+      "severity": "warning",
+      "message": "Z starts at 0 and no reaction chain from the initial state can produce it.",
+      "where": "species Z",
+      "evidence": {}
+     },
+     {
+      "severity": "warning",
+      "message": "W starts at 0 and no reaction chain from the initial state can produce it.",
+      "where": "species W",
+      "evidence": {}
+     },
+     {
+      "severity": "warning",
+      "message": "Reaction J4 can never fire: a reactant is unreachable.",
+      "where": "reaction J4",
+      "evidence": {}
+     },
+     {
+      "severity": "info",
+      "message": "Parameter kunused is not used in any rate law, rule or event.",
+      "where": "parameter kunused",
+      "evidence": {
+       "value": 5.0
+      }
+     },
+     {
+      "severity": "error",
+      "message": "B goes negative (min -10 at t=10).",
+      "where": "species B",
+      "evidence": {
+       "min": -10.0,
+       "time": 10.0
+      }
+     },
+     {
+      "severity": "info",
+      "message": "Steady-state solver failed, flux read at t=100 instead.",
+      "where": null,
+      "evidence": {
+       "error": "steady state not found (Newton failed from the current state)"
+      }
+     },
+     {
+      "severity": "info",
+      "message": "Reaction J3 carries zero flux at t=100 (no steady state found).",
+      "where": "reaction J3",
+      "evidence": {
+       "rate": 0.0
+      }
+     },
+     {
+      "severity": "info",
+      "message": "Reaction J4 carries zero flux at t=100 (no steady state found).",
+      "where": "reaction J4",
+      "evidence": {
+       "rate": 0.0
+      }
+     }
+    ],
+    "limitations": [
+     "Reachability only follows reactants to products; a reaction gated to zero by a modifier is caught only by the flux check.",
+     "Zero-flux and stiffness use the default initial state and one steady state (or the end of a simulation if the solver fails); other states may differ.",
+     "Stiffness ratio uses Jacobian eigenvalues at t=0 and is a heuristic.",
+     "Parameter use is read from the SBML math; parameters only referenced in comments or plots count as unused."
+    ],
+    "runtimeSec": 0.000941540998610435
+   }
+  },
+  "clean": {
+   "source": "J1: S1 -> S2; k*S1\nJ2: S2 -> S1; k*S2\nS1=1; k=1",
+   "payload": {},
+   "report": {
+    "tool": "structure",
+    "verdict": "pass",
+    "summary": "0 errors, 0 warnings, 0 notes (flux read at steady state).",
+    "findings": [],
+    "limitations": [
+     "Reachability only follows reactants to products; a reaction gated to zero by a modifier is caught only by the flux check.",
+     "Zero-flux and stiffness use the default initial state and one steady state (or the end of a simulation if the solver fails); other states may differ.",
+     "Stiffness ratio uses Jacobian eigenvalues at t=0 and is a heuristic.",
+     "Parameter use is read from the SBML math; parameters only referenced in comments or plots count as unused."
+    ],
+    "runtimeSec": 0.00017808300071919803
+   }
+  },
+  "stiff": {
+   "source": "J1: A -> B; k1*A\nJ2: B -> C; k2*B\nA=1;B=0;C=0;k1=1000;k2=0.01",
+   "payload": {},
+   "report": {
+    "tool": "structure",
+    "verdict": "pass",
+    "summary": "0 errors, 2 warnings, 3 notes (flux read at steady state).",
+    "findings": [
+     {
+      "severity": "info",
+      "message": "A is consumed but never produced; it can only deplete.",
+      "where": "species A",
+      "evidence": {
+       "consumedBy": [
+        "J1"
+       ]
+      }
+     },
+     {
+      "severity": "warning",
+      "message": "C is produced but never consumed; it can only accumulate.",
+      "where": "species C",
+      "evidence": {
+       "producedBy": [
+        "J2"
+       ]
+      }
+     },
+     {
+      "severity": "warning",
+      "message": "Stiff at t=0 (heuristic): eigenvalue real-part ratio 1e+05. Use an implicit solver (CVODE).",
+      "where": null,
+      "evidence": {
+       "ratio": 100000.0,
+       "eigenvalues": [
+        [
+         -1000.0,
+         0.0
+        ],
+        [
+         -0.01,
+         0.0
+        ],
+        [
+         0.0,
+         0.0
+        ]
+       ]
+      }
+     },
+     {
+      "severity": "info",
+      "message": "Reaction J1 carries zero flux at steady state.",
+      "where": "reaction J1",
+      "evidence": {
+       "rate": 0.0
+      }
+     },
+     {
+      "severity": "info",
+      "message": "Reaction J2 carries zero flux at steady state.",
+      "where": "reaction J2",
+      "evidence": {
+       "rate": 0.0
+      }
+     }
+    ],
+    "limitations": [
+     "Reachability only follows reactants to products; a reaction gated to zero by a modifier is caught only by the flux check.",
+     "Zero-flux and stiffness use the default initial state and one steady state (or the end of a simulation if the solver fails); other states may differ.",
+     "Stiffness ratio uses Jacobian eigenvalues at t=0 and is a heuristic.",
+     "Parameter use is read from the SBML math; parameters only referenced in comments or plots count as unused."
+    ],
+    "runtimeSec": 0.0001884580015030224
+   }
+  }
+ }
+}

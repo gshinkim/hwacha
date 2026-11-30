@@ -1,0 +1,3 @@
+observableId	observableFormula	noiseFormula	observableTransformation	noiseDistribution
+obsA	S1	0.05	lin	normal
+obsB	S2	sd_B	lin	normal

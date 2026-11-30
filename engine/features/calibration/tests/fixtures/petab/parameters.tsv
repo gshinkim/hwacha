@@ -1,0 +1,4 @@
+parameterId	parameterScale	lowerBound	upperBound	nominalValue	estimate
+k1	log10	0.001	10	0.3	1
+k2	log10	0.001	10	0.1	1
+sd_B	log10	0.001	10	0.1	1

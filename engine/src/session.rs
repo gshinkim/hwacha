@@ -1,0 +1,308 @@
+//! Port of `Session` in server/nitro_server.py: one model, rebuilt only when the Antimony text changes,
+//! plus loadModel / timeCourse (ODE and Gillespie) / steadyState with the same rules and messages.
+//! Non-finite numbers stay NaN/inf in these structs (the GUI shows a gap).
+use crate::Error;
+use roadrunner_nitro::rr::{Matrix, RoadRunner};
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Ordered (id, value) pairs: model order matters to the GUI, so no HashMap.
+pub type Values = Vec<(String, f64)>;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanOptions { pub varying_parameter: String, pub varying_parameter_value: f64 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Stochastic { pub replicates: usize, pub seed: u64 }
+impl Default for Stochastic { fn default() -> Self { Stochastic { replicates: 1, seed: 0 } } }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeCourseRequest {
+    pub start_time: f64,
+    pub end_time: f64,
+    pub number_of_points: usize,
+    /// UI names: bare species = concentration, "S1'" = d[S1]/dt, anything else a roadrunner selector
+    pub selection_list: Vec<String>,
+    #[serde(default = "yes")]
+    pub reset_initial_conditions: bool,
+    /// setValue names: "init([S1])" or a parameter id
+    #[serde(default)]
+    pub variable_values: Values,
+    #[serde(default)]
+    pub parameter_scan_options: Option<ScanOptions>,
+    #[serde(default)]
+    pub stochastic: Option<Stochastic>,
+}
+fn yes() -> bool { true }
+impl Default for TimeCourseRequest {
+    fn default() -> Self {
+        TimeCourseRequest { start_time: 0.0, end_time: 10.0, number_of_points: 101, selection_list: vec![], reset_initial_conditions: true,
+                            variable_values: vec![], parameter_scan_options: None, stochastic: None }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SteadyStateRequest { pub variable_values: Values, pub parameter_scan_options: Option<ScanOptions> }
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    pub floating_species: Values,
+    pub boundary_species: Values,
+    pub reactions: Vec<String>,
+    pub parameters: Values,
+    /// COPASI shows rate-rule parameters as "ODEs"; rule-defined values are read-only
+    pub rate_rules: Vec<String>,
+    pub assignment_rules: Vec<String>,
+    pub rule_species: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeCourse {
+    pub column_names: Vec<String>,
+    pub rows: Vec<Vec<f64>>,
+    /// Gillespie only: replicates finished, base seed, stopped early
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replicates: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancelled: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct NamedMatrix { pub rows: Vec<String>, pub columns: Vec<String>, pub values: Vec<Vec<f64>> }
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Named { pub name: String, pub value: f64 }
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteadyState {
+    pub value: f64,
+    pub concentrations: Vec<Named>,
+    /// (real, imaginary)
+    pub eigen_values: Vec<(f64, f64)>,
+    pub jacobian: NamedMatrix,
+    pub concentration_control: NamedMatrix,
+    pub flux_control: NamedMatrix,
+    pub elasticities: NamedMatrix,
+}
+
+/// te.loada: Antimony -> SBML (pure-Rust parser) -> RoadRunner.
+pub fn load(source: &str) -> Result<RoadRunner, Error> {
+    let loaded = antimony::parse(source);
+    if loaded.has_errors() { return Err(Error::value(loaded.diagnostics.to_string())); }
+    let mut rr = RoadRunner::new();
+    rr.load_sbml(&antimony::sbml::write_sbml(&loaded.document), None)?;
+    Ok(rr)
+}
+
+/// Variables of <assignmentRule variable="..."> in the model's SBML (tellurium_nitro reads them the same way).
+pub fn assignment_rule_ids(rr: &RoadRunner) -> Vec<String> {
+    let sbml = rr.get_sbml().unwrap_or_default();
+    sbml.split('<').skip(1).filter_map(|tag| {
+        let tag = &tag[..tag.find('>')?];
+        let name = tag.split(|c: char| c.is_whitespace() || c == '/').next()?;
+        if name.rsplit(':').next() != Some("assignmentRule") { return None; }
+        let i = tag.find(" variable")? + " variable".len();
+        let v = tag[i..].trim_start().strip_prefix('=')?.trim_start().strip_prefix('"')?;
+        Some(v[..v.find('"')?].to_string())
+    }).collect()
+}
+
+/// Species set by assignment rules: roadrunner lists them neither as floating nor boundary.
+pub fn rule_species(rr: &RoadRunner) -> Vec<String> {
+    let (params, comps) = (rr.global_parameter_ids(), rr.compartment_ids());
+    assignment_rule_ids(rr).into_iter().filter(|s| !params.contains(s) && !comps.contains(s)).collect()
+}
+
+/// UI names -> roadrunner selectors. Bare species = concentration; "S1'" = d[S1]/dt like COPASI's S1.Rate.
+pub fn selectors(rr: &RoadRunner, names: &[String]) -> Vec<String> {
+    let species = species(rr);
+    names.iter().map(|s| match s.strip_suffix('\'') {
+        _ if species.contains(s) => format!("[{s}]"),
+        Some(b) if species.contains(&b.to_string()) => format!("[{b}]'"),
+        _ => s.clone(),
+    }).collect()
+}
+
+fn species(rr: &RoadRunner) -> Vec<String> { let mut s = rr.floating_ids(); s.extend(rr.boundary_ids()); s }
+
+/// variableValues (+ the scan point) onto `rr`; returns whether an init(...) value was set.
+fn apply(rr: &mut RoadRunner, values: &Values, scan: &Option<ScanOptions>) -> Result<bool, Error> {
+    let mut items = values.clone();
+    if let Some(s) = scan {
+        items.retain(|(k, _)| *k != s.varying_parameter);
+        items.push((s.varying_parameter.clone(), s.varying_parameter_value));
+    }
+    let rules = if items.is_empty() { vec![] } else { assignment_rule_ids(rr) };
+    let mut init = false;
+    for (name, v) in &items {
+        if rules.contains(name) {
+            return Err(Error::value(format!("'{name}' is set by an assignment rule; change the rule or its inputs instead.")));
+        }
+        init |= name.starts_with("init(");
+        rr.set_value(name, *v)?;
+    }
+    Ok(init)
+}
+
+fn rows(m: &Matrix) -> Vec<Vec<f64>> { (0..m.nr).map(|i| m.data[i * m.nc..(i + 1) * m.nc].to_vec()).collect() }
+
+fn named(m: Matrix) -> NamedMatrix { NamedMatrix { values: rows(&m), rows: m.rows, columns: m.cols } }
+
+fn grid(rr: &mut RoadRunner, p: &TimeCourseRequest, sel: &[String]) -> Result<Vec<Vec<f64>>, Error> {
+    let s = selectors(rr, sel);
+    rr.set_selections(&s)?;
+    (rr.start, rr.end, rr.points) = (p.start_time, p.end_time, p.number_of_points);
+    Ok(rows(rr.simulate()?))
+}
+
+#[derive(Default)]
+pub struct Session { source: Option<String>, rr: Option<RoadRunner>, dirty_init: bool }
+
+impl Session {
+    pub fn new() -> Session { Session::default() }
+
+    pub fn source(&self) -> Option<&str> { self.source.as_deref() }
+
+    /// The model, (re)loaded when `source` is given and differs from the current text.
+    pub fn model(&mut self, source: Option<&str>) -> Result<&mut RoadRunner, Error> {
+        if let Some(s) = source.filter(|s| Some(*s) != self.source.as_deref()) {
+            self.rr = Some(load(s)?);
+            self.source = Some(s.to_string());
+            self.dirty_init = false;
+        }
+        self.rr.as_mut().ok_or_else(|| Error::runtime("No model loaded."))
+    }
+
+    /// resetAll keeps init(...) values set earlier, so a slider moved back to its default would stay applied:
+    /// reload the model instead.
+    fn reset(&mut self) -> Result<&mut RoadRunner, Error> {
+        if self.dirty_init {
+            self.rr = Some(load(self.source.as_deref().unwrap())?);
+            self.dirty_init = false;
+        } else {
+            self.model(None)?.reset_all()?;
+        }
+        self.model(None)
+    }
+
+    fn apply(&mut self, values: &Values, scan: &Option<ScanOptions>) -> Result<(), Error> {
+        let init = apply(self.model(None)?, values, scan);
+        self.dirty_init |= init.as_ref().is_ok_and(|b| *b); // set before the failing value was reached too
+        init.map(|_| ())
+    }
+
+    pub fn load_model(&mut self, source: Option<&str>) -> Result<ModelInfo, Error> {
+        let rr = self.model(source)?;
+        let rules = assignment_rule_ids(rr);
+        let vals = |rr: &mut RoadRunner, ids: Vec<String>, conc: bool| -> Result<Values, Error> {
+            ids.into_iter().filter(|s| !rules.contains(s))
+                .map(|s| Ok((s.clone(), rr.get_value(&if conc { format!("[{s}]") } else { s })?))).collect()
+        };
+        let (f, b, p) = (rr.floating_ids(), rr.boundary_ids(), rr.global_parameter_ids());
+        let (fl, bd, pa) = (vals(rr, f, true)?, vals(rr, b, true)?, vals(rr, p, false)?);
+        Ok(ModelInfo {
+            floating_species: fl, boundary_species: bd, parameters: pa,
+            reactions: rr.reaction_ids(),
+            rate_rules: rr.rate_rule_ids(),
+            assignment_rules: rr.global_parameter_ids().into_iter().filter(|p| rules.contains(p)).collect(),
+            rule_species: rule_species(rr),
+        })
+    }
+
+    /// Stochastic requests run [`gillespie`] on private models; to keep a shared session free meanwhile,
+    /// call `gillespie(session.source(), ..)` yourself outside its lock (as the Python server did).
+    pub fn time_course(&mut self, source: Option<&str>, p: &TimeCourseRequest, cancel: &AtomicBool) -> Result<TimeCourse, Error> {
+        self.model(source)?;
+        if p.stochastic.is_some() {
+            return gillespie(self.source.as_deref().unwrap(), p, cancel);
+        }
+        if p.reset_initial_conditions { self.reset()?; }
+        self.apply(&p.variable_values, &p.parameter_scan_options)?;
+        let sel = time_first(&p.selection_list);
+        let rows = grid(self.model(None)?, p, &sel)?;
+        Ok(TimeCourse { column_names: sel, rows, ..Default::default() })
+    }
+
+    pub fn steady_state(&mut self, source: Option<&str>, p: &SteadyStateRequest) -> Result<SteadyState, Error> {
+        self.model(source)?;
+        self.reset()?;
+        self.apply(&p.variable_values, &p.parameter_scan_options)?;
+        let rr = self.model(None)?;
+        let value = rr.steady_state()?;
+        let (nf, nr) = (rr.floating_ids().len(), rr.reaction_ids().len());
+        let mca = nf > 0 && nr > 0;
+        let eigen_values = if nf > 0 { rr.full_eigenvalues()? } else { vec![] };
+        let jacobian = if nf > 0 { named(rr.full_jacobian()?) } else { NamedMatrix::default() };
+        let concentration_control = if mca { named(rr.cc_matrix(true)?) } else { NamedMatrix::default() };
+        let flux_control = if mca { named(rr.fcc_matrix(true)?) } else { NamedMatrix::default() };
+        let elasticities = if mca { named(rr.elasticity_matrix(true)?) } else { NamedMatrix::default() };
+        // COPASI lists every species (floating, boundary, rule-defined) in its steady-state table
+        let sp = species(rr);
+        let mut keys: Vec<(String, String)> = sp.iter().map(|s| (s.clone(), format!("[{s}]"))).collect();
+        keys.extend(rule_species(rr).into_iter().filter(|s| !sp.contains(s)).map(|s| (s.clone(), s)));
+        let concentrations = keys.into_iter().map(|(name, k)| Ok(Named { name, value: rr.get_value(&k)? })).collect::<Result<_, Error>>()?;
+        Ok(SteadyState { value, concentrations, eigen_values, jacobian, concentration_control, flux_control, elasticities })
+    }
+}
+
+fn time_first(names: &[String]) -> Vec<String> {
+    std::iter::once("time".to_string()).chain(names.iter().filter(|s| *s != "time").cloned()).collect()
+}
+
+/// Gillespie SSA on a fixed grid, by the engine's ensemble (`gillespie_runs`). n > 1 returns the mean plus
+/// "X + sd" / "X - sd" species columns. On cancel it stops and returns the replicates done so far.
+pub fn gillespie(source: &str, p: &TimeCourseRequest, cancel: &AtomicBool) -> Result<TimeCourse, Error> {
+    let st = p.stochastic.clone().unwrap_or_default();
+    let (n, seed) = (st.replicates, st.seed);
+    if !(1..=1000).contains(&n) { return Err(Error::value("Replicates must be between 1 and 1000.")); }
+    if !p.reset_initial_conditions {
+        return Err(Error::value("Stochastic runs start from the initial conditions; turn on 'Reset initial conditions'."));
+    }
+    let sel = time_first(&p.selection_list);
+    let mut g = load(source)?;
+    apply(&mut g, &p.variable_values, &p.parameter_scan_options)?;
+    g.reset()?; // init(...) values into the state
+    let s = selectors(&g, &sel);
+    g.set_selections(&s)?;
+    // The engine's ensemble (run i: seed + i, all cores) has no cancel hook: call it a core-count
+    // chunk at a time and check between chunks.
+    // Replicate i keeps its old stream: rr.simulate after set_seed(s) draws from s + 0x9E37_79B9_7F4A_7C15
+    // (the engine's run_seed), gillespie_runs from base + i.
+    let (chunk, base) = (std::thread::available_parallelism().map_or(1, |c| c.get()), seed.wrapping_add(0x9E37_79B9_7F4A_7C15));
+    let (nrow, ncol) = (p.number_of_points, sel.len());
+    let mut runs: Vec<Vec<Vec<f64>>> = vec![];
+    while runs.len() < n && !cancel.load(Ordering::Relaxed) {
+        let m = chunk.min(n - runs.len());
+        let y = g.gillespie_runs(m, p.start_time, p.end_time, nrow, Some(base.wrapping_add(runs.len() as u64)))?;
+        if y.iter().any(|v| v.is_nan()) { return Err(Error::runtime("A Gillespie replicate failed (non-finite values).")); }
+        runs.extend(y.chunks(nrow * ncol).map(|r| r.chunks(ncol).map(<[f64]>::to_vec).collect()));
+    }
+    if runs.is_empty() { return Err(Error::runtime("Cancelled before the first replicate finished.")); }
+    let (k, sp) = (runs.len(), species(&g));
+    let mean: Vec<Vec<f64>> = (0..nrow).map(|r| (0..ncol).map(|c| runs.iter().map(|x| x[r][c]).sum::<f64>() / k as f64).collect()).collect();
+    let mut cols = sel.clone();
+    let mut out = mean.clone();
+    if k > 1 {
+        let idx: Vec<usize> = (0..ncol).filter(|&c| sp.contains(&sel[c])).collect();
+        cols.extend(idx.iter().map(|&c| format!("{} + sd", sel[c])));
+        cols.extend(idx.iter().map(|&c| format!("{} - sd", sel[c])));
+        for (r, row) in out.iter_mut().enumerate() {
+            let sd: Vec<f64> = idx.iter().map(|&c| {
+                let m = mean[r][c];
+                (runs.iter().map(|x| (x[r][c] - m).powi(2)).sum::<f64>() / (k - 1) as f64).sqrt()
+            }).collect();
+            row.extend(idx.iter().zip(&sd).map(|(&c, s)| mean[r][c] + s));
+            row.extend(idx.iter().zip(&sd).map(|(&c, s)| mean[r][c] - s));
+        }
+    }
+    Ok(TimeCourse { column_names: cols, rows: out, replicates: Some(k), seed: Some(seed), cancelled: Some(k < n) })
+}

@@ -1,0 +1,13 @@
+{
+ "main": [
+  {
+   "description": "SBML L2V4 representation of Goldbeter1991 - Min Mit Oscil",
+   "fileSize": "20587",
+   "md5sum": "e646e97a6441daa1ed7ecc7eaaf1f23d",
+   "mimeType": "application/xml",
+   "name": "BIOMD0000000003_url.xml",
+   "sha1sum": "c35be34bc2ea3bcc2d70e02258fd9adb7ce39092",
+   "sha256sum": "a633872e4c602922e85ac487ef52ac8bd8ead762ec7c0f86f9e93032a84c90f5"
+  }
+ ]
+}
