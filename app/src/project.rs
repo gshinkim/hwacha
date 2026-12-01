@@ -48,9 +48,16 @@ impl Default for Project {
 }
 
 /// App-wide settings (not per project).
-#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
-pub struct Settings { pub light: bool, pub last_project: Option<String>, pub hide_sliders: bool }
+pub struct Settings {
+    pub light: bool, pub last_project: Option<String>, pub hide_sliders: bool,
+    /// Antimony editor font size (points); `auto_simulate`: picking an example also runs the current panel.
+    pub editor_font: f32, pub auto_simulate: bool,
+}
+impl Default for Settings {
+    fn default() -> Self { Settings { light: false, last_project: None, hide_sliders: false, editor_font: 13.0, auto_simulate: false } }
+}
 
 /// Summary row for the start screen.
 #[derive(Clone, Debug)]
@@ -121,7 +128,7 @@ pub struct Example { pub name: String, pub text: &'static str, pub preset: Optio
 macro_rules! ex { ($f:literal) => { ($f, include_str!(concat!("../assets/examples/", $f))) } }
 const FILES: &[(&str, &str)] = &[
     ex!("BIOMD0000000010.ant"), ex!("BIOMD0000000042.ant"), ex!("BIOMD0000000833.ant"),
-    ex!("Schokker2013-A-mathematical-model-representing-cellular-immune-development-and-response-to-Salmonella-of-chicken-intestinal-tissue.ant"),
+    ex!("Schokker2013-Salmonella-Immune-Response.ant"),
     ex!("Two-Tank-Model.ant"), ex!("default-model.ant"), ex!("enzyme-catalyzed-three-step-pathway.txt"),
     ex!("example-big-model.ant"), ex!("example-large-model.txt"), ex!("feedback-oscillator-model.txt"),
     ex!("five-step-closed-mass-action-pathway.ant"), ex!("five-step-mass-action-pathway.ant"),
@@ -182,8 +189,11 @@ mod tests {
         assert_eq!(s.list().len(), 2);
         s.delete(&b.id).unwrap();
         assert_eq!(s.list().len(), 1);
-        s.save_settings(&Settings { light: true, last_project: Some(a.id.clone()), hide_sliders: false }).unwrap();
-        assert!(s.settings().light);
+        // settings written before the font and auto-simulate options existed get their defaults
+        assert_eq!(serde_json::from_str::<Settings>(r#"{"light":true}"#).unwrap().editor_font, 13.0);
+        let set = Settings { light: true, last_project: Some(a.id.clone()), editor_font: 17.0, auto_simulate: true, ..Default::default() };
+        s.save_settings(&set).unwrap();
+        assert_eq!(s.settings(), set);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -193,6 +203,9 @@ mod tests {
         assert_eq!(ex.len(), 30);
         let jw = ex.iter().find(|e| e.name == "Jana Wolf Glycolytic Model").unwrap();
         assert_eq!(jw.preset, Some((0.0, 5.0, 500)));
+        // names fit the Examples menu and drop-down (#6)
+        assert!(ex.iter().any(|e| e.name == "Schokker2013 Salmonella Immune Response"));
+        for e in &ex { assert!(e.name.len() <= 48, "{} is too long for the menu", e.name); }
     }
 
     #[test]

@@ -73,6 +73,7 @@ fn screens(light: bool) {
         let mut h = harness(&s, light, size);
         until(&mut h, "start", |h| h.query_by_label("View").is_some());
         h.state_mut().load_example("Jana Wolf Glycolytic Model");
+        h.state_mut().run_task(Task::TimeCourse);
         until(&mut h, "example", |h| !h.state().plotted().is_empty());
         h.state_mut().hide_run_time();
         check(&mut h, &format!("main_{s}"), Some("Model"));

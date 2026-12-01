@@ -61,7 +61,12 @@ impl Editor {
                     let c = if error_line == Some(n + 1) { p.danger } else { p.text_faint };
                     job.append(&format!("{l}\n"), 0.0, TextFormat { font_id: font.clone(), color: c, line_height: line_height(&font), ..Default::default() });
                 }
-                ui.add(egui::Label::new(job).selectable(false));
+                // the gutter sits on a slightly different shade from the text, as long as the editor (#13)
+                let rows = lines.max(24) as f32 * line_height(&font).unwrap_or(font.size);
+                egui::Frame::NONE.fill(gutter_bg(&p)).inner_margin(egui::Margin { left: 4, right: 6, top: 0, bottom: 0 }).show(ui, |ui| {
+                    ui.set_min_height(rows);
+                    ui.add(egui::Label::new(job).selectable(false));
+                });
                 let out = egui::TextEdit::multiline(&mut self.text)
                     .id(id)
                     .code_editor()
@@ -92,6 +97,9 @@ fn step(from: &mut Vec<String>, to: &mut Vec<String>, text: &mut String) -> bool
 
 /// Code reads easier at 1.5x leading; gutter and text share it so line numbers stay aligned.
 fn line_height(font: &FontId) -> Option<f32> { Some((font.size * 1.5).round()) }
+
+/// The line-number gutter: the editor background moved 6% toward the text colour.
+fn gutter_bg(p: &elegance::Palette) -> Color32 { p.input_bg.lerp_to_gamma(p.text, 0.06) }
 
 /// Colour Antimony: comments, strings, numbers, keywords, `$` boundary marks and arrows.
 pub fn highlight(src: &str, font: &FontId, p: &elegance::Palette, error_line: Option<usize>) -> LayoutJob {
@@ -165,5 +173,10 @@ mod tests {
         let src = "// c\nJ1: $A -> B; k*A \"x\"\nk = 1.5e-3 /* m\nn */ é";
         let job = highlight(src, &FontId::monospace(12.0), &elegance::Palette::slate(), Some(2));
         assert_eq!(job.text, src);
+    }
+
+    #[test]
+    fn gutter_has_its_own_shade() {
+        for p in [crate::app::theme(false).palette, crate::app::theme(true).palette] { assert_ne!(gutter_bg(&p), p.input_bg); }
     }
 }
