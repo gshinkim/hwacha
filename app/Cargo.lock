@@ -3107,6 +3107,7 @@ dependencies = [
  "hwacha-validation",
  "image",
  "pd-app",
+ "pd-core",
  "rfd",
  "rustls-rustcrypto",
  "serde",

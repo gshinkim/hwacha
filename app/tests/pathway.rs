@@ -65,6 +65,44 @@ fn example_light() { shot(true, "pathway_example_light", None); }
 #[test]
 fn imported_drawing_light() { shot(true, "pathway_sbml_light", Some(&imported())); }
 
+/// Issue #2: a diagram arranged in the Pathway tab (one node moved, resized and recoloured, then
+/// "Apply to model") is exported as SBML Layout + Render and, imported again, opens as arranged.
+#[test]
+fn arranged_diagram_round_trips_through_sbml_layout_and_render() {
+    let src = "model m\n  J1: S1 -> S2; k1*S1\n  J2: S2 -> S3; k2*S2\n  S1 = 10; S2 = 0; S3 = 0; k1 = 0.3; k2 = 0.1\nend\n";
+    let mut m = hwacha_pathway::designer(src).unwrap().model().clone();
+    let s = m.species_mut().find(|s| s.id == "S2").unwrap();
+    s.center.x += 137.0;
+    s.center.y -= 59.0;
+    (s.width, s.height) = (120.0, 55.0);
+    s.style.has_custom_style = true;
+    s.style.fill_color.0 = [200, 30, 40, 255];
+    s.style.border_color.0 = [10, 90, 20, 255];
+    s.style.border_width = 3.0;
+    let text = hwacha_pathway::with_diagram(src, &m);
+    let sbml = hwacha_pathway::export_sbml(&hwacha_pathway::antimony_to_sbml(&text).unwrap(), &text).unwrap();
+    for ns in [hwacha_pathway::layout::LAYOUT, hwacha_pathway::layout::RENDER] { assert!(sbml.contains(ns), "no {ns} in\n{sbml}"); }
+    for tag in ["layout:speciesGlyph", "layout:reactionGlyph", "layout:speciesReferenceGlyph", "layout:curve", "layout:textGlyph", "render:style"] {
+        assert!(sbml.contains(&format!("<{tag}")), "no {tag} in the export");
+    }
+    // Open the file again: SBML import, then the Pathway tab's diagram.
+    let ant = hwacha_sbml_import::sbml_to_antimony(&sbml).unwrap().antimony;
+    let (name, file) = hwacha_pathway::designer_file(&ant);
+    assert_eq!(name, "model.xml", "the import kept no drawing:\n{ant}");
+    let back = pd_core::sbml::import(&file, &pd_core::antimony::ImportOptions { seed: 1 }).unwrap();
+    assert!(back.had_layout);
+    for s in m.species() {
+        let t = back.model.species().iter().find(|t| t.id == s.id).unwrap();
+        let near = |a: f64, b: f64| (a - b).abs() < 0.01;
+        assert!(near(s.center.x, t.center.x) && near(s.center.y, t.center.y), "{}: at {:?}, came back at {:?}", s.id, s.center, t.center);
+        assert!(near(s.width, t.width) && near(s.height, t.height), "{}: size {}x{} came back {}x{}", s.id, s.width, s.height, t.width, t.height);
+        if s.id == "S2" {
+            assert_eq!((t.style.fill_color.0, t.style.border_color.0), ([200, 30, 40, 255], [10, 90, 20, 255]), "S2 colours");
+            assert!(near(t.style.border_width, 3.0), "S2 border width {}", t.style.border_width);
+        }
+    }
+}
+
 #[test]
 fn add_species_then_apply() {
     let mut h = harness("edit", false);

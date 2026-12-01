@@ -51,6 +51,8 @@ required-features = ["assistant"]
 
 [dev-dependencies]
 egui_kittest = { version = "0.37", features = ["wgpu", "snapshot"] }
+# already built through pd-app; tests/pathway.rs reopens exported SBML with it
+pd-core = { git = "https://github.com/sys-bio/PathwayDesigner-rs", rev = "0732fe1cf0cc591d863986979cf0132136cb69b7" }
 
 # standalone: not part of another workspace
 [workspace]
