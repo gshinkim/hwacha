@@ -26,7 +26,7 @@ pub enum ModelStatus { Empty, Loading, Loaded, Error(String) }
 pub(crate) enum Action {
     NewProject, Import, BioModels, ExportAnt, Export(&'static str), ExportCsv, ExportPng, ExportPdf, CopyPng, CloseProject, OpenProject(String),
     DeleteProject(String), Run, RunTask(Task), Stop, SetTask(Task), ToggleSliders, ToggleTheme, LoadExample(usize),
-    Restore(usize), About, Url(&'static str), ShowTab(Tab),
+    Restore(usize), About, Prefs, Url(&'static str), ShowTab(Tab),
 }
 
 /// A number box that rejects bad input with a reason and keeps the old value (§7.1).
@@ -68,6 +68,7 @@ pub struct State {
     pub(crate) assistant: workspaces::ai::Assistant,
     pub(crate) plot_rect: egui::Rect,
     pub(crate) about: bool,
+    pub(crate) prefs: bool,
     pub(crate) biomodels: crate::biomodels::BioModels,
     saved: Vec<u8>,
     last_save_check: f64,
@@ -120,7 +121,7 @@ impl HwachaApp {
             #[cfg(feature = "assistant")]
             assistant: Default::default(),
             plot_rect: egui::Rect::NOTHING,
-            about: false, biomodels: Default::default(), saved: vec![], last_save_check: 0.0, pending: vec![], exports: vec![], python: None, text_python: false, focus_tab: None,
+            about: false, prefs: false, biomodels: Default::default(), saved: vec![], last_save_check: 0.0, pending: vec![], exports: vec![], python: None, text_python: false, focus_tab: None,
         };
         #[cfg(feature = "assistant")]
         { st.assistant.chats_dir = Some(st.store.chats_dir()); }
@@ -172,6 +173,11 @@ impl HwachaApp {
     pub fn hide_run_time(&mut self) { self.st.run_ms = None; }
     /// Help > About Hwacha (tests, snapshots).
     pub fn show_about(&mut self) { self.st.about = true; }
+    /// App settings (tests); `save_settings` writes them as the Preferences dialog does.
+    pub fn settings_mut(&mut self) -> &mut Settings { &mut self.st.settings }
+    pub fn save_settings(&mut self) { let _ = self.st.store.save_settings(&self.st.settings); }
+    /// Whether tab `t` is the one in view in its pane (tests).
+    pub fn shows(&self, t: Tab) -> bool { self.layout.active_tabs().contains(&&t) }
     /// Offer a model change for review, as a workspace does (tests, snapshots).
     pub fn propose(&mut self, title: &str, text: &str) { self.st.proposal = Some(workspaces::Proposal { title: title.into(), text: text.into() }); }
 }
@@ -192,6 +198,7 @@ impl HwachaApp {
         st.shortcuts(ui);
 
         egui::Panel::top("menubar").frame(egui::Frame::NONE.fill(pal.card)).show(ui, |ui| st.menu_bar(ui));
+        egui::Panel::top("toolbar").frame(egui::Frame::NONE.fill(pal.card).inner_margin(egui::Margin::symmetric(8, 4))).show(ui, |ui| st.toolbar(ui));
         egui::Panel::bottom("status").frame(egui::Frame::NONE.fill(pal.card).inner_margin(egui::Margin::symmetric(12, 4))).show(ui, |ui| st.status_bar(ui));
         // the task panel sets up the Results tabs: shown while one is in view, a workspace brings its own controls
         let results = self.layout.active_tabs().iter().any(|t| matches!(t, Tab::Plot | Tab::Text | Tab::Plot3d | Tab::Steady));
@@ -543,7 +550,13 @@ impl State {
                     None => {}
                 }
             }
-            Action::SetTask(t) => self.task = t,
+            Action::SetTask(t) => {
+                self.task = t;
+                // from a workspace, a toolbar panel button brings back the results (and with them the task panel)
+                if !layout.active_tabs().iter().any(|t| matches!(t, Tab::Plot | Tab::Text | Tab::Plot3d | Tab::Steady)) {
+                    layout.activate(&if t == Task::Steady { Tab::Steady } else { Tab::Plot });
+                }
+            }
             Action::ToggleSliders => { self.settings.hide_sliders ^= true; let _ = self.store.save_settings(&self.settings); }
             Action::ToggleTheme => { self.settings.light ^= true; let _ = self.store.save_settings(&self.settings); }
             Action::LoadExample(i) => {
@@ -558,10 +571,13 @@ impl State {
                 }
                 self.info = None; // the old model's variables no longer apply
                 self.fields.clear();
+                // nor do its results: no tab may show the previous model's run (#26)
+                (self.outcome, self.steady, self.run_error) = (None, None, None);
                 self.model_changed(0.0);
                 layout.activate(&Tab::Model);
                 if replaced { self.toast(&format!("Loaded {name}. It replaced this project's model."), Some("Press ⌘Z in the editor to bring your model back.")); }
-                self.start(Task::TimeCourse);
+                // loading is not running (#7); with the preference on, run the panel in use, never a fixed time course (#26)
+                if self.settings.auto_simulate { self.start(self.task); }
             }
             Action::Restore(i) => {
                 let Some(h) = self.project.as_ref().and_then(|p| p.history.get(i)).cloned() else { return };
@@ -572,6 +588,7 @@ impl State {
                 layout.activate(&tab);
             }
             Action::About => self.about = true,
+            Action::Prefs => self.prefs = true,
             Action::Url(u) => self.runner.egui.open_url(egui::OpenUrl::new_tab(u)),
             Action::ShowTab(t) => { layout.activate(&t); }
         }
@@ -727,6 +744,28 @@ impl State {
         self.pending.extend(out);
     }
 
+    /// The toolbar under the menus: file buttons with Iridium's icons, then the analysis panels (as Iridium's toolbar), then Preferences.
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        let has = self.project.is_some();
+        let icon = |ui: &mut egui::Ui, key: &'static str, png: &'static [u8], label: &str, tip: &str, on: bool| {
+            let img = egui::Image::new(&texture(ui.ctx(), key, png)).fit_to_exact_size(egui::vec2(18.0, 18.0));
+            ui.add_enabled(on, egui::Button::image_and_text(img, label).min_size(egui::vec2(0.0, 30.0))).on_hover_text(tip).clicked()
+        };
+        ui.horizontal(|ui| {
+            if icon(ui, "tb-new", include_bytes!("../assets/toolbar/new.png"), "New", "New project (⌘N)", true) { self.push(Action::NewProject); }
+            if icon(ui, "tb-open", include_bytes!("../assets/toolbar/open.png"), "Open", "Open an Antimony or SBML file (⌘O)", true) { self.push(Action::Import); }
+            if icon(ui, "tb-save", include_bytes!("../assets/toolbar/save.png"), "Save", "Save the model as Antimony (⌘S)", has) { self.push(Action::ExportAnt); }
+            ui.separator();
+            for (t, l, tip) in [(Task::TimeCourse, "Time Course", "Time-course simulation panel"), (Task::Steady, "Steady", "Steady-state panel"),
+                              (Task::Scan, "Scan", "Parameter scan panel"), (Task::History, "History", "Past runs")] {
+                let b = Button::new(l).enabled(has);
+                if ui.add(if self.task == t { b } else { b.outline() }).on_hover_text(tip).clicked() { self.push(Action::SetTask(t)); }
+            }
+            ui.separator();
+            if icon(ui, "tb-prefs", include_bytes!("../assets/toolbar/preferences.png"), "Preferences", "Editor font size and example loading", true) { self.push(Action::Prefs); }
+        });
+    }
+
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         let pal = Theme::current(ui.ctx()).palette;
         ui.horizontal(|ui| {
@@ -822,12 +861,24 @@ impl State {
                 });
             });
             ui.add_space(8.0);
-            ui.label(RichText::new("Engine: RoadRunner Nitro with the pure-Rust Antimony parser. GUI: egui with egui-elegance. No Python, no web view, no server.").color(pal.text_muted));
+            ui.label(RichText::new(format!("Engine: RoadRunner Nitro {}. GUI: egui with egui-elegance. Written entirely in Rust.", env!("NITRO_VERSION"))).color(pal.text_muted));
+            ui.label(RichText::new("Supported by NIH grant P41EB023912 (Center for Reproducible Biomedical Modeling).").color(pal.text_muted));
             ui.add_space(8.0);
             ui.label(RichText::new("Licence: Iridium: MIT. WebIridium: no licence published upstream (see README).").color(pal.text_muted));
             ui.label(RichText::new("Built on WebIridium and Iridium from the Sauro Lab, University of Washington. Upstream development was supported by NIH grant P41EB023912 (Center for Reproducible Biomedical Modeling). Hwacha is an independent fork and is not endorsed by the upstream authors or funders.").color(pal.text_muted));
         });
         self.about = open;
+        let mut open = self.prefs;
+        let before = self.settings.clone();
+        Modal::new("prefs", &mut open).heading("Preferences").max_width(420.0).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Editor font size");
+                ui.add(egui::DragValue::new(&mut self.settings.editor_font).range(8.0..=32.0).speed(0.2).suffix(" pt"));
+            });
+            ui.add(elegance::Checkbox::new(&mut self.settings.auto_simulate, "Simulate an example as soon as it is selected"));
+        });
+        self.prefs = open;
+        if self.settings != before { let _ = self.store.save_settings(&self.settings); }
         if let Some((name, sbml)) = self.biomodels.show(ctx, &self.runner) { self.import_text(&name, sbml, true); }
         let mut keep = self.proposal.is_some();
         if let Some(prop) = self.proposal.clone() {
@@ -887,11 +938,14 @@ impl DockViewer for State {
 const MODEL_EXT: [&str; 4] = ["ant", "txt", "xml", "sbml"];
 
 /// The app logo texture, loaded once and kept in egui's memory (menu bar brand, About).
-fn logo(ctx: &egui::Context) -> egui::TextureHandle {
-    ctx.data_mut(|d| d.get_temp::<egui::TextureHandle>(egui::Id::unique("hwacha-logo"))).unwrap_or_else(|| {
-        let img = image::load_from_memory(crate::LOGO).expect("logo").to_rgba8();
-        let t = ctx.load_texture("hwacha-logo", egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img), Default::default());
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hwacha-logo"), t.clone()));
+fn logo(ctx: &egui::Context) -> egui::TextureHandle { texture(ctx, "hwacha-logo", crate::LOGO) }
+
+/// A bundled PNG as a texture, loaded once under `key` (logo, toolbar icons).
+fn texture(ctx: &egui::Context, key: &'static str, png: &[u8]) -> egui::TextureHandle {
+    ctx.data_mut(|d| d.get_temp::<egui::TextureHandle>(egui::Id::unique(key))).unwrap_or_else(|| {
+        let img = image::load_from_memory(png).expect("bundled png").to_rgba8();
+        let t = ctx.load_texture(key, egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img), Default::default());
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(key), t.clone()));
         t
     })
 }

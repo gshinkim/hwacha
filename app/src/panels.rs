@@ -50,11 +50,7 @@ fn section(ui: &mut egui::Ui, text: &str) {
 impl State {
     pub(crate) fn task_panel(&mut self, ui: &mut egui::Ui) {
         let pal = Theme::current(ui.ctx()).palette;
-        let tasks = [Task::TimeCourse, Task::Steady, Task::Scan, Task::History];
-        let mut i = tasks.iter().position(|t| *t == self.task).unwrap();
-        ui.add(SegmentedControl::new(&mut i, ["Time Course", "Steady", "Scan", "History"]).id_salt("task"));
-        self.task = tasks[i];
-        ui.add_space(6.0);
+        // the panel is chosen on the toolbar (#4)
         if self.task != Task::History {
             if self.run.is_some() {
                 if crate::jobs::stop_clicked(&ui.add(Button::icon_text(glyphs::STOP, "Stop").accent(Accent::Red).full_width()).on_hover_text("Cancel the run (⌘.)")) { self.push(Action::Stop); }
@@ -225,7 +221,7 @@ impl State {
         }
         let line = err.as_deref().and_then(sim::error_line);
         egui::Frame::NONE.fill(pal.input_bg).corner_radius(4.0).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
-            if self.editor.ui(ui, line, 13.0) { self.model_changed(0.4); }
+            if self.editor.ui(ui, line, self.settings.editor_font.clamp(8.0, 32.0)) { self.model_changed(0.4); }
         });
     }
 

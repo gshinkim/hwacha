@@ -53,6 +53,8 @@ fn example_runs_and_steady_state() {
     settle(&mut h);
     h.state_mut().load_example("Simple Three Step Pathway");
     settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
     assert!(!h.state().plotted().is_empty(), "{:?}", h.state().run_error());
     h.state_mut().run_task(Task::Steady);
     settle(&mut h);
@@ -64,6 +66,8 @@ fn snapshot(light: bool, name: &str) {
     let mut h = harness(name, light);
     settle(&mut h);
     h.state_mut().load_example("Jana Wolf Glycolytic Model");
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
     settle(&mut h);
     h.state_mut().hide_run_time();
     h.run_steps(6);
@@ -194,4 +198,50 @@ fn deterministic_stop_abandons_the_run() {
     h.state_mut().stop();
     settle(&mut h);
     assert!(h.state().plotted().is_empty(), "an abandoned run's result is discarded");
+}
+
+/// #7: picking an example loads it and runs nothing; #26: no tab is left showing the previous model's result.
+#[test]
+fn example_select_loads_without_simulating() {
+    let mut h = harness("noauto", false);
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    assert!(!h.state().plotted().is_empty());
+    h.state_mut().load_example("Simple Three Step Pathway");
+    settle(&mut h);
+    assert_eq!(h.state().status(), &ModelStatus::Loaded);
+    assert!(h.state().plotted().is_empty(), "the old model's plot is still shown");
+    assert!(h.state().steady_state().is_none());
+}
+
+/// #26 with the auto-simulate preference on: the panel in use runs, and its result tab is the one in view.
+#[test]
+fn auto_simulate_runs_the_panel_in_use() {
+    let mut h = harness("auto", false);
+    settle(&mut h);
+    h.state_mut().settings_mut().auto_simulate = true;
+    h.state_mut().set_task(Task::Steady);
+    h.state_mut().show_tab(Tab::Plot);
+    h.state_mut().load_example("Simple Three Step Pathway");
+    settle(&mut h);
+    assert!(h.state().steady_state().is_some(), "steady panel in use, steady state not computed");
+    assert!(h.state().plotted().is_empty(), "a time course ran behind the steady-state panel");
+    assert!(h.state().shows(Tab::Steady));
+}
+
+/// #15: the editor font size is kept across restarts.
+#[test]
+fn editor_font_persists() {
+    let dir = std::env::temp_dir().join(format!("hwacha-ui-font-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut a = HwachaApp::new(egui::Context::default(), Some(dir.clone()));
+    assert_eq!(a.settings_mut().editor_font, 13.0);
+    a.settings_mut().editor_font = 18.0;
+    a.save_settings();
+    drop(a);
+    let mut b = HwachaApp::new(egui::Context::default(), Some(dir.clone()));
+    assert_eq!(b.settings_mut().editor_font, 18.0);
+    assert!(!b.settings_mut().auto_simulate);
+    std::fs::remove_dir_all(dir).unwrap();
 }
