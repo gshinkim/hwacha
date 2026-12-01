@@ -18,6 +18,8 @@ const FPS: f64 = 30.0;
 
 /// The model the calibration, validation and assistant scenes share (the assistant proposes k1 = 0.2).
 const DECAY: &str = "model decay\n  J1: S1 -> S2; k1*S1\n  S1 = 10; S2 = 0\n  k1 = 0.1\nend\n";
+/// Birth and death, about 1000 molecules at steady state: enough events that an ensemble takes a moment.
+const BIRTH_DEATH: &str = "J1: -> X; k1\nJ2: X -> ; k2*X\nk1 = 500; k2 = 0.5; X = 0\n";
 /// Bistable switch dx/dt = k + x - x^3; the comment block sets the bifurcation parameter and range.
 const BISTABLE: &str = "/*\n[bifurcation]\nparameter: k\nmin: -1\nmax: 1\n*/\nJ1: -> x; k + x - x^3\nk = 0; x = 1.5\n";
 
@@ -313,6 +315,14 @@ impl Tut {
         self.settle(1.0);
     }
 
+    /// Click a labelled field, select all, type.
+    fn fill(&mut self, label: &str, text: &str) {
+        self.click(label);
+        self.key(Key::A, Modifiers::COMMAND);
+        self.type_text(text);
+        self.idle(0.3);
+    }
+
     fn open_view(&mut self, item: &str) {
         self.click("View");
         self.idle(0.2);
@@ -347,15 +357,22 @@ fn tutorial() {
     t.app().close_project();
     t.h.run_steps(4);
 
-    // 1. Projects
-    t.chapter("Projects and example models");
+    // 1. Projects and toolbar
+    t.chapter("Projects, toolbar and example models");
     t.say("Welcome to Hwacha, systems biology modeling in pure Rust");
     t.idle(2.2);
     t.say("Your projects are listed on the start screen");
     t.idle(0.6);
     t.click("Starter Project");
     t.settle(0.8);
-    t.say("Load an example model");
+    t.say("The toolbar: New, Open, Save, the analysis panels and Preferences");
+    for l in ["New", "Open", "Save", "Time Course", "Steady", "Scan", "History"] { t.hover(l); t.idle(0.3); }
+    t.click("Preferences");
+    t.say("Preferences set the editor font size");
+    t.idle(1.6);
+    t.key(Key::Escape, Modifiers::NONE);
+    t.idle(0.3);
+    t.say("Load an example model, it opens without running");
     t.click_contains("Example Models");
     t.idle(0.4);
     let ex = "Feedback Oscillator Model";
@@ -385,7 +402,7 @@ fn tutorial() {
 
     // 3. Time course
     t.chapter("Time course and plot");
-    t.say("Run a time course");
+    t.say("Press Simulate to run a time course");
     t.click_contains("Simulate");
     t.settle(1.0);
     t.idle(0.5);
@@ -407,16 +424,31 @@ fn tutorial() {
     t.idle(0.4);
     t.double_click();
     t.idle(1.0);
-    t.say("Choose which variables to plot");
-    let ys = t.need("S1 checkbox", |l| l == "S1", |r| r.left() < 340.0);
+    t.say("Untick a Y Axis variable and the plot updates");
     for v in ["S1", "S2"] {
         let r = t.need(v, |l| l == v, |r| r.left() < 340.0);
-        let _ = ys;
         t.click_at(pos2(r.left() + 8.0, r.center().y));
+        t.settle(0.5);
     }
+    t.idle(1.0);
+    t.say("Plot style: line width and a colour for each curve");
+    t.click("Plot style");
+    t.idle(0.5);
+    let w = t.need("Line width", |l| l == "Line width", |r| r.width() > 60.0 && r.height() < 30.0);
+    t.drag(w.lerp_inside(vec2(0.2, 0.5)), w.lerp_inside(vec2(0.32, 0.5)), 0.9);
+    t.idle(1.0);
+    t.click("Plot style");
+    t.idle(0.4);
+    t.say("Untick Always reset and each run continues from the last one");
+    t.click("Always reset initial conditions");
     t.click_contains("Simulate");
-    t.settle(0.8);
-    t.idle(0.8);
+    t.settle(0.6);
+    t.idle(1.0);
+    t.say("Reset runs once from the model's initial conditions");
+    t.click("Reset");
+    t.settle(0.6);
+    t.idle(1.0);
+    t.click("Always reset initial conditions");
     t.say("Drag a slider and the plot follows");
     t.click("Show sliders");
     t.idle(0.4);
@@ -424,6 +456,9 @@ fn tutorial() {
     t.drag(s.lerp_inside(vec2(0.35, 0.5)), s.lerp_inside(vec2(0.7, 0.5)), 1.4);
     t.settle(1.0);
     t.idle(1.0);
+    t.say("Export the plot as a vector PDF, or copy it as a PNG");
+    for b in ["Export PDF", "Copy PNG"] { t.hover(b); t.idle(0.6); }
+    t.idle(0.4);
 
     // 4. Steady state, scan, history
     t.chapter("Steady state, parameter scan, history");
@@ -446,7 +481,11 @@ fn tutorial() {
     t.chapter("Text View and 3D");
     t.say("Text View shows the numbers behind the plot");
     t.click("Text View");
-    t.idle(1.6);
+    t.idle(1.4);
+    t.say("Python gives a tellurium script for the same run");
+    t.click("Python");
+    t.idle(1.8);
+    t.click("Results");
     t.say("The 3D view stacks the scan curves");
     t.click("3D");
     t.idle(0.8);
@@ -459,13 +498,27 @@ fn tutorial() {
     t.click("Plotting");
 
     // 6. Workspaces
-    t.chapter("Workspaces: Bifurcation, Calibrate, Validate, Pathway");
+    t.chapter("Workspaces: Stochastic, Bifurcation, Calibrate, Validate, Pathway");
+    t.say("Paste a birth and death model");
+    t.paste_model(BIRTH_DEATH);
+    t.say("The Stochastic tab runs Gillespie, once or as an ensemble");
+    t.open_view("Stochastic");
+    t.idle(0.4);
+    t.fill("Runs", "1000");
+    t.say("An ensemble of 1000 runs, with a progress bar");
+    t.click("Run stochastic");
+    t.wait("ensemble", 4.0, |h| h.query_by_label_contains("1000 runs, seed").is_some());
+    t.say("The mean and one standard deviation either side");
+    t.idle(2.4);
+
     t.say("Paste a bistable switch model");
     t.paste_model(BISTABLE);
     t.say("Bifurcation traces the steady states as k changes");
     t.open_view("Bifurcation");
     let run = t.need("Run bifurcation", |l| l == "Run bifurcation", |_| true);
     t.wait("Run enabled", 1.0, |h| h.query_by_label("Run bifurcation").is_some_and(|r| !r.accesskit_node().is_disabled()));
+    t.say("Max step sets how finely the curve is traced");
+    t.fill("Max step", "0.02");
     let p = t.aim(run);
     t.click_at(p);
     t.wait("bifurcation", 1.5, |h| h.query_by_label("Export JSON").is_some());
@@ -507,6 +560,9 @@ fn tutorial() {
     let p = t.aim(all);
     t.click_at(p);
     t.wait("report", 1.5, |h| h.query_by_label("Export JSON").is_some());
+    t.idle(1.4);
+    t.say("Each report says what it checks");
+    t.click("What this checks");
     t.idle(2.2);
 
     t.say("Pathway draws the reaction network");
@@ -520,7 +576,7 @@ fn tutorial() {
     t.click("Time Course");
     t.click_contains("Simulate");
     t.settle(0.6);
-    t.say("Export to Antimony, SBML, SED-ML, COMBINE, Python, CSV or PNG");
+    t.say("Export to Antimony, SBML, SED-ML, COMBINE, Python, CSV, PNG or PDF");
     t.click("Export");
     for item in ["SBML…", "SED-ML…", "COMBINE archive (.omex)…", "Python script (.py)…"] { t.hover(item); t.idle(0.35); }
     t.idle(0.6);
@@ -617,6 +673,8 @@ fn tutorial() {
     t.idle(0.6);
     t.click(&format!("Confirm delete chat {title}"));
     t.idle(1.2);
+    t.click("Assistant options");
+    t.idle(0.3);
     t.say("That is Hwacha. Everything ran offline, in pure Rust");
     t.move_to(pos2(SIZE.0 * 0.7, SIZE.1 * 0.45));
     t.idle(2.5);

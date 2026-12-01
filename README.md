@@ -4,7 +4,7 @@
 
 [![Hwacha tutorial: a silent walk through every feature](docs/media/hwacha-tutorial-poster.png)](docs/media/hwacha-tutorial.mp4)
 
-A silent video of about 2.5 minutes, with captions: projects and examples, the editor, the time course and plot, sliders, steady state, parameter scan, history, Text View and 3D, Bifurcation, Calibrate, Validate, Pathway, export, BioModels, themes and the assistant. Click the picture to watch it, or open [`hwacha-tutorial.mp4`](docs/media/hwacha-tutorial.mp4).
+A silent video of about 3.3 minutes, with captions: projects, the toolbar and examples, the editor, the time course and plot, Y Axis choices, plot style, Reset, sliders, PDF and PNG export, steady state, parameter scan, history, Text View with its Python script, 3D, the Stochastic tab, Bifurcation, Calibrate, Validate, Pathway, export, BioModels, themes and the assistant. Click the picture to watch it, or open [`hwacha-tutorial.mp4`](docs/media/hwacha-tutorial.mp4).
 
 The app draws every frame itself, headless, in a test that drives the real window with a moving pointer. The assistant scene talks to a fake endpoint on your own computer, so nothing goes over the network. To make the video again:
 
@@ -22,7 +22,7 @@ Hwacha is one program written in Rust. The simulation engine, [RoadRunner Nitro]
 ## Features
 
 - **Models.** Write Antimony in the editor, or import SBML or Antimony with **File > Import File**. Search BioModels with **File > Open from BioModels** to open a published model as a new project. 30 example models are built in.
-- **Time course.** Deterministic simulation, or stochastic (Gillespie) with a seed.
+- **Time course.** Deterministic simulation. **Reset** runs once from the initial conditions. The **Stochastic** tab runs Gillespie with a seed, one run or an ensemble with its mean and sd.
 - **Steady state.** Concentrations, eigenvalues, Jacobian, elasticities, and flux and concentration control coefficients.
 - **Parameter scan.** Vary one value over a linear, log or listed range, as time courses or steady states.
 - **Plots.** 2D plots, a table view, and a 3D view. Sliders change parameters and initial values and re-run. **History** restores earlier runs.
@@ -30,7 +30,7 @@ Hwacha is one program written in Rust. The simulation engine, [RoadRunner Nitro]
 - **Validate.** Three checks: ModelMRI (residual patterns), rate law checks and structural checks.
 - **Bifurcation.** Equilibrium continuation with fold, branch point and Hopf detection, by [bifurcata-rs](https://github.com/sys-bio/bifurcata-rs).
 - **Pathway.** [PathwayDesigner](https://github.com/sys-bio/PathwayDesigner-rs) runs in its own tab. Diagram edits reach the model only after **Apply to model**, as a diff you review.
-- **Export.** Antimony, SBML (with the diagram as SBML Layout and Render), SED-ML, COMBINE archive (.omex), results as CSV, the plot as PNG, and a Python script. Calibrate also exports its result as JSON, trajectories as CSV and a reproduction script.
+- **Export.** Antimony, SBML (with the diagram as SBML Layout and Render), SED-ML, COMBINE archive (.omex), results as CSV, the plot as PNG or vector PDF (or copied as PNG), and a Python script. Calibrate also exports its result as JSON, trajectories as CSV and a reproduction script.
 - **Assistant.** A chat bar that floats at the bottom of the window (there is no Assistant tab). It uses Claude Code, Codex, an Anthropic or OpenAI-compatible API key, or a local model server, chosen under its **+** button. Replies render as Markdown. Chats are saved in `<data dir>/chats/`, one file each. Reopen a past chat and the AI gets its whole saved history again, or delete it with the trash icon (press it twice). The chevron folds the conversation away so the plot stays in view. It has three skills (`tellurium`, `pathway-modeling`, `mca`) and an optional skill router, Layla, that runs on your computer. Layla's weights (about 840 MB) download only when you press **Download Layla**. Model changes from the assistant come back as a diff you apply.
 - **MCP.** `hwacha mcp` lets an outside AI client such as Claude Code or Codex load a model, simulate, fit, validate and export through Hwacha's engine. See [docs/MCP.md](docs/MCP.md).
 

@@ -5,8 +5,9 @@ What each part of the app does. For downloads and building see [README.md](../RE
 ## The window
 
 - **Menu bar.** File (New Project, Import File, Open from BioModels, Examples, Download as Antimony or SBML, Close Project), View (Sliders, Light Theme), Run (Simulate Time Course, Compute Steady State, Run Parameter Scan, Run Current Panel, Cancel Simulation), Export (Antimony, SBML, SED-ML, COMBINE archive, Python script) and Help (Antimony Reference, About).
-- **Left panel.** The current task and its settings: Time Course, Steady State, Parameter Scan or History.
-- **Centre.** The **Model** tab with the Antimony editor, and the tabs Pathway, Calibrate, Validate, Bifurcation and Assistant.
+- **Toolbar.** Under the menus: New, Open, Save, the panel buttons Time Course, Steady, Scan and History, and Preferences (editor font size, simulate examples on load).
+- **Left panel.** The task chosen on the toolbar and its settings: Time Course, Steady State, Parameter Scan or History.
+- **Centre.** The **Model** tab with the Antimony editor, and the tabs Pathway, Calibrate, Validate, Bifurcation and Stochastic. The assistant is the chat bar at the bottom.
 - **Right.** Results: **Plotting**, **Text View**, **3D** and **Steady State**. The 3D view draws a time course or scan as lines; drag to rotate, scroll to zoom.
 
 Shortcuts (⌘ is Ctrl on Windows and Linux): ⌘↵ runs the current panel, ⌘. cancels, ⌘N new project, ⌘O import a file, ⌘S download as Antimony. In the editor, ⌘Z undoes and ⌘⇧Z or ⌘Y redoes.
@@ -25,7 +26,7 @@ With no project open, **My Projects** lists your projects to open, rename or del
 - **Sliders.** Add a slider for a parameter or initial value. Moving it re-runs the simulation. **Copy Slider Values to Model** writes the values into the model text.
 - **History.** Earlier runs. Choosing one restores its model text and result.
 
-Results can be saved as CSV (**Export CSV**) and the plot as PNG (**Export PNG**).
+Results can be saved as CSV (**Export CSV**) and the plot as PNG (**Export PNG**) or vector PDF (**Export PDF**), or copied with **Copy PNG**.
 
 ## Pathway
 
