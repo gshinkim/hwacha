@@ -216,6 +216,37 @@ fn reset_button_restarts_from_initial_conditions() {
     assert!(!h.state_mut().project_mut().unwrap().time_course.reset, "Reset does not tick Always reset");
 }
 
+/// #27: line width and per-series colour, kept with the project; the default line is not hairline thin.
+#[test]
+fn plot_style_width_and_colour() {
+    let mut h = harness("style", false);
+    settle(&mut h);
+    h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = 10\nB = 0\n");
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    assert!(h.state().plotted().iter().all(|s| s.width >= 2.0 && s.rgb.is_none()));
+    h.get_by_label("Plot style").click();
+    h.run_steps(2);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Slider, "Line width").is_some());
+    // B's colour swatch (the wide one; the panel and legend check boxes are named B too) opens its picker
+    let inputs = |h: &Harness<'_, HwachaApp>| h.query_all_by_role(egui::accesskit::Role::TextInput).count();
+    let before = inputs(&h);
+    h.query_all_by_label("B").find(|n| n.rect().width() > 60.0).unwrap().click();
+    h.run_steps(3);
+    assert_eq!(inputs(&h), before + 1, "the picker's hex box is open");
+    h.state_mut().hide_run_time();
+    h.run_steps(4);
+    h.snapshot_options("plot_style_dark", &SnapshotOptions::new().max_failed_pixels(400));
+    let p = h.state_mut().project_mut().unwrap();
+    p.line_width = 4.0;
+    p.colors.insert("B".into(), [255, 0, 0]);
+    let s = h.state().plotted();
+    let b = s.iter().find(|s| s.name == "B").unwrap();
+    assert_eq!((b.width, b.rgb), (4.0, Some(egui::Color32::from_rgb(255, 0, 0))));
+    assert!(s.iter().find(|s| s.name == "A").unwrap().rgb.is_none());
+}
+
 /// #28, #12, #17: the Y Axis check boxes drive the plot without pressing Simulate again.
 #[test]
 fn checkboxes_drive_the_plot() {

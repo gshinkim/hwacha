@@ -4,8 +4,8 @@ use crate::sim::{self, Outcome};
 use crate::workspaces::{self, Series, num};
 use egui::RichText;
 use elegance::{
-    Accent, Button, Callout, CalloutTone, Checkbox, CollapsingSection, ProgressBar, ResponseCommitExt, SegmentedControl,
-    Select, Slider, TextInput, Theme, glyphs,
+    Accent, Button, Callout, CalloutTone, Checkbox, CollapsingSection, ColorPicker, ProgressBar, ResponseCommitExt,
+    SegmentedControl, Select, Slider, TextInput, Theme, glyphs,
 };
 use hwacha_engine::NamedMatrix;
 use std::collections::HashMap;
@@ -353,6 +353,12 @@ impl State {
             // time-course scan: one colour per scan value, one dash style per variable; legend reads "[k1=0.1] S1"
             let name = c.rsplit_once(" [").map_or(c.clone(), |(v, k)| format!("[{k} {v}"));
             Series::line(name, pts).styled((i - 1) / per, ((i - 1) % per) as u8)
+        }).map(|mut s: Series| {
+            if let Some(p) = &self.project {
+                s.width = p.line_width;
+                s.rgb = p.colors.get(&s.name).map(|c| egui::Color32::from_rgb(c[0], c[1], c[2]));
+            }
+            s
         }).collect();
         (t.columns[x].clone(), s)
     }
@@ -373,12 +379,28 @@ impl State {
         self.results_header(ui);
         let (x, series) = self.series();
         if series.is_empty() { return Self::empty(ui, "No plot yet. Press Simulate (⌘↵)."); }
+        let style_id = egui::Id::new("plot_style_open");
         ui.horizontal(|ui| {
             if ui.add(Button::icon_text(glyphs::FILE_IMAGE, "Export PNG").outline()).clicked() { self.push(Action::ExportPng); }
             if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Export CSV").outline()).clicked() { self.push(Action::ExportCsv); }
+            // an inline strip, not a popover: each colour picker opens its own popover, which would close an outer one
+            if ui.add(Button::new("Plot style").outline()).clicked() { ui.data_mut(|d| { let o = d.get_temp_mut_or(style_id, false); *o = !*o; }); }
             let pal = Theme::current(ui.ctx()).palette;
             ui.add(egui::Label::new(RichText::new("Click a legend entry to hide it. Drag to pan, scroll to zoom, double-click to fit.").small().color(pal.text_faint)).truncate());
         });
+        if let Some(p) = self.project.as_mut().filter(|_| ui.data(|d| d.get_temp(style_id).unwrap_or(false))) {
+            let dark = ui.visuals().dark_mode;
+            ui.horizontal_wrapped(|ui| {
+                ui.add(Slider::new(&mut p.line_width, 0.5..=6.0).label("Line width").desired_width(120.0));
+                for (i, s) in series.iter().enumerate() {
+                    let mut c = s.rgb.unwrap_or_else(|| workspaces::series_color(s.color.unwrap_or(i), dark));
+                    if ui.add(ColorPicker::new(("series_color", i), &mut c).label(s.name.as_str())).changed() {
+                        p.colors.insert(s.name.clone(), [c.r(), c.g(), c.b()]);
+                    }
+                }
+                if ui.add(Button::new("Default colours").outline()).clicked() { p.colors.clear(); }
+            });
+        }
         let kind = self.outcome.as_ref().map(Outcome::kind).unwrap_or("");
         let y = if kind.starts_with("Steady") { "steady-state value" } else { "value" };
         let r = workspaces::plot(ui, "results_plot", &x, y, &series);

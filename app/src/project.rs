@@ -39,11 +39,14 @@ pub struct Project {
     /// plotted variables (UI names); empty = all floating species
     pub selection: Vec<String>, pub x_axis: String,
     pub sliders: Vec<SliderState>, pub history: Vec<HistoryEntry>,
+    /// Plotting tab style: line width (points) and colours the user picked, by series name
+    pub line_width: f32, pub colors: std::collections::BTreeMap<String, [u8; 3]>,
 }
 impl Default for Project {
     fn default() -> Self {
         Project { id: String::new(), name: String::new(), created: 0, updated: 0, model: STARTER.into(), time_course: Default::default(),
-                  scan: Default::default(), selection: vec![], x_axis: "time".into(), sliders: vec![], history: vec![] }
+                  scan: Default::default(), selection: vec![], x_axis: "time".into(), sliders: vec![], history: vec![],
+                  line_width: 2.0, colors: Default::default() }
     }
 }
 
