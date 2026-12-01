@@ -1,6 +1,6 @@
 [package]
 name = "hwacha"
-version = "0.2.3"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Hwacha: desktop systems-biology modelling (pure Rust, egui)"

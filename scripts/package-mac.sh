@@ -3,7 +3,7 @@
 # Usage: scripts/package-mac.sh [VERSION]
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-VERSION=${1:-0.2.3}
+VERSION=${1:-0.3.0}
 APP="$ROOT/build/Hwacha.app"
 [ "$(uname -m)" = arm64 ] || { echo "Build on an Apple Silicon Mac."; exit 1; }
 MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --release --locked --manifest-path "$ROOT/app/Cargo.toml"
