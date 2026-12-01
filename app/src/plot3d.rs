@@ -37,8 +37,9 @@ pub enum Source<'a> {
     Steady(&'a SteadyState),
 }
 
-/// What the caller does after drawing: the canvas rect (PNG export crops to it) and whether Export PNG was pressed.
-pub struct Shown { pub rect: Rect, pub export: bool }
+/// What the caller does after drawing: the canvas rect (exports crop to it) and the export button pressed, if any:
+/// "png", "pdf" or "copy" (PNG to the clipboard).
+pub struct Shown { pub rect: Rect, pub export: Option<&'static str> }
 
 const MATRICES: [(&str, &str, [&str; 3]); 4] = [
     ("Concentration CC", "Concentration Control Coefficients (scaled)", ["Reaction", "Species", "C^S"]),
@@ -81,8 +82,8 @@ pub fn tab(ui: &mut egui::Ui, src: Source) -> Option<Shown> {
     let which = if matches!(src, Source::Lines { .. }) { "lines" } else { "bars" };
     let mut st: St = ui.data(|d| d.get_temp(id(which))).unwrap_or_default();
     let pal = Theme::current(ui.ctx()).palette;
-    let mut export = false;
-    ui.horizontal(|ui| {
+    let mut export = None;
+    ui.horizontal_wrapped(|ui| {
         if which == "lines" { st.on = true; } else {
             let mut i = st.on as usize;
             ui.add(SegmentedControl::new(&mut i, ["Tables", "3D"]).size(SegmentedSize::Large).id_salt(("p3", which)));
@@ -91,8 +92,10 @@ pub fn tab(ui: &mut egui::Ui, src: Source) -> Option<Shown> {
         if !st.on { return; }
         if ui.add(egui::Button::new("Reset view").min_size(vec2(0.0, H))).on_hover_text("Back to the starting angle, zoom and position (or double-click the plot)").clicked() { st.view = st.view.reset(); }
         if ui.add(egui::Button::new("Box").selected(st.view.boxed).min_size(vec2(0.0, H))).on_hover_text("Show or hide the box outline around the plot").clicked() { st.view.boxed ^= true; }
-        export = ui.add(egui::Button::new("Export PNG").min_size(vec2(0.0, H))).clicked();
-        ui.add(egui::Label::new(egui::RichText::new("Drag to rotate. Scroll or pinch to zoom. Double-click-drag or right-drag to move.").color(pal.text_muted)).wrap());
+        for (label, k) in [("Export PNG", "png"), ("Export PDF", "pdf"), ("Copy PNG", "copy")] {
+            if ui.add(egui::Button::new(label).min_size(vec2(0.0, H))).clicked() { export = Some(k); }
+        }
+        ui.add(egui::Label::new(egui::RichText::new("Drag to rotate. Scroll or pinch to zoom. Double-click-drag or right-drag to move.").color(pal.text_muted)).truncate());
     });
     if !st.on { ui.data_mut(|d| d.insert_temp(id(which), st)); return None; }
 

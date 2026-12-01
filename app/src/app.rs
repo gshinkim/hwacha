@@ -24,7 +24,7 @@ pub enum ModelStatus { Empty, Loading, Loaded, Error(String) }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Action {
-    NewProject, Import, BioModels, ExportAnt, Export(&'static str), ExportCsv, ExportPng, CloseProject, OpenProject(String),
+    NewProject, Import, BioModels, ExportAnt, Export(&'static str), ExportCsv, ExportPng, ExportPdf, CopyPng, CloseProject, OpenProject(String),
     DeleteProject(String), Run, RunTask(Task), Stop, SetTask(Task), ToggleSliders, ToggleTheme, LoadExample(usize),
     Restore(usize), About, Url(&'static str), ShowTab(Tab),
 }
@@ -73,6 +73,9 @@ pub struct State {
     last_save_check: f64,
     pending: Vec<Action>,
     exports: Vec<(Job<Vec<u8>>, PathBuf)>,
+    /// Text View's Python view: (model + settings it was made from, the export.python job).
+    pub(crate) python: Option<(String, Job<Vec<u8>>)>,
+    pub(crate) text_python: bool,
     focus_tab: Option<Tab>,
 }
 
@@ -117,7 +120,7 @@ impl HwachaApp {
             #[cfg(feature = "assistant")]
             assistant: Default::default(),
             plot_rect: egui::Rect::NOTHING,
-            about: false, biomodels: Default::default(), saved: vec![], last_save_check: 0.0, pending: vec![], exports: vec![], focus_tab: None,
+            about: false, biomodels: Default::default(), saved: vec![], last_save_check: 0.0, pending: vec![], exports: vec![], python: None, text_python: false, focus_tab: None,
         };
         #[cfg(feature = "assistant")]
         { st.assistant.chats_dir = Some(st.store.chats_dir()); }
@@ -154,6 +157,8 @@ impl HwachaApp {
     pub fn project_mut(&mut self) -> Option<&mut Project> { self.st.project.as_mut() }
     /// Export without the file dialog (tests).
     pub fn export(&mut self, kind: &'static str, path: PathBuf) { self.st.export_to(kind, path); }
+    /// The plot as PDF, as Export PDF writes it; call right after `show` in the same frame (tests).
+    pub fn plot_pdf(&self, ctx: &egui::Context) -> Vec<u8> { crate::pdf::plot(ctx, self.st.plot_rect) }
     pub fn close_project(&mut self) { self.st.push(Action::CloseProject); }
     /// Import a model file without the file dialog (tests).
     pub fn import_file(&mut self, path: &std::path::Path) { self.st.import_path(path); }
@@ -249,7 +254,7 @@ impl State {
     pub(crate) fn error(&self, title: &str, e: impl Into<String>) {
         Toast::new(title).tone(BadgeTone::Danger).description(e).persistent().show(&self.runner.egui);
     }
-    fn toast(&self, title: &str, desc: Option<&str>) {
+    pub(crate) fn toast(&self, title: &str, desc: Option<&str>) {
         let t = Toast::new(title).tone(BadgeTone::Ok);
         match desc { Some(d) => t.description(d), None => t }.show(&self.runner.egui);
     }
@@ -478,14 +483,23 @@ impl State {
                     save_file(self, "CSV", &["csv"], "results.csv", || Ok(body.into_bytes()));
                 }
             }
-            Action::ExportPng => {
-                let Some(path) = rfd::FileDialog::new().add_filter("PNG image", &["png"]).set_file_name("plot.png").save_file() else { return };
+            Action::ExportPng | Action::CopyPng => {
+                // no path: copy to the clipboard
+                let path = if a == Action::CopyPng { None } else {
+                    let Some(p) = rfd::FileDialog::new().add_filter("PNG image", &["png"]).set_file_name("plot.png").save_file() else { return };
+                    Some(p)
+                };
                 let (ctx, r) = (self.runner.egui.clone(), self.plot_rect);
                 let ppp = ctx.pixels_per_point();
                 // crop the window screenshot to the plot
                 self.runner.egui.request_screenshot(move |img| {
                     let (x0, y0) = (((r.min.x * ppp) as usize).min(img.size[0]), ((r.min.y * ppp) as usize).min(img.size[1]));
                     let (w, h) = (((r.width() * ppp) as usize).min(img.size[0] - x0), ((r.height() * ppp) as usize).min(img.size[1] - y0));
+                    let Some(path) = path else {
+                        ctx.copy_image(img.region_by_pixels([x0, y0], [w, h]));
+                        Toast::new("Plot copied as PNG").tone(BadgeTone::Ok).show(&ctx);
+                        return ctx.request_repaint();
+                    };
                     let mut buf = image::RgbaImage::new(w as u32, h as u32);
                     for y in 0..h { for x in 0..w { buf.put_pixel(x as u32, y as u32, image::Rgba(img.pixels[(y0 + y) * img.size[0] + x0 + x].to_array())); } }
                     let t = match buf.save(&path) {
@@ -495,6 +509,11 @@ impl State {
                     t.show(&ctx);
                     ctx.request_repaint();
                 });
+            }
+            Action::ExportPdf => {
+                // vector: the shapes this frame painted in the plot (the act loop runs after drawing)
+                let pdf = crate::pdf::plot(&self.runner.egui, self.plot_rect);
+                save_file(self, "PDF", &["pdf"], "plot.pdf", || Ok(pdf));
             }
             Action::CloseProject => {
                 if !self.save_now() { self.error("Project not closed: it could not be saved", "Fix the problem above and try again."); return; }
@@ -560,17 +579,26 @@ impl State {
 
     /// SBML / SED-ML / OMEX through the export feature, on a worker thread; written to `path` when done.
     pub(crate) fn export_to(&mut self, kind: &'static str, path: PathBuf) {
-        let (src, reg) = (self.editor.text.clone(), self.runner.registry.clone());
+        let job = self.export_job(kind);
+        self.exports.push((job, path));
+    }
+
+    /// The time-course settings every export uses.
+    pub(crate) fn export_payload(&self) -> hwacha_engine::serde_json::Value {
         let p = self.project.as_ref().unwrap();
-        let payload = hwacha_engine::serde_json::json!({"startTime": p.time_course.start, "endTime": p.time_course.end,
-            "numberOfPoints": p.time_course.points, "selections": self.selection()});
-        let job = self.runner.spawn(move |c| {
+        hwacha_engine::serde_json::json!({"startTime": p.time_course.start, "endTime": p.time_course.end,
+            "numberOfPoints": p.time_course.points, "selections": self.selection()})
+    }
+
+    /// One export's bytes, made on a worker thread.
+    pub(crate) fn export_job(&self, kind: &'static str) -> Job<Vec<u8>> {
+        let (src, reg, payload) = (self.editor.text.clone(), self.runner.registry.clone(), self.export_payload());
+        self.runner.spawn(move |c| {
             c.session().model(Some(&src))?;
             if kind == "omex" { return hwacha_export::omex_bytes(c, &payload); }
             let v = reg.call(&format!("export.{kind}"), c, &payload)?;
             Ok(v[kind].as_str().unwrap_or_default().as_bytes().to_vec())
-        });
-        self.exports.push((job, path));
+        })
     }
 
     fn import(&mut self) {
@@ -663,6 +691,7 @@ impl State {
                 let table = self.outcome.as_ref().and_then(Outcome::table).is_some();
                 if ui.add(MenuItem::new("Results as CSV…").enabled(table)).clicked() { out.push(Action::ExportCsv); }
                 if ui.add(MenuItem::new("Plot as PNG…").enabled(table)).clicked() { out.push(Action::ExportPng); }
+                if ui.add(MenuItem::new("Plot as PDF…").enabled(table)).on_hover_text("Vector PDF of the plot in view").clicked() { out.push(Action::ExportPdf); }
             });
             bar.menu("Help", |ui| {
                 if ui.add(MenuItem::new("Antimony Reference")).clicked() { out.push(Action::Url("https://tellurium.readthedocs.io/en/latest/antimony.html")); }

@@ -361,14 +361,18 @@ impl State {
         if series.is_empty() { return Self::empty(ui, "No plot yet. Press Simulate (⌘↵)."); }
         ui.horizontal(|ui| {
             if ui.add(Button::icon_text(glyphs::FILE_IMAGE, "Export PNG").outline()).clicked() { self.push(Action::ExportPng); }
+            if ui.add(Button::icon_text(glyphs::FILE_IMAGE, "Export PDF").outline()).on_hover_text("Vector PDF, for publication").clicked() { self.push(Action::ExportPdf); }
+            if ui.add(Button::icon_text(glyphs::COPY, "Copy PNG").outline()).on_hover_text("Copy the plot to the clipboard as an image").clicked() { self.push(Action::CopyPng); }
             if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Export CSV").outline()).clicked() { self.push(Action::ExportCsv); }
             let pal = Theme::current(ui.ctx()).palette;
             ui.add(egui::Label::new(RichText::new("Click a legend entry to hide it. Drag to pan, scroll to zoom, double-click to fit.").small().color(pal.text_faint)).truncate());
         });
         let kind = self.outcome.as_ref().map(Outcome::kind).unwrap_or("");
         let y = if kind.starts_with("Steady") { "steady-state value" } else { "value" };
-        let r = workspaces::plot(ui, "results_plot", &x, y, &series);
-        self.plot_rect = r.response.rect;
+        let top = ui.cursor().min;
+        workspaces::plot(ui, "results_plot", &x, y, &series);
+        // the whole widget, axes and their labels included (response.rect is only the data area)
+        self.plot_rect = egui::Rect::from_min_max(top, ui.min_rect().max);
     }
 
     /// The 3D results tab: the plotted series drawn in depth, one lane per curve.
@@ -377,11 +381,15 @@ impl State {
         let (x, series) = self.series();
         if series.is_empty() { return Self::empty(ui, "No plot yet. Press Simulate (⌘↵)."); }
         let z = if matches!(self.outcome, Some(Outcome::Scan { steady: true, .. })) { "steady-state value" } else { "value" };
-        if let Some(r) = crate::plot3d::tab(ui, crate::plot3d::Source::Lines { x: &x, z, series: &series }) { self.plot_rect = r.rect; if r.export { self.push(Action::ExportPng); } }
+        if let Some(r) = crate::plot3d::tab(ui, crate::plot3d::Source::Lines { x: &x, z, series: &series }) { self.plot_rect = r.rect; if let Some(k) = r.export { self.push(plot_action(k)); } }
     }
 
     pub(crate) fn text_tab(&mut self, ui: &mut egui::Ui) {
         self.results_header(ui);
+        let mut i = self.text_python as usize;
+        ui.add(SegmentedControl::new(&mut i, ["Results", "Python"]).id_salt("text_view"));
+        self.text_python = i == 1;
+        if self.text_python { return self.python_view(ui); }
         let Some(t) = self.outcome.as_ref().and_then(Outcome::table).cloned() else { return Self::empty(ui, "No results yet. Press Simulate (⌘↵).") };
         ui.horizontal(|ui| {
             if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Download CSV").outline()).clicked() { self.push(Action::ExportCsv); }
@@ -404,11 +412,30 @@ impl State {
         });
     }
 
+    /// The script Export > Python script writes, for the current model and time-course settings (#25).
+    fn python_view(&mut self, ui: &mut egui::Ui) {
+        let key = format!("{}\n{}", self.editor.text, self.export_payload());
+        if self.python.as_ref().is_none_or(|p| p.0 != key) { self.python = Some((key, self.export_job("python"))); }
+        let text = match self.python.as_mut().unwrap().1.poll() {
+            None => { ui.spinner(); return; }
+            Some(Err(e)) => { Callout::new(CalloutTone::Danger).title("No script: the model has an error").body(RichText::new(e).monospace().size(12.0)).multiline().tinted().show(ui, |_| {}); return; }
+            Some(Ok(b)) => String::from_utf8_lossy(b).into_owned(),
+        };
+        ui.horizontal(|ui| {
+            if ui.add(Button::icon_text(glyphs::COPY, "Copy").outline()).clicked() { ui.ctx().copy_text(text.clone()); self.toast("Python script copied", None); }
+            if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Save .py").outline()).clicked() { self.push(Action::Export("python")); }
+            ui.label(RichText::new("For your own Python with tellurium. Hwacha does not run it.").small().color(Theme::current(ui.ctx()).palette.text_muted));
+        });
+        egui::ScrollArea::both().id_salt("python_text").auto_shrink([false, false]).show(ui, |ui| {
+            ui.add(egui::TextEdit::multiline(&mut text.as_str()).code_editor().desired_width(f32::INFINITY));
+        });
+    }
+
     pub(crate) fn steady_tab(&mut self, ui: &mut egui::Ui) {
         if self.run.as_ref().is_some_and(|r| r.1 == Task::Steady) { ui.spinner(); }
         if let Some(e) = &self.run_error { Callout::new(CalloutTone::Danger).title("Run failed").body(RichText::new(e).monospace().size(12.0)).multiline().tinted().show(ui, |_| {}); }
         let Some(ss) = self.steady.clone() else { return Self::empty(ui, "No steady state yet. Open Steady and press Compute (⌘↵).") };
-        if let Some(r) = crate::plot3d::tab(ui, crate::plot3d::Source::Steady(&ss)) { self.plot_rect = r.rect; if r.export { self.push(Action::ExportPng); } return; }
+        if let Some(r) = crate::plot3d::tab(ui, crate::plot3d::Source::Steady(&ss)) { self.plot_rect = r.rect; if let Some(k) = r.export { self.push(plot_action(k)); } return; }
         let pal = Theme::current(ui.ctx()).palette;
         ui.horizontal(|ui| {
             let mut d = self.decimals as u32;
@@ -450,3 +477,6 @@ impl State {
         });
     }
 }
+
+/// A 3D view's export button to its action.
+fn plot_action(k: &str) -> Action { match k { "pdf" => Action::ExportPdf, "copy" => Action::CopyPng, _ => Action::ExportPng } }
