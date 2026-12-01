@@ -62,6 +62,14 @@ impl State {
             } else {
                 let label = match self.task { Task::TimeCourse => "Simulate", Task::Steady => "Compute", _ => "Run Scan" };
                 if ui.add(Button::icon_text(glyphs::PLAY, label).full_width()).on_hover_text("Run (⌘↵)").clicked() { self.push(Action::Run); }
+                if self.task == Task::TimeCourse && ui.add(Button::icon_text(glyphs::REFRESH, "Reset").outline().full_width())
+                    .on_hover_text("Simulate again from the model's initial conditions").clicked() {
+                    // one run with reset on (the request is built in start), without ticking Always reset
+                    let tc = &mut self.project.as_mut().unwrap().time_course;
+                    let keep = std::mem::replace(&mut tc.reset, true);
+                    self.start(Task::TimeCourse);
+                    self.project.as_mut().unwrap().time_course.reset = keep;
+                }
             }
         }
         if let Some(e) = &self.run_error { ui.label(RichText::new(e).small().color(pal.danger)); }

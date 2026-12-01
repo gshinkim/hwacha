@@ -196,6 +196,26 @@ fn deterministic_stop_abandons_the_run() {
     assert!(h.state().plotted().is_empty(), "an abandoned run's result is discarded");
 }
 
+/// #9: Reset re-runs from the model's initial conditions when runs otherwise continue.
+#[test]
+fn reset_button_restarts_from_initial_conditions() {
+    let mut h = harness("reset", false);
+    settle(&mut h);
+    h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = 10\nB = 0\n");
+    settle(&mut h);
+    h.state_mut().project_mut().unwrap().time_course.reset = false;
+    let a0 = |h: &Harness<'_, HwachaApp>| h.state().plotted().iter().find(|s| s.name == "A").unwrap().points[0][1];
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    assert!(a0(&h) < 1.0, "without reset the second run continues: A(0) = {}", a0(&h));
+    h.get_by_label("Reset").click();
+    settle(&mut h);
+    assert_eq!(a0(&h), 10.0);
+    assert!(!h.state_mut().project_mut().unwrap().time_course.reset, "Reset does not tick Always reset");
+}
+
 /// #28, #12, #17: the Y Axis check boxes drive the plot without pressing Simulate again.
 #[test]
 fn checkboxes_drive_the_plot() {
