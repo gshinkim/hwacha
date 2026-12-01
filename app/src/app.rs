@@ -406,7 +406,7 @@ impl State {
             reset_initial_conditions: tc.reset,
             variable_values: p.sliders.iter().filter(|s| s.value != s.model_value).map(|s| (s.name.clone(), s.value)).collect(),
             parameter_scan_options: None,
-            stochastic: tc.stochastic.then(|| hwacha_engine::Stochastic { replicates: tc.replicates, seed: tc.seed }),
+            stochastic: None,
         }
     }
 
@@ -437,9 +437,6 @@ impl State {
     }
 
     fn finished(&mut self, o: Outcome, task: Task) {
-        if let Outcome::TimeCourse(t) = &o {
-            if self.project.as_ref().is_some_and(|p| p.time_course.stochastic) && t.columns.is_empty() { return; }
-        }
         let p = self.project.as_mut().unwrap();
         let now = project::now();
         let kind = o.kind().to_string();
@@ -543,10 +540,9 @@ impl State {
             Action::RunTask(t) => { self.task = t; self.start(t); }
             Action::Stop => {
                 self.rerun = false;
-                let stochastic = self.project.as_ref().is_some_and(|p| p.time_course.stochastic);
                 match &self.run {
                     // the ODE integrator and the steady-state solver have no cancel point: abandon, discard the result
-                    Some((_, Task::Steady)) | Some((_, Task::TimeCourse)) if !stochastic => {
+                    Some((_, Task::Steady)) | Some((_, Task::TimeCourse)) => {
                         self.run = None;
                         self.toast("Run abandoned", Some("A deterministic run cannot be interrupted; it finishes in the background and its result is discarded."));
                     }

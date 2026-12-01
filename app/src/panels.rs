@@ -100,17 +100,6 @@ impl State {
         });
         if key != "tc" { return; }
         ui.add(Checkbox::new(&mut tc.reset, "Always reset initial conditions"));
-        ui.add(Checkbox::new(&mut tc.stochastic, "Stochastic (Gillespie)"));
-        if tc.stochastic {
-            if !tc.reset { ui.label(RichText::new("Stochastic runs need Always reset initial conditions.").small().color(Theme::current(ui.ctx()).palette.warning)); }
-            ui.horizontal_top(|ui| {
-                let w = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
-                let mut seed = tc.seed as f64;
-                if num_field(ui, &mut self.fields, "tc.seed", "Seed", w, &mut seed, true, |v| if v < 0.0 { Err("Must be 0 or more".into()) } else { Ok(()) }) { tc.seed = seed as u64; }
-                let mut n = tc.replicates as f64;
-                if num_field(ui, &mut self.fields, "tc.reps", "Replicates (mean ± sd)", w, &mut n, true, |v| if !(1.0..=1000.0).contains(&v) { Err("Must be from 1 to 1000".into()) } else { Ok(()) }) { tc.replicates = n as usize; }
-            });
-        }
     }
 
     /// X Axis (time course only) and the grouped Y Axis list (§7.1).

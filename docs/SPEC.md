@@ -19,7 +19,7 @@ With no project open, **My Projects** lists your projects to open, rename or del
 
 ## Simulating
 
-- **Time Course.** Start, end and number of points. Tick **Stochastic (Gillespie)** for a stochastic run with a seed. **Always reset initial conditions** starts each run from the model's values.
+- **Time Course.** Start, end and number of points. **Always reset initial conditions** starts each run from the model's values.
 - **Steady State.** Concentrations, eigenvalues, the Jacobian, scaled elasticities, and flux and concentration control coefficients. The 3D tab draws a control or Jacobian matrix as bars.
 - **Parameter Scan.** One parameter over a range (linear or log) or a list of numbers, as time courses or steady states.
 - **Sliders.** Add a slider for a parameter or initial value. Moving it re-runs the simulation. **Copy Slider Values to Model** writes the values into the model text.

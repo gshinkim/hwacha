@@ -9,9 +9,9 @@ pub fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
-pub struct TimeCourseSettings { pub start: f64, pub end: f64, pub points: usize, pub reset: bool, pub stochastic: bool, pub seed: u64, pub replicates: usize }
+pub struct TimeCourseSettings { pub start: f64, pub end: f64, pub points: usize, pub reset: bool }
 impl Default for TimeCourseSettings {
-    fn default() -> Self { TimeCourseSettings { start: 0.0, end: 20.0, points: 200, reset: true, stochastic: false, seed: 0, replicates: 1 } }
+    fn default() -> Self { TimeCourseSettings { start: 0.0, end: 20.0, points: 200, reset: true } }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

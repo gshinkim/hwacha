@@ -111,22 +111,16 @@ fn parameter_scan_light() {
 }
 
 #[test]
-fn gillespie_replicates_and_stop() {
+fn scan_stop() {
     let mut h = harness("ssa", false);
     settle(&mut h);
     h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = 100\nB = 0\n");
     settle(&mut h);
-    let tc = &mut h.state_mut().project_mut().unwrap().time_course;
-    (tc.stochastic, tc.replicates, tc.seed) = (true, 4, 7);
-    h.state_mut().run_task(Task::TimeCourse);
-    settle(&mut h);
-    assert_eq!(h.state().run_error(), None);
-    let names: Vec<String> = h.state().plotted().into_iter().map(|s| s.name).collect();
-    assert!(names.contains(&"A + sd".to_string()) && names.contains(&"A - sd".to_string()), "{names:?}");
+    // Gillespie is the Stochastic tab's now (tests/stochastic.rs); the Time Course panel has no checkbox for it (#3)
+    assert!(h.query_by_label("Stochastic (Gillespie)").is_none());
 
     // a long scan, stopped right away: partial result or the engine's cancel message, never a hang
     let p = h.state_mut().project_mut().unwrap();
-    p.time_course.stochastic = false;
     (p.scan.use_list, p.scan.list, p.scan.parameter) = (true, (1..=1000).map(|i| format!("{} ", i as f64 / 100.0)).collect(), "k".into());
     h.state_mut().run_task(Task::Scan);
     h.step();
