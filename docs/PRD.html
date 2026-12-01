@@ -57,8 +57,8 @@
       <h1>Hwacha</h1>
       <p class="subtitle">Product requirements</p>
     </div>
-    <p class="lede">A Mac desktop workbench for building, simulating, fitting and checking models of biological systems.</p>
-    <p class="cover-note">This document describes the capabilities in the current source tree and records the limits of the implementation and its benchmarks. Project owner and maintainer <strong>gshinkim</strong>.</p>
+    <p class="lede">A desktop workbench for building, simulating, fitting and checking models of biological systems. One Rust program for macOS, Windows and Linux.</p>
+    <p class="cover-note">This document describes the capabilities of Hwacha 0.2.0 in the current source tree and records the limits of the implementation and its benchmarks. Project owner and maintainer <strong>gshinkim</strong>.</p>
   </header>
 
   <nav aria-labelledby="contents">
@@ -66,20 +66,20 @@
     <ol>
       <li><a href="#summary">Summary and lineage</a></li>
       <li><a href="#users">Users and use cases</a></li>
-      <li><a href="#principles">Product principles</a></li>
+      <li><a href="#principles">Product principles and requirements</a></li>
       <li><a href="#capabilities">Capabilities</a>
         <ol>
           <li><a href="#projects">Projects and persistence</a></li>
           <li><a href="#editor">Model editor and sources</a></li>
           <li><a href="#simulation">Simulation, sliders and history</a></li>
-          <li><a href="#results">Results and overlays</a></li>
+          <li><a href="#results">Results and the 3D view</a></li>
           <li><a href="#pathway">Pathway workspace</a></li>
           <li><a href="#calibration">Calibration</a></li>
           <li><a href="#validation">Validation</a></li>
-          <li><a href="#scripts">Python scripts</a></li>
+          <li><a href="#bifurcation">Bifurcation</a></li>
           <li><a href="#exports">Exports and experiment records</a></li>
-          <li><a href="#assistant">Chat assistant</a></li>
-          <li><a href="#mcp">MCP server and app-tool catalogue</a></li>
+          <li><a href="#assistant">Assistant</a></li>
+          <li><a href="#mcp">MCP harness and tool catalogue</a></li>
         </ol>
       </li>
       <li><a href="#architecture">Architecture, storage and network use</a></li>
@@ -94,200 +94,168 @@
   <section id="summary">
     <h2>1. Summary and lineage</h2>
     <p>Hwacha brings model text, simulation settings, plots, experimental data and diagnostics into one desktop window. A user can move from an Antimony model to a fitted or revised model while keeping the run evidence and reviewing changes to the model text.</p>
-    <p>The desktop workflow follows Iridium from the Sauro Lab at the University of Washington. The interface is based on the lab’s WebIridium. Systems-biology format and Python support draw on Antimony and Tellurium. Hwacha packages Tellurium Nitro and the Rust RoadRunner Nitro engine by gshinkim. The chat’s scientific guidance is adapted from the SB Modeling Agent.</p>
+    <p>Hwacha is one Rust binary. The GUI is built with egui and egui-elegance. The simulation engine, <a href="https://github.com/gshinkimchi/libroadrunner_nitro">RoadRunner Nitro</a> by gshinkimchi, runs in the same process. There is no server, no socket between the window and the engine, and no web view.</p>
+    <p>The window layout follows Iridium from the Sauro Lab at the University of Washington. Antimony parsing and SBML reading come from <code>antimony-rs</code> and <code>sbml-io</code>, which ship with the engine. The Pathway tab embeds <a href="https://github.com/sys-bio/PathwayDesigner-rs">PathwayDesigner</a>. Bifurcation analysis uses <a href="https://github.com/sys-bio/bifurcata-rs">bifurcata-rs</a>. The assistant’s agent definition and skills are adapted from the SB Modeling Agent.</p>
   </section>
 
   <section id="users">
     <h2>2. Users and use cases</h2>
     <ul>
       <li>A lab user can map measured time series to a model, compare fits across experiments and examine residuals before adopting new parameter values.</li>
-      <li>A student or modeler can start with an example, change a parameter with a slider and compare time courses, steady states and control coefficients.</li>
-      <li>A collaborator or reviewer can inspect an exported model and settings, reproduce a fit from a Python export and see what each validation result covers.</li>
-      <li>A developer can run a Python analysis in a project or use MCP for headless work or visible interaction with the open window.</li>
+      <li>A student or modeler can start with an example, change a parameter with a slider and compare time courses, steady states, control coefficients and bifurcation diagrams.</li>
+      <li>A collaborator or reviewer can inspect an exported model and settings, reproduce a fit from the exported Python script in their own Python, and see what each validation result covers.</li>
+      <li>A developer can connect an AI client such as Claude Code or Codex to <code>hwacha mcp</code> and load, simulate, fit, validate and export models through the same engine handlers the window uses.</li>
     </ul>
   </section>
 
   <section id="principles">
-    <h2>3. Product principles</h2>
+    <h2>3. Product principles and requirements</h2>
     <ul>
-      <li>Keep edits reviewable. Chat proposals, script proposals and staged pathway edits require Apply. Model replacements through these workflows, calibration and Copy to model use the editor’s undo history.</li>
-      <li>Put confirmation at permanent removal. The app requests confirmation before deleting a project or script file. MCP also requires explicit confirmation for calibration experiment removal.</li>
-      <li>Make app automation visible. MCP app tools use the same project state as the open window. Headless MCP work has its own session.</li>
-      <li>Report the evidence and its limits. Fitting exposes diagnostics and sometimes withholds intervals. Validation can return inconclusive or error. The assistant receives instructions to ground numerical claims in computed results.</li>
+      <li>Keep edits reviewable. Assistant proposals, pathway diagram edits and calibration estimates come back as a diff with <strong>Apply to model</strong>. Applied changes, example loads, history restores and Copy Slider Values to Model go through the editor’s undo history.</li>
+      <li>Put confirmation at permanent removal. The app asks before deleting a project.</li>
+      <li>Keep the engine in process. The window, its tabs and <code>hwacha mcp</code> call the same registry of named Rust handlers. Results in the window and over MCP come from the same code.</li>
+      <li>Report the evidence and its limits. Fitting exposes diagnostics and withholds intervals when they are not supported. Validation can return inconclusive or error. The assistant receives instructions to ground numerical claims in computed results.</li>
     </ul>
+    <h3>3.1 Distribution requirements</h3>
+    <p>Herbert Sauro set these requirements for the current release.</p>
+    <ul>
+      <li>Distribute Hwacha as pure Rust.</li>
+      <li>Keep installation simple. Installing Hwacha must not touch the user’s Python or any other software on the computer.</li>
+      <li>Do not link the engine and the UI through a client-server connection.</li>
+      <li>Build the GUI on egui with egui-elegance.</li>
+      <li>Add bifurcation analysis with bifurcata-rs.</li>
+    </ul>
+    <p>Hwacha 0.2.0 meets these. The binary contains no Python, no web view and no browser or WebAssembly libraries, and the release check in <code>scripts/smoke.sh</code> fails a package that does. Python appears only as an export format: Hwacha can write a script for the user to run in their own Python. Hwacha never runs, finds or installs Python.</p>
   </section>
 
   <section id="capabilities">
     <h2>4. Capabilities</h2>
 
     <h3 id="projects">4.1 Projects and persistence</h3>
-    <p>Use <strong>File → New Project</strong> or the toolbar’s New model button. Closing a project returns to the project list, where users can open or delete projects. Edit the current project’s name in the window. At startup Hwacha reopens the most recently updated project or creates one with a starter model. The toolbar’s Save model button downloads Antimony. Project changes save automatically.</p>
-    <p>Each project stores its name and metadata, model text, time-course and scan settings, variable and graph settings, run history, slider states, CSV overlay datasets, calibration datasets and setup, finished fits and the selected run, validation reports, a pending pathway edit and the Python editor draft. Saved script files and outputs live in a project folder. Live fit progress is session state.</p>
-    <p>Autosave writes changed parts of the project after roughly one second. Closing or switching projects awaits a full save. On normal quit the native shell asks the page to finish saving and waits up to two seconds. In a live app check, a project rename and model edit made 164 ms before quitting were both present after relaunch. Editor undo and redo operate within the current editor session.</p>
+    <p>Use <strong>File → New Project</strong> (⌘N). <strong>Close Project</strong> saves the project and returns to <strong>My Projects</strong>, where users can open, rename or delete projects. Rename the open project from the menu bar. On first launch Hwacha creates “Starter Project” with a starter model. Later launches open the project used last.</p>
+    <p>A project keeps its name, model text, time-course and scan settings, plotted variables and X axis, sliders and run history. It is one JSON file in the user data folder. The Pathway, Calibrate, Validate, Bifurcation and Assistant tabs are not saved with the project.</p>
+    <p>Projects save about once a second after a change. Closing a project and quitting normally also save. Editor undo and redo operate within the current session.</p>
 
     <h3 id="editor">4.2 Model editor and sources</h3>
-    <p>The <strong>Model</strong> tab edits Antimony text. Hwacha loads the model and surfaces parsing or compile errors. Use <strong>File → Import File</strong> or the toolbar folder to start a project from Antimony or SBML. SBML is converted to Antimony for editing. The Example Models bar loads bundled models into the editor. <strong>Search BioModels</strong> searches bundled names, IDs and metadata. Opening a result fetches SBML from the sys-bio mirror on GitHub and creates a project.</p>
+    <p>The <strong>Model</strong> tab edits Antimony text. Hwacha loads the model and surfaces parse or compile errors. Use <strong>File → Import File</strong> (⌘O), or drag a model file onto the window, to start a project from Antimony or SBML (<code>.ant</code>, <code>.txt</code>, <code>.xml</code>, <code>.sbml</code>). A dropped file of another type is refused with a message. SBML is converted to Antimony for editing, and an SBML Layout and Render drawing in it is kept for the Pathway tab. Conversion notes appear as a notification.</p>
+    <p><strong>File → Examples</strong> loads one of 30 bundled models into the editor. The replacement is undoable. <strong>File → Open from BioModels</strong> searches BioModels by name, author or number and opens the chosen model as a new project. It needs an internet connection.</p>
 
     <h3 id="simulation">4.3 Simulation, sliders and history</h3>
     <table class="small">
       <thead><tr><th scope="col">Control</th><th scope="col">Behavior</th></tr></thead>
       <tbody>
-        <tr><th scope="row">Time Course</th><td>Choose start and end times, point count and X/Y selections. Selections can include species, reaction fluxes, rates of change and parameter values.</td></tr>
-        <tr><th scope="row">Stochastic</th><td>Choose a seed and replicate count for Gillespie runs on a fixed grid. Multiple replicates return means and mean ± standard deviation for species. Replicates use successive seeds.</td></tr>
-        <tr><th scope="row">Steady State</th><td>Compute steady-state concentrations, eigenvalues, Jacobian, elasticities and scaled flux and concentration control coefficients. Results depend on solver convergence.</td></tr>
-        <tr><th scope="row">Parameter Scan</th><td>Vary one supported model value over a linear or logarithmic range. Show time-course families or steady-state responses.</td></tr>
-        <tr><th scope="row">Sliders</th><td>Adjust independent model values and rerun the plot. Reset one or all to model values. Copy to model writes the values to Antimony and is undoable.</td></tr>
-        <tr><th scope="row">History</th><td>Click a saved run to restore its result and model text. The text replacement is undoable. History is bounded and entries are rate-limited.</td></tr>
+        <tr><th scope="row">Time Course</th><td>Choose start and end times, point count and X/Y selections. <strong>Always reset initial conditions</strong> starts each run from the model’s values.</td></tr>
+        <tr><th scope="row">Stochastic</th><td>Tick <strong>Stochastic (Gillespie)</strong> and choose a seed and a replicate count from 1 to 1,000. More than one replicate returns means and mean ± standard deviation. Stochastic runs require Always reset initial conditions.</td></tr>
+        <tr><th scope="row">Steady State</th><td>Compute steady-state concentrations, eigenvalues, Jacobian, scaled elasticities and scaled flux and concentration control coefficients. Results depend on solver convergence.</td></tr>
+        <tr><th scope="row">Parameter Scan</th><td>Vary one parameter over a linear or logarithmic range, or over a list of numbers. Show time-course families or steady-state responses.</td></tr>
+        <tr><th scope="row">Sliders</th><td>Turn on <strong>View → Sliders</strong> and add a slider for a parameter or initial value. Moving it reruns the simulation. <strong>Copy Slider Values to Model</strong> writes the values to Antimony and is undoable.</td></tr>
+        <tr><th scope="row">History</th><td>Choose an earlier run to restore its result and model text. The text replacement is undoable. History keeps the 25 most recent runs.</td></tr>
       </tbody>
     </table>
-    <p>The Run menu starts the named analysis and can cancel a running simulation. Cmd-Enter runs the analysis selected in the left panel. RoadRunner Nitro is the default simulator. <strong>View → Settings</strong> also offers the inherited COPASI and libsbmlsim backends. Gillespie is specific to Nitro, and libsbmlsim does not offer steady-state analysis.</p>
+    <p>The Run menu starts the named analysis. ⌘↵ (Ctrl+Enter on Windows and Linux) runs the current panel, and ⌘. cancels. Stochastic runs and scans stop when cancelled. A deterministic time course or steady state has no cancel point. Cancel abandons it, and its result is discarded when it finishes in the background. RoadRunner Nitro is the only simulator.</p>
 
-    <h3 id="results">4.4 Results and overlays</h3>
-    <p><strong>Plotting</strong> shows curves and scan results. <strong>Text View</strong> shows numerical results as a table. <strong>3D</strong> shows line plots or steady-state control-coefficient bars as appropriate. The <strong>Steady State</strong> tab exposes the steady-state tables. The plot has X/Y autoscale or explicit axis limits, a draggable legend, and graph settings with built-in and user presets. View settings also control the editor font size and theme. Import experimental CSV through the plot controls, then choose the columns to display in <strong>Overlays</strong>. Clearing all experimental plot data offers an Undo action in the notification. Plot overlays and calibration inputs are stored separately.</p>
+    <h3 id="results">4.4 Results and the 3D view</h3>
+    <p>Results has four tabs. <strong>Plotting</strong> shows time courses and scan results in 2D. <strong>Text View</strong> shows numerical results as a table. <strong>3D</strong> draws a time course or scan as one line per variable in a box (independent variable, variable, value). Drag to rotate, scroll to zoom, and use Reset view or double-click to return. <strong>Steady State</strong> shows the steady-state tables and has a Tables/3D switch that draws the concentration or flux control coefficients, elasticities or Jacobian as bars.</p>
+    <p><strong>Export CSV</strong> saves the result table. <strong>Export PNG</strong> saves the 2D plot or the 3D view. <strong>View → Light Theme</strong> switches between light and dark.</p>
 
     <h3 id="pathway">4.5 Pathway workspace</h3>
-    <p><strong>Pathway</strong> shows species, boundary species, reactions, and reactant, product and modifier edges. Pan, zoom, fit the board, select nodes and reposition them. The inspector can rename a species, change its initial value, edit a rate law, and add or remove annotations. Use the board tools to add species and connect reactions, and the inspector to stage removals. Positions are stored as an <code>@layout</code> comment in Antimony when applied.</p>
-    <p>Annotation lookup supports ChEBI, GO and UniProt. The pathway chat includes selected nodes as context and stages proposed model text. The change tray shows a diff and validation findings. Checks include compilation, a short simulation and registered fast validation checks. The short test covers t = 0–10 and omits mass-balance checking. Apply writes the staged Antimony as one undoable edit. The editor can still report a compile error after Apply. Discard clears the pending changes.</p>
+    <p>The <strong>Pathway</strong> tab embeds PathwayDesigner, which shows the model as a diagram. When the model came from SBML with Layout and Render, that drawing is used. Edits stay in the diagram until <strong>Apply to model</strong>, which shows them as a diff to accept. Applying is undoable in the editor. <strong>Reload diagram</strong> drops the diagram’s edits and redraws it from the model text.</p>
+    <p>The pathway handlers can also read the graph, stage edits as a diff with a validation report, and search ChEBI, GO and UniProt for annotations. Staged edits never change the model by themselves.</p>
 
     <h3 id="calibration">4.6 Calibration</h3>
     <ol>
-      <li><strong>Data.</strong> Import CSV, TSV, tab-separated or plain text, JSON or XLSX, or paste a table. Use one dataset per experiment, with support for wide and long layouts. Hwacha suggests time and observable mappings with confidence and reasons. Edit mappings, experiment IDs, conditions and missing-data handling, or remove an experiment. Exclude rows and undo transforms while preserving the imported data. Map observed values to model expressions. The importer detects companion standard-deviation columns by name. The app’s XLSX import uses the default sheet.</li>
-      <li><strong>Parameters.</strong> Select which global parameters to fit, starting values, lower and upper bounds, and linear or base-10 log scale. Log bounds must be positive. Parameters left fixed use their specified values. Reset to suggestions to restore heuristic bounds and selections.</li>
-      <li><strong>Run.</strong> Choose a preset or open the advanced settings for method, objective, sampler, starts, seed and iteration budget. The engine problem also accepts a local solver setting for composite methods. When the app detects supplied standard deviations, it can switch an SSE run to weighted least squares and report that in the run log. Fit setup is validated, and the run streams best cost and evaluation counts. Cancel requests the best evaluation so far.</li>
-      <li><strong>Results.</strong> Review observed and fitted trajectories, residuals, cost, RMSE, AIC/BIC, parameter estimates, bound warnings, uncertainty and run comparisons. Local linearized 95% intervals require enough data, a well-conditioned fit and successful numerical differencing. Review the assignments before applying a fit. Export the selected run as JSON, trajectories/data CSV or standalone Python.</li>
+      <li><strong>Data.</strong> Import CSV, TSV, tab-separated or plain text, or JSON files, paste a table, or import a PEtab problem (YAML, v1 or v2). Use one dataset per experiment, with support for wide and long layouts. Hwacha suggests time and observable mappings with confidence and reasons. Map columns to model ids and set conditions per experiment. Spreadsheet files are not read. Save them as CSV first.</li>
+      <li><strong>Parameters.</strong> Select which values to fit, starting values, lower and upper bounds, and linear or base-10 log scale. Log bounds must be positive. Parameters left fixed use their specified values. <strong>Reset to suggested</strong> restores the heuristic bounds.</li>
+      <li><strong>Run.</strong> Choose a preset (Quick, Balanced, Thorough, Ultra) or a method and objective by hand. The run streams best cost and evaluation counts. <strong>Stop</strong> keeps the best parameters found so far.</li>
+      <li><strong>Results.</strong> Review fitted curves over the data, residuals, estimates with 95% intervals when available, cost, RMSE, AIC, AICc and BIC. <strong>Apply to model</strong> proposes the estimates as a diff. <strong>Export JSON</strong>, <strong>Export CSV</strong> and <strong>Export Python script</strong> save the result.</li>
     </ol>
-    <p>The evaluator resets the model for each experiment, applies experimental conditions and parameter values, and simulates at the observed times. Supported expressions combine model values with arithmetic and selected functions. Missing observations are masked. Simulation failures are counted and penalized. The Rust batch path is used when it can reproduce the per-call results at its checks. Unsupported selections, models or discrepancies can fall back to individual calls.</p>
+    <p>Most methods run on the engine’s fitting core, <code>roadrunner_nitro::fit</code>, which gives exact forward sensitivities, Fisher intervals and information criteria. <code>lm</code>, <code>nelder</code> and <code>dual_annealing</code> have no engine equivalent and use Hwacha’s own code with finite differences. Each fit uses a private copy of the model, so the editor stays responsive. For each experiment and evaluation the model is reset, conditions and parameter values are applied, and the model is simulated at the exact data times. Missing observations are masked. Failed evaluations are counted and reported.</p>
+    <p>PEtab import reads the problem through the engine’s PEtab reader and converts its SBML to Antimony. It uses the <code>gauss_nll</code> objective. Pre-equilibration, steady-state times, observable parameters, log transformations, Laplace noise, priors and some condition forms are refused with the reasons.</p>
     <table class="small">
       <caption>Optimization methods</caption>
       <thead><tr><th scope="col">Method</th><th scope="col">Search</th></tr></thead>
       <tbody>
-        <tr><th scope="row"><code>trf</code></th><td>Bounded trust-region reflective least squares.</td></tr>
-        <tr><th scope="row"><code>lm</code></th><td>Unbounded Levenberg–Marquardt least squares.</td></tr>
-        <tr><th scope="row"><code>lbfgsb</code></th><td>Bounded L-BFGS-B gradient search.</td></tr>
-        <tr><th scope="row"><code>nelder</code></th><td>Bounded Nelder–Mead derivative-free search.</td></tr>
-        <tr><th scope="row"><code>de</code></th><td>Seeded differential evolution. The batch path evaluates populations with deferred updates.</td></tr>
-        <tr><th scope="row"><code>dual_annealing</code></th><td>Seeded global search by dual annealing.</td></tr>
+        <tr><th scope="row"><code>trf</code></th><td>Bounded trust-region reflective least squares with the exact Jacobian. Engine.</td></tr>
+        <tr><th scope="row"><code>lbfgsb</code></th><td>Bounded L-BFGS-B with the exact gradient. Engine.</td></tr>
+        <tr><th scope="row"><code>de</code></th><td>Seeded differential evolution (DE/rand/1/bin). Engine.</td></tr>
+        <tr><th scope="row"><code>pso</code></th><td>Particle swarm (SPSO-2011). Engine.</td></tr>
+        <tr><th scope="row"><code>shade</code></th><td>SHADE adaptive differential evolution. Engine.</td></tr>
         <tr><th scope="row"><code>multistart</code></th><td>Local search from the initial values and sampled starts. Supports Latin hypercube, Sobol and random starts.</td></tr>
-        <tr><th scope="row"><code>hybrid</code></th><td>Differential evolution followed by local refinement.</td></tr>
-        <tr><th scope="row"><code>ultra</code></th><td>Differential evolution, dual annealing and Sobol local starts, then refinement of up to five distinct candidates.</td></tr>
+        <tr><th scope="row"><code>hybrid</code></th><td>Engine differential evolution followed by local refinement.</td></tr>
+        <tr><th scope="row"><code>ultra</code></th><td>Differential evolution, dual annealing and Sobol local starts, then refinement of the five best candidates.</td></tr>
+        <tr><th scope="row"><code>lm</code></th><td>Unbounded Levenberg–Marquardt least squares. Hwacha’s own.</td></tr>
+        <tr><th scope="row"><code>nelder</code></th><td>Bounded Nelder–Mead derivative-free search. Hwacha’s own.</td></tr>
+        <tr><th scope="row"><code>dual_annealing</code></th><td>Seeded global search by dual annealing. Hwacha’s own.</td></tr>
       </tbody>
     </table>
     <table class="small">
       <caption>Objectives and noise assumptions</caption>
       <thead><tr><th scope="col">Objective</th><th scope="col">Use</th></tr></thead>
       <tbody>
-        <tr><th scope="row"><code>sse</code></th><td>Sum of squared residuals. Assumes constant variance and ignores supplied standard deviations.</td></tr>
+        <tr><th scope="row"><code>sse</code></th><td>Sum of squared residuals. Assumes equal, unknown Gaussian noise on every point.</td></tr>
         <tr><th scope="row"><code>wlsq</code></th><td>Weighted least squares. Divides residuals by the supplied per-point standard deviations before squaring.</td></tr>
-        <tr><th scope="row"><code>gauss_nll</code></th><td>Gaussian negative log-likelihood. Uses known standard deviations or estimates a noise scale per observable when absent. Without known SD, direct TRF and LM fits are rejected. Composite methods use L-BFGS-B when their chosen local step is incompatible.</td></tr>
+        <tr><th scope="row"><code>gauss_nll</code></th><td>Gaussian negative log-likelihood. Uses known standard deviations or estimates one sigma per experiment and observable. Without known SD it cannot be used with <code>trf</code> or <code>lm</code>, and multistart and hybrid use L-BFGS-B for their local step.</td></tr>
       </tbody>
     </table>
-    <table class="small">
-      <caption>Run presets</caption>
-      <thead><tr><th scope="col">Preset</th><th scope="col">Method and budget</th></tr></thead>
-      <tbody>
-        <tr><th scope="row">Quick</th><td>TRF, budget 200.</td></tr>
-        <tr><th scope="row">Balanced</th><td>20 Latin hypercube multistart slots including the initial point, TRF, solver default budget.</td></tr>
-        <tr><th scope="row">Thorough</th><td>Hybrid differential evolution and local TRF, budget 2,000.</td></tr>
-        <tr><th scope="row">Ultra</th><td>Differential evolution, dual annealing and 128 Sobol local starts, TRF refinement, budget 2,000.</td></tr>
-      </tbody>
-    </table>
-    <p>The budget applies to the underlying solver and is not a cap on the whole fit. A convergence status reports solver termination criteria. Global optimality is unproven.</p>
+    <p>Intervals are local, linearized (Wald) 95% intervals. They are reported only when the condition number is below 10<sup>8</sup>, there are more data points than parameters, and no simulation failed during differencing. Global methods and multistart report that global optimality is not guaranteed. Some models cannot be expressed in the engine’s fit core, such as models with delays, algebraic rules or species with only substance units. Those problems are refused with the reason and can be fitted with <code>lm</code>, <code>nelder</code> or <code>dual_annealing</code>.</p>
 
     <h3 id="validation">4.7 Validation</h3>
-    <p>In <strong>Validate</strong>, select one or more tools and run them. For checks that use observations, paste a wide CSV or TSV with time, named series and optional <code>_sd</code> columns. Reports show a verdict, findings and limitations. Where a finding identifies a symbol present in the editor, its link can select the text. Cancel takes effect between tools for checks that cannot stop in progress.</p>
+    <p>In <strong>Validate</strong>, pick checks and press <strong>Run</strong>. Checks that use observations read the file chosen with <strong>Choose data file</strong> (CSV, TSV or text). Each report has a verdict (pass, fail, inconclusive or error), findings with evidence, and limitations. <strong>Stop</strong> takes effect after the current check. <strong>Export JSON</strong> saves every report.</p>
     <table>
-      <thead><tr><th scope="col">Tool and status</th><th scope="col">Check</th><th scope="col">Scope and limits</th></tr></thead>
+      <thead><tr><th scope="col">Check</th><th scope="col">What it looks at</th><th scope="col">Scope and limits</th></tr></thead>
       <tbody>
-        <tr><th scope="row">BioProof (port)</th><td>Finds or verifies linear conservation laws by exact rational arithmetic on stoichiometry.</td><td>Deals with conserved amounts. The independent BioProof executable is optional and can be skipped.</td></tr>
-        <tr><th scope="row">BioReceipt (port)</th><td>Looks for contradictory linear assignments, rules and assertions, and can return a minimal conflicting subset.</td><td>Uses floating-point linear programming. Nonlinear expressions, dynamics and unit consistency lie outside the port.</td></tr>
-        <tr><th scope="row">ChronoCell (prototype)</th><td>Checks whether staggered observations fit a reachable state under timing and measurement uncertainty.</td><td>Supports a single well-mixed deterministic compartment and a subset of SBML. Uses its own SciPy integration. Timing propagation and significance checks are approximate. The solve is not interruptible after it starts. Running the tool requires macOS permission if the package is in a protected folder.</td></tr>
-        <tr><th scope="row">ModelMRI (port)</th><td>Looks for structure in residuals, including bias and time dependence, and reports trajectory comparisons.</td><td>Simulates the existing parameterization. Residual patterns alone cannot distinguish parameter error, structural error or correlated measurement noise. Some comparisons are heuristic.</td></tr>
-        <tr><th scope="row">BioBit (proposed)</th><td>Estimates which series are redundant for predicting a target.</td><td>Uses a linear lagged forecaster and Gaussian information approximation. Can use model-generated data, so those findings are conditional on the model.</td></tr>
-        <tr><th scope="row">Rate laws (port)</th><td>Matches reaction laws to known templates, checks structure and can sample behavior.</td><td>Unknown or ambiguous forms may be inconclusive. Sampling covers a finite grid. The engine also reads user-installed law templates.</td></tr>
-        <tr><th scope="row">Structural checks (prototype)</th><td>Looks for dead species or reactions, unused parameters, negative values and stiffness.</td><td>Reachability and stiffness are heuristic. Dynamic findings depend on the sampled states.</td></tr>
+        <tr><th scope="row">ModelMRI</th><td>Looks for patterns in residuals between model and data.</td><td>Simulates the existing parameterization. Residual patterns alone cannot distinguish parameter error, structural error or correlated measurement noise.</td></tr>
+        <tr><th scope="row">Check rate laws</th><td>Matches rate laws to known kinetic forms.</td><td>Unknown or ambiguous forms may be inconclusive.</td></tr>
+        <tr><th scope="row">Structural checks</th><td>Looks for dead species or reactions, unused parameters, negative values and stiffness.</td><td>Reachability and stiffness are heuristic.</td></tr>
       </tbody>
     </table>
 
-    <h3 id="scripts">4.8 Python scripts</h3>
-    <p>In <strong>Scripts</strong>, start from an example, write or import a <code>.py</code> file, save it to the project or download a copy. The runner supplies <code>rr</code> for the current model, <code>te</code> for Tellurium Nitro and <code>np</code> for NumPy. It streams stdout and stderr and supports Stop. Saved files and outputs can be listed, reopened or previewed by supported type and deleted with confirmation.</p>
-    <p><code>publish(result)</code> makes a numeric table available to Results. <code>apply_model(text)</code> proposes Antimony for Apply or Discard. Applying is undoable. The Python subprocess uses the user’s permissions. Use trusted code.</p>
+    <h3 id="bifurcation">4.8 Bifurcation</h3>
+    <p>In <strong>Bifurcation</strong>, choose a parameter and a range, then press <strong>Run bifurcation</strong>. bifurcata-rs performs equilibrium continuation on a private copy of the model. The run starts at the model’s steady state at the parameter’s own value, which must lie in the range, and follows equilibria in both directions or one. Models with conserved moieties run on the reduced system.</p>
+    <p>The diagram marks stable and unstable branches and special points: folds, branch points, Hopf points and neutral saddles. Hopf points carry a first Lyapunov coefficient and a classification where available. <strong>Switch at branch points</strong> follows the crossing branch one level deep. A <code>[bifurcation]</code> comment block in the model can supply defaults for parameter and range. Cancel ends the branch being followed and returns the partial result. <strong>Export CSV</strong> and <strong>Export JSON</strong> save the run.</p>
+    <p>A run is refused with a message for an unknown parameter, a parameter set by a rule, a model with no floating species, a start value outside the range, an empty range, no steady state at the start, or a singular start.</p>
 
     <h3 id="exports">4.9 Exports and experiment records</h3>
     <table class="small">
       <thead><tr><th scope="col">Where</th><th scope="col">Formats and scope</th></tr></thead>
       <tbody>
-        <tr><th scope="row">File / Export</th><td>Antimony (.ant), SBML (.xml), Python for Tellurium Nitro (.py), SED-ML (.sedml) and COMBINE archive (.omex). Experiment exports are based on the current time course.</td></tr>
-        <tr><th scope="row">Record experiment (@sim)</th><td>Appends an <code>@simulate</code> comment containing start time, end time and point count to the Antimony model.</td></tr>
-        <tr><th scope="row">Results downloads</th><td>CSV for text tables, PNG/SVG/PDF for 2D plots, PNG/PDF for 3D line plots and steady-state bars.</td></tr>
-        <tr><th scope="row">Calibration Results</th><td>JSON with setup, data and fit details, long-form trajectories/data CSV and a standalone Python reproduction using Tellurium Nitro and SciPy.</td></tr>
-        <tr><th scope="row">Scripts</th><td>Download the current script as Python. Script-generated formats depend on the script.</td></tr>
-        <tr><th scope="row">MCP app exports</th><td>Model and results exports return a filename and text or base64. Fit export returns JSON, trajectories CSV or Python text. Plot images use the window’s download controls.</td></tr>
+        <tr><th scope="row">File and Export menus</th><td>Antimony (.ant), SBML (.xml) with the diagram as SBML Layout and Render, SED-ML (.sedml), COMBINE archive (.omex) and a Python script (.py). SED-ML, COMBINE and Python exports use the current time-course settings.</td></tr>
+        <tr><th scope="row">Python script</th><td>A <code>tellurium_nitro</code> script that repeats the current time course. It is for the user to run in their own Python. Hwacha does not run it.</td></tr>
+        <tr><th scope="row">Experiment records</th><td>The engine reads <code>@simulate</code>, <code>@scan</code>, <code>@plot</code>, <code>@meta</code>, <code>@output</code> and <code>@steadystate</code> comments in the model text.</td></tr>
+        <tr><th scope="row">Results</th><td>CSV for result tables. PNG for the 2D plot and the 3D view.</td></tr>
+        <tr><th scope="row">Calibrate Results</th><td>JSON with the problem and result, a long-form trajectories and data CSV, and a standalone Python reproduction that needs numpy, scipy and <code>tellurium_nitro</code>. The reproduction is refused for <code>pso</code> and <code>shade</code>.</td></tr>
+        <tr><th scope="row">Validate and Bifurcation</th><td>JSON reports. Bifurcation also exports CSV.</td></tr>
       </tbody>
     </table>
 
-    <h3 id="assistant">4.10 Chat assistant</h3>
-    <p>Open Chat from the toolbar and dock it below the editor or beside Results. Chat supports streaming, Stop, new conversations and reopening chat history. The provider picker detects Claude Code, Codex and compatible local servers on loopback, such as Ollama or LM Studio. Anthropic and OpenAI-compatible HTTP chat are also supported. The first send to a provider in a session asks for consent. Include model is on initially. Turning it off removes automatic editor text from that send. The message itself, prior chat and any other available workspace context can still contain model information.</p>
-    <p>The SB Modeling Agent’s model-scientist definition and its <code>tellurium</code>, <code>pathway-modeling</code> and <code>mca</code> skills supply scientific guidance. CLI providers receive a temporary workspace with the current model and context and can read the bundled skill files. HTTP providers receive context in the prompt and any skill indexes supplied by routing. Replies can propose Antimony with a diff or suggest Python. Model changes require Apply and can be undone.</p>
-    <p>Optional Skill routing is off by default. Layla is a local fine-tuned model installed separately with <code>scripts/setup-layla.sh</code> (about 1.8 GB on disk for the checked installation). Jev is a hosted alternative requiring a credential. Routing scores likely skills. With auto-load enabled, up to three indexes at or above 0.85 can load, and other recommendations at or above 0.50 can appear as hints. A router failure leaves the chat provider available. Settings can test the selected router using a fixed sample request.</p>
-    <p>Through Hwacha’s router, Layla matched the exact skill set on 20 of 59 labelled cases at a 0.5 threshold. The cases ship with the reference app in <code>backend/router-eval/cases.jsonl</code> and were written to evaluate Jev. Overall precision was 0.58 and recall was 0.86. Precision and recall were 0.39 and 1.00 for <code>mca</code>, 0.70 and 1.00 for <code>tellurium</code>, and 1.00 and 0.47 for <code>pathway-modeling</code>. Results were the same on CPU and GPU and regardless of question order, with question text identical to the reference app’s. The reference app’s README reports 0.971 exact-set accuracy for the same checkpoint on a different 173-case held-out set. That set is absent from the repository, so the reported result could not be reproduced here.</p>
-    <p>Layla recommended <code>mca</code> on 49 of the 59 requests and <code>tellurium</code> on 47, including plain requests such as exporting SBML. With routing enabled, extra skill text is added on most turns as hints or, with auto-load enabled, skill indexes. Relevant help is rarely missing, except that <code>pathway-modeling</code> is under-recommended. On successful routing calls Hwacha separately forces that recommendation for requests it recognizes as model-building or editing. Median prediction time was 98 ms. The first call took about 2 s.</p>
-    <p>Optional <strong>Max Effort</strong> is off by default. It makes several fresh calls to frame and plan the task, check available evidence, diagnose and attempt repairs when checks fail, interpret results and audit the answer. Only the final answer streams reply text. When computation is missing, it can draft a script for the user to run. The workflow executes no user Python. Stop releases the turn, though a request already in flight can finish in the background.</p>
+    <h3 id="assistant">4.10 Assistant</h3>
+    <p>The <strong>Assistant</strong> tab is part of the default <code>assistant</code> cargo feature. Building with <code>--no-default-features</code> removes the tab, the <code>ai.*</code> handlers and Layla.</p>
+    <p>Choose a provider: Claude Code, Codex, an Anthropic or OpenAI-compatible API key, or a local model server on 127.0.0.1. Hwacha asks for consent before the first message to each provider in a session. A message sends the conversation and, when <strong>Include current model</strong> is ticked, the model text. Chat supports streaming, Stop and New chat. API keys stay in memory and are never logged or written.</p>
+    <p>The SB Modeling Agent’s agent definition and its <code>tellurium</code>, <code>pathway-modeling</code> and <code>mca</code> skills supply scientific guidance. Claude Code and Codex run in a temporary folder with the model, a context file and the skills, and are stopped on cancel. HTTP providers receive the model and context in the system prompt. A changed model comes back as a proposal with a diff and <strong>Apply to model</strong>. Nothing is applied by itself.</p>
+    <p>The <strong>Skill router</strong> is off by default. Layla is a local fine-tuned model ported to Rust and run in process with candle. Its weights, about 840 MB, download only when the user presses <strong>Download Layla</strong>. Jev is a hosted alternative that needs a key. With auto-load on, up to three skills at probability 0.85 or more load, and skills at 0.5 or more appear as hints. A failing router leaves the prompt unchanged. A parity test compares the Rust Layla with the reference implementation’s outputs when the weights are installed.</p>
+    <p><strong>Max Effort</strong> is off by default. It plans, checks and audits an answer in several provider calls.</p>
 
-    <h3 id="mcp">4.11 MCP server and app-tool catalogue</h3>
-    <p>Claude Code, Codex or another MCP client launches <code>server/mcp_server.py</code> over stdio. App tools act in a running Hwacha page and return structured results or errors. Focus or reconnect registers a page, and the last registered live page receives calls. App tools default to 120 seconds and accept a per-call <code>timeoutSec</code>. Long actions can report progress. MCP cancellation is forwarded to supported app jobs.</p>
-    <p>On this Apple Silicon Mac running macOS 26, with the screen locked throughout, the live end-to-end MCP test passed 33 of 33 steps, a removal-and-restore check passed 33 of 33, and an undo check passed 11 of 11. Before the Mac shell’s WebKit scheduling change, <code>app_status</code> timed out every time under screen lock. The macOS 13 fallback, minimised windows, windows hidden with Cmd-H and energy use remain unverified.</p>
-    <p>Project and script file deletion, and calibration experiment removal, require the user’s agreement and <code>confirm: true</code>. Use <code>app_model_undo</code> with <code>redo: true</code> to redo. Model undo covers text replacements by Apply, Copy to model and ordinary editing. Reset sliders and Discard act on slider values and staged proposals, respectively. Closing the project saves and releases it.</p>
-    <p>The 39 tools below are generated from <code>server/app_actions.json</code>. A question mark marks an optional argument. The shared timeout argument is available to every app tool.</p>
+    <h3 id="mcp">4.11 MCP harness and tool catalogue</h3>
+    <p><code>hwacha mcp [--root DIR]</code> turns the Hwacha binary into a Model Context Protocol server written in Rust. An outside AI client such as Claude Code or Codex starts it and speaks JSON-RPC 2.0 over stdio. There are no sockets and no ports. It calls the same handler registry as the window, in process, so results match the GUI. It opens no window and does not drive the open window.</p>
+    <p>The server holds one model session. Call <code>load_model</code> first. Each tool call runs on its own thread, so ping and cancellation work during a long fit or scan. Long tools (fits, scans, validation and bifurcation) send progress notifications when the client asks for them. A result over 4 MB is returned as an error.</p>
     <table class="catalogue" id="app-tools">
-      <caption>App MCP tools</caption>
-      <colgroup><col><col><col></colgroup>
-      <thead><tr><th scope="col">Tool</th><th scope="col">Arguments</th><th scope="col">What it does</th></tr></thead>
+      <caption>MCP tools</caption>
+      <thead><tr><th scope="col">Tool</th><th scope="col">What it does</th></tr></thead>
       <tbody>
-        <tr><th scope="row"><code>app_status</code></th><td>None</td><td>Report what the open Hwacha window shows: active project {id,name} or null, project tab, results tab, left panel, theme. Call this first to check the app is open.</td></tr>
-        <tr><th scope="row"><code>app_projects_list</code></th><td>None</td><td>List the projects saved in the Hwacha app (id, name, last updated).</td></tr>
-        <tr><th scope="row"><code>app_projects_create</code></th><td><code>name</code>?, <code>antimony</code>?, <code>example</code>?, <code>biomodelsId</code>?, <code>sbml</code>?, <code>simulate</code>?</td><td>Creates a project in the open Hwacha app and opens it, like File &gt; New. Give at most one of antimony, sbml, example or biomodelsId. Returns {id,name}.</td></tr>
-        <tr><th scope="row"><code>app_projects_open</code></th><td><code>id</code>?, <code>name</code>?</td><td>Open an existing project by id or name, like picking it in the project list.</td></tr>
-        <tr><th scope="row"><code>app_projects_rename</code></th><td><code>name</code></td><td>Rename the active project.</td></tr>
-        <tr><th scope="row"><code>app_projects_delete</code></th><td><code>id</code>, <code>confirm</code></td><td>Permanently delete a project. Destructive: only call after the user said yes, and pass confirm:true.</td></tr>
-        <tr><th scope="row"><code>app_projects_close</code></th><td>None</td><td>Close the active project, like File &gt; Close Project. It is saved first and stays in app_projects_list; nothing is deleted.</td></tr>
-        <tr><th scope="row"><code>app_model_get</code></th><td>None</td><td>Return the Antimony text in the app&#x27;s model editor.</td></tr>
-        <tr><th scope="row"><code>app_model_set</code></th><td><code>antimony</code></td><td>Replace the model editor text (undoable in the editor). Returns {ok, errors?} with compile errors if any.</td></tr>
-        <tr><th scope="row"><code>app_model_undo</code></th><td><code>redo</code>?</td><td>Undo (or redo) the last change in the model editor, like Cmd+Z. Reverses app_model_set, app_pathway_apply, app_calibrate_apply, app_sliders_copy_to_model, app_scripts_proposal apply and typing. Returns the new Antimony and {ok, errors?} for whether it compiled.</td></tr>
-        <tr><th scope="row"><code>app_examples_list</code></th><td>None</td><td>List the built-in example models.</td></tr>
-        <tr><th scope="row"><code>app_examples_load</code></th><td><code>name</code></td><td>Load a built-in example model into the editor, like Examples &gt; &lt;name&gt;.</td></tr>
-        <tr><th scope="row"><code>app_biomodels_search</code></th><td><code>query</code></td><td>Search BioModels from the app. Returns [{id,name}].</td></tr>
-        <tr><th scope="row"><code>app_biomodels_open</code></th><td><code>id</code></td><td>Download a BioModels model and open it as a new project.</td></tr>
-        <tr><th scope="row"><code>app_ui_show</code></th><td><code>projectTab</code>?, <code>resultsTab</code>?, <code>leftPanel</code>?, <code>sliders</code>?, <code>chat</code>?, <code>theme</code>?</td><td>Switch tabs, panels or theme in the window, like clicking them. Returns app status.</td></tr>
-        <tr><th scope="row"><code>app_sim_time_course</code></th><td><code>start</code>?, <code>end</code>?, <code>points</code>?, <code>selections</code>?, <code>stochastic</code>?, <code>seed</code>?, <code>replicates</code>?</td><td>Run a time course in the app and plot it. Returns columns and rows (at most 2000 rows; says so when downsampled).</td></tr>
-        <tr><th scope="row"><code>app_sim_steady_state</code></th><td>None</td><td>Compute the steady state in the app (Steady State tab): concentrations, eigenvalues, control coefficients, elasticities, Jacobian.</td></tr>
-        <tr><th scope="row"><code>app_sim_scan</code></th><td><code>parameter</code>, <code>start</code>, <code>end</code>, <code>points</code>, <code>log</code>?, <code>mode</code>, <code>measure</code>?</td><td>Run a parameter scan in the app&#x27;s Parameter Scan panel and plot it. Returns columns and rows.</td></tr>
-        <tr><th scope="row"><code>app_sliders_set</code></th><td><code>values</code></td><td>Move sliders to values and re-simulate, like dragging them.</td></tr>
-        <tr><th scope="row"><code>app_sliders_reset</code></th><td><code>ids</code>?</td><td>Put sliders back to their model values and re-simulate, like a slider&#x27;s reset or Reset every slider. Undoes app_sliders_set.</td></tr>
-        <tr><th scope="row"><code>app_sliders_copy_to_model</code></th><td>None</td><td>Write the current slider values into the model text, like Copy to model (undo with app_model_undo). Returns the Antimony and {ok, errors?}.</td></tr>
-        <tr><th scope="row"><code>app_calibrate_import</code></th><td><code>csv</code>, <code>name</code>?</td><td>Import experimental data into Calibrate &gt; Data. Returns the experiment and suggested mapping.</td></tr>
-        <tr><th scope="row"><code>app_calibrate_data</code></th><td><code>id</code>?, <code>mapping</code>?, <code>conditions</code>?, <code>exclude</code>?, <code>missing</code>?, <code>undo</code>?, <code>rename</code>?, <code>remove</code>?, <code>confirm</code>?</td><td>List, edit or remove the experiments in Calibrate &gt; Data. No arguments: list them with their column mapping, conditions and transforms. id + mapping / conditions / exclude / missing / undo / rename: change them, all or nothing. id + remove:true + confirm:true: remove the experiment (destructive; ask the user first).</td></tr>
-        <tr><th scope="row"><code>app_calibrate_parameters</code></th><td><code>parameters</code>?, <code>reset</code>?</td><td>Read or change which parameters are fitted and their value/bounds/scale in Calibrate.</td></tr>
-        <tr><th scope="row"><code>app_calibrate_run</code></th><td><code>preset</code>?, <code>method</code>?, <code>objective</code>?</td><td>Run a calibration in the app (shown in Calibrate &gt; Results). Long: raise timeoutSec for Thorough/Ultra. Returns the fit result (estimates, CIs, cost, AIC/BIC).</td></tr>
-        <tr><th scope="row"><code>app_calibrate_apply</code></th><td><code>run</code>?</td><td>Write fitted estimates into the model, like Apply to model. Only when the user asked for it.</td></tr>
-        <tr><th scope="row"><code>app_calibrate_export</code></th><td><code>kind</code>, <code>run</code>?</td><td>Export a calibration run like the Results step&#x27;s buttons: json (problem, result, datasets and engine info), trajectories (CSV of fitted trajectories and data) or script (standalone Python reproduction). Returns {filename, text}; nothing is downloaded.</td></tr>
-        <tr><th scope="row"><code>app_validate_run</code></th><td><code>tools</code>?, <code>csv</code>?</td><td>Run model validation tools in the Validate tab. Returns one report per tool.</td></tr>
-        <tr><th scope="row"><code>app_pathway_graph</code></th><td>None</td><td>Return the pathway graph (species, reactions, edges) shown in the Pathway tab.</td></tr>
-        <tr><th scope="row"><code>app_pathway_edit</code></th><td><code>ops</code></td><td>Stage model edits in the Pathway tab, including removing species and reactions; returns the diff and validation. Ops stack on a pending edit. Nothing changes until app_pathway_apply; app_pathway_discard drops it.</td></tr>
-        <tr><th scope="row"><code>app_pathway_apply</code></th><td>None</td><td>Apply the pending Pathway edit to the model, like pressing Apply. Undo with app_model_undo.</td></tr>
-        <tr><th scope="row"><code>app_pathway_discard</code></th><td>None</td><td>Drop the pending Pathway edit without changing the model, like Discard.</td></tr>
-        <tr><th scope="row"><code>app_scripts_list</code></th><td>None</td><td>List the project&#x27;s Python scripts.</td></tr>
-        <tr><th scope="row"><code>app_scripts_save</code></th><td><code>name</code>, <code>code</code></td><td>Save a Python script in the Scripts tab.</td></tr>
-        <tr><th scope="row"><code>app_scripts_delete</code></th><td><code>name</code>, <code>confirm</code></td><td>Permanently delete a file (script or output) from the project folder, like the file list&#x27;s Delete. Destructive: ask the user first.</td></tr>
-        <tr><th scope="row"><code>app_scripts_proposal</code></th><td><code>decision</code></td><td>Apply or discard the model a script proposed with apply_model(), like the Scripts tab&#x27;s Apply / Discard. Apply only when the user asked for it; undo with app_model_undo.</td></tr>
-        <tr><th scope="row"><code>app_scripts_run</code></th><td><code>name</code>?, <code>code</code>?</td><td>Run a saved script (name) or code in the Scripts tab; the user sees the output. Returns exitCode and output (at most 20k chars).</td></tr>
-        <tr><th scope="row"><code>app_scripts_read</code></th><td><code>name</code></td><td>Read a script file or an image it produced.</td></tr>
-        <tr><th scope="row"><code>app_export</code></th><td><code>kind</code></td><td>Export the active project&#x27;s model or results. Returns filename plus text or base64.</td></tr>
+        <tr><th scope="row"><code>load_model</code></th><td>Load Antimony text, or an Antimony file under the root. Returns species, reactions and parameter values. SBML files are not read yet.</td></tr>
+        <tr><th scope="row"><code>get_model</code>, <code>inspect_model</code></th><td>Current source with its ids and values. <code>inspect_model</code> also returns compartments and the stoichiometry matrix.</td></tr>
+        <tr><th scope="row"><code>simulate</code></th><td>Time course, deterministic or stochastic with replicates and seed. More than 2,000 rows are downsampled to 2,000.</td></tr>
+        <tr><th scope="row"><code>steady_state</code>, <code>mca</code></th><td>Steady state, eigenvalues, Jacobian, and scaled control coefficients and elasticities.</td></tr>
+        <tr><th scope="row"><code>parameter_scan</code></th><td>Vary one id over values or a range, in steady-state or time-course mode. Reports progress and can be cancelled.</td></tr>
+        <tr><th scope="row"><code>import_dataset</code></th><td>Parse a CSV, TSV or JSON file under the root, or text, and suggest column mappings.</td></tr>
+        <tr><th scope="row"><code>validate_calibration_problem</code></th><td>Errors and warnings for a calibration problem.</td></tr>
+        <tr><th scope="row"><code>run_local_fit</code>, <code>run_multistart_fit</code>, <code>run_global_fit</code>, <code>run_hybrid_fit</code></th><td>A calibration fit with the matching default method.</td></tr>
+        <tr><th scope="row"><code>get_fit_results</code></th><td>Any fit from this session, by id. Default: the latest.</td></tr>
+        <tr><th scope="row"><code>propose_parameter_update</code></th><td>New Antimony and a diff with given values or a fit’s estimates. Writes a file only with <code>write: true</code>.</td></tr>
+        <tr><th scope="row"><code>&lt;area&gt;_&lt;verb&gt;</code></th><td>Every other registered handler, mapped by name, for example <code>val_run_all</code>, <code>bifurcation_run</code>, <code>calib_import_petab</code> and <code>export_sbml</code>. This covers <code>bifurcation_*</code>, <code>val_*</code>, <code>calib_*</code>, <code>pathway_*</code>, <code>export_*</code>, <code>model_info</code> and <code>core_ping</code>.</td></tr>
       </tbody>
     </table>
-    <h4>Headless tools</h4>
-    <p>Headless tools run with a separately loaded model and return results directly to the MCP client. They can run with the app closed. Use <code>load_model</code>, <code>get_model</code> and <code>inspect_model</code> for model text and structure, and <code>simulate</code>, <code>steady_state</code>, <code>mca</code> and <code>parameter_scan</code> for analysis.</p>
-    <p>Use <code>import_dataset</code> and <code>validate_calibration_problem</code> to prepare a fit, then <code>run_local_fit</code>, <code>run_multistart_fit</code>, <code>run_global_fit</code> or <code>run_hybrid_fit</code>. These wrappers cache results in the session for <code>get_fit_results</code>. <code>propose_parameter_update</code> and <code>export_calibration_problem</code> return output and can write it with <code>write: true</code>.</p>
-    <p>Registered feature handlers also expose engine checks and operations under underscored names, including <code>core_ping</code> and <code>model_info</code>. The <code>calib_*</code> family parses data, suggests mappings and parameters, validates problems, fits them and produces a reproduction script. The <code>val_*</code> family lists the checks and runs them individually or as a group. Pathway tools read the graph, stage or validate a proposal and look up or suggest annotations. Export handlers return SBML, Python, SED-ML or OMEX and can parse metadata blocks in Antimony. Direct headless file reads and writes are limited to the configured root. Headless proposals do not apply themselves. There is no MCP shell tool. Chat and arbitrary Python handlers are excluded from headless registration. <code>app_scripts_run</code> runs Python visibly in the open workspace with the user’s permissions.</p>
+    <p>The tool list is built from the registry, so a new feature crate appears without further changes. There is no shell tool and no script tool, and <code>ai.*</code> handlers are never exposed. File reads and writes stay inside the root, and paths that resolve outside it are refused. Model edits come back as proposals. Tool failures return <code>isError: true</code> with the engine’s message.</p>
   </section>
 
   <section id="architecture">
@@ -295,29 +263,29 @@
     <table class="small">
       <thead><tr><th scope="col">Component</th><th scope="col">Role</th></tr></thead>
       <tbody>
-        <tr><th scope="row">Mac shell</th><td><code>packaging/macos/main.swift</code> creates the AppKit window and WKWebView, starts the launcher, provides native file pickers and downloads, and requests a save on quit. On macOS 14 and later it sets WebKit’s <code>inactiveSchedulingPolicy</code> to <code>.none</code> so inactive web content can run. On macOS 13 it tries to disable visibility-based process suppression through a private WebKit setter when available. It also begins a process activity for MCP requests that allows idle system sleep.</td></tr>
-        <tr><th scope="row">Launcher</th><td><code>server/launcher.py</code> serves bundled UI assets over HTTP at <code>127.0.0.1:47138/hwacha/</code>. It runs the engine in the same Python process unless an engine is already listening. In that case it reuses the listener and can start its own engine if the port becomes free.</td></tr>
-        <tr><th scope="row">Frontend</th><td><code>hwacha/</code> uses React, TypeScript, Jotai and ECharts. It sends engine calls over the loopback WebSocket at <code>127.0.0.1:47137</code>, with progress and cancellation where supported.</td></tr>
-        <tr><th scope="row">Engine and features</th><td><code>server/nitro_server.py</code> manages model loading and simulation. <code>server/features/</code> registers analysis, workspace and export handlers. Tellurium Nitro exposes the Rust RoadRunner Nitro engine through Python. ChronoCell has its own integration path and loads its optional package in a subprocess only when its validation tool runs. Python scripts, CLI chat and Layla run as separate subprocesses when used.</td></tr>
-        <tr><th scope="row">MCP and bridge</th><td>An MCP client owns the stdio server process. Headless calls run there. App calls open a loopback WebSocket to the engine. The bridge forwards each call to the registered frontend, which invokes the app action and sends back its result.</td></tr>
+        <tr><th scope="row">Desktop app</th><td><code>app/</code> is the crate <code>hwacha</code>: eframe 0.37 with glow, and egui-elegance widgets. It draws the window, the Results tabs and the workspace tabs in <code>app/src/workspaces/</code>, and calls the engine on worker threads in the same process.</td></tr>
+        <tr><th scope="row">Engine</th><td><code>engine/</code> is the crate <code>hwacha-engine</code>. It holds the model session and a registry of named handlers, each a Rust function from a JSON payload to a JSON result, with progress and cancel. It depends on RoadRunner Nitro, <code>antimony-rs</code> and <code>sbml-io</code>, pinned by git revision.</td></tr>
+        <tr><th scope="row">Feature crates</th><td><code>engine/features/</code> holds <code>ai</code>, <code>bifurcation</code>, <code>calibration</code>, <code>export</code>, <code>layla</code>, <code>pathway</code>, <code>sbmlimport</code> and <code>validation</code>. <code>app/src/registry.rs</code> collects their handlers. Handler payloads are in <code>docs/CONTRACTS.md</code>.</td></tr>
+        <tr><th scope="row">Pathway</th><td>PathwayDesigner’s <code>pd-app</code> is vendored in <code>vendor/pathway-designer</code> with a patch applied, and drawn inside the Pathway tab.</td></tr>
+        <tr><th scope="row">MCP harness</th><td><code>app/src/mcp.rs</code> serves the same registry over stdio when the binary runs as <code>hwacha mcp</code>.</td></tr>
       </tbody>
     </table>
 
     <h3>5.1 Local storage</h3>
-    <p>Projects use IndexedDB in the web view’s persistent data store, scoped to the UI origin. The app’s default project files folder, <code>~/Library/Application Support/Hwacha/projects</code>, holds saved Python scripts and outputs in project subfolders. Chat history and appearance preferences use web storage. Chat credentials are held in memory. CLI chat can write model and context files to a temporary conversation workspace. Desktop downloads go to <code>~/Downloads</code> with a suffix when a name already exists.</p>
+    <p>On macOS everything is in <code>~/Library/Application Support/Hwacha</code>. Other systems use their user data folder. <code>projects/</code> holds one JSON file per project. <code>settings.json</code> holds the theme, the last project and whether sliders are shown. <code>layla/</code> holds the Layla weights after the user downloads them, and <code>HWACHA_LAYLA</code> can point elsewhere. Exports are written where the user chooses in the save dialog. CLI assistant providers use a temporary folder.</p>
 
-    <h3>5.2 What leaves the Mac</h3>
-    <p>By default, Hwacha sends nothing off the Mac during project editing, simulation, fitting or built-in result display. The bundled BioModels search index and local chat-server detection require no external service. External requests follow these user actions.</p>
+    <h3>5.2 What leaves the computer</h3>
+    <p>By default, Hwacha sends nothing off the computer during project editing, simulation, fitting, validation, bifurcation or result display. External requests follow these user actions.</p>
     <ul>
-      <li><strong>Open a BioModels match.</strong> GitHub’s sys-bio mirror receives a request for the selected ID and SBML file. The local project is not uploaded. This also applies to opening the model through an app tool.</li>
-      <li><strong>Look up pathway annotations.</strong> The search term goes to EMBL-EBI’s Ontology Lookup Service for ChEBI or GO, or to UniProt. Annotation suggestions can use model labels or identifiers as search terms.</li>
-      <li><strong>Verify an API credential in Chat settings.</strong> The settings panel can request the OpenAI or Anthropic model list to verify the credential. That request carries authentication and no model or chat content.</li>
-      <li><strong>Send a chat turn.</strong> Hosted API providers or installed CLI providers receive the conversation content and available context, including the current Antimony when Include model is selected. The CLI provider uses its configured service and sign-in. A local server receives its request on loopback. Max Effort may send several stage requests and derived evidence through the selected provider.</li>
-      <li><strong>Use or test Jev.</strong> The hosted router at <code>api.typesafe.ai</code> receives up to 2,000 characters of the latest message, loaded skill names, up to six prior roles, whether a model is present, the step number and skill descriptions as routing questions. The separate editor text and earlier message bodies are excluded. Any model text pasted into the latest message can be included. The Test button sends a fixed sample request. Layla performs routing locally once installed.</li>
-      <li><strong>Run Python or use an MCP client.</strong> Python launched by the user or an app tool can make network requests under the user’s permissions. An external MCP client receives tool results and may send them onward according to that client’s configuration.</li>
-      <li><strong>Open external help or install optional components.</strong> External help links open in the browser. Remote resources in rendered chat replies can also make requests. Setup downloads dependencies and the optional Layla installer fetches weights. These are separate from running a local project.</li>
+      <li><strong>Search or open BioModels.</strong> The search text, then the chosen model ID, go to the BioModels service at EMBL-EBI. The local project is not uploaded.</li>
+      <li><strong>Look up pathway annotations.</strong> The search term goes to EMBL-EBI’s Ontology Lookup Service for ChEBI or GO, or to UniProt.</li>
+      <li><strong>Send an assistant message.</strong> Hosted API providers or installed CLI providers receive the conversation and available context, including the current Antimony when Include current model is ticked. The CLI provider uses its configured service and sign-in. A local server receives its request on 127.0.0.1. Max Effort sends several requests through the selected provider.</li>
+      <li><strong>Use or test Jev.</strong> The hosted router at <code>api.typesafe.ai</code> receives up to 2,000 characters of the latest message, loaded skill names, recent message roles, whether a model is present, the step number and skill descriptions. Layla routes locally once installed.</li>
+      <li><strong>Download Layla.</strong> The weights download from a GitHub release only when the user presses Download Layla.</li>
+      <li><strong>Use an MCP client.</strong> The client receives tool results and may send them onward according to its own configuration.</li>
+      <li><strong>Open external help.</strong> Help menu links open in the browser.</li>
     </ul>
-    <p class="sources">Implementation references: <code>server/launcher.py</code>, <code>server/nitro_server.py</code>, <code>server/mcp_server.py</code>, <code>hwacha/src/nitro/engine.ts</code>, <code>hwacha/src/features/db.ts</code>, <code>hwacha/src/globals/saving.ts</code>, <code>server/features/ai.py</code>, <code>server/features/skill_router.py</code> and <code>server/features/annotate.py</code>.</p>
+    <p class="sources">Implementation references: <code>app/src/app.rs</code>, <code>app/src/registry.rs</code>, <code>app/src/mcp.rs</code>, <code>app/src/project.rs</code>, <code>app/src/biomodels.rs</code>, <code>engine/src/lib.rs</code>, <code>engine/features/ai/src/router.rs</code>, <code>engine/features/layla/src/lib.rs</code> and <code>engine/features/pathway/src/annotate.rs</code>.</p>
   </section>
 
   <section id="performance">
@@ -338,23 +306,15 @@
     <ul>
       <li>C API time courses agreed to about 10<sup>−5</sup> relative error and steady states to roughly 10<sup>−6</sup>–10<sup>−11</sup>. The large steady-state differences in speed reflect solver behavior on these networks.</li>
       <li>libRoadRunner reached the 600 s ceiling on every model during the Jacobian, elasticity or control-coefficient phases. That prevents a complete matrix timing comparison.</li>
-      <li>The benchmarked Python turbo path failed on the 500- and 1,000-species steady states after falling back to libroadrunner, which classified a constant species differently. Hwacha marks constant species as boundary before loading. With that workaround, single checks recorded about 3 ms and 17 ms respectively, with residual about 10<sup>−15</sup>. The benchmark’s strict path reported no steady state on those same models.</li>
-      <li>Against Python libroadrunner 2.11.0, the 250-species Python steady-state result had relative difference 1.0 and time courses differed by a reported relative 18–20. The reason remains unconfirmed. Python Nitro loading was 0.6–0.9× the previous speed, while C API loading was faster.</li>
+      <li>The benchmark measured the Nitro C API, not the Hwacha 0.2.0 binary, which pins a later engine revision. It has not been repeated on the current build.</li>
     </ul>
 
-    <h3>6.2 Calibration batching</h3>
-    <p>The before/after comparison ran once per case on the same machine and in the same session. <code>tests/bench_calibration.py</code> generates synthetic, noise-free data from perturbed model parameters. These are fit wall times. Multistart used 20 starts and the benchmark’s Ultra used 32 Sobol starts.</p>
-    <table class="small">
-      <caption>Recorded wall time before → after batching</caption>
-      <thead><tr><th scope="col">Model</th><th scope="col">Differential evolution</th><th scope="col">Multistart</th><th scope="col">Ultra</th></tr></thead>
-      <tbody>
-        <tr><th scope="row">250 species</th><td>48.0 s → 7.2 s</td><td>4.5 s → 0.61 s</td><td>64.6 s → 14.2 s</td></tr>
-        <tr><th scope="row">500 species</th><td>120.5 s → 17.6 s</td><td>14.7 s → 1.66 s</td><td>159.1 s → 33.8 s</td></tr>
-      </tbody>
-    </table>
-    <p>Single local TRF fits reached 0.93–0.96× the previous speed. Two-species multistart went from 21 ms to 28 ms. These single-run results do not establish general speed or accuracy across models.</p>
-    <p>Across three problems, the old and new calibration code gave identical estimates, costs and evaluation counts for <code>trf</code>, <code>lm</code>, <code>lbfgsb</code>, <code>nelder</code>, <code>dual_annealing</code> and <code>multistart</code>. For <code>de</code> and <code>hybrid</code>, the relative difference in estimates ranged from 7e-15 to 1.2e-3 because the population is now updated once per generation. <code>ultra</code> matched on two problems and reached the same cost with more evaluations on the third.</p>
-    <p class="sources">Benchmark references: <code>docs/BENCHMARKS.md</code>, <code>docs/bench_large_raw.txt</code>, <code>tests/bench_engine.py</code>, <code>tests/bench_calibration.py</code> and the recorded calibration before/after outputs accompanying the documentation brief.</p>
+    <h3>6.2 Calibration accuracy</h3>
+    <p>The engine integrates fits at rtol 10<sup>−8</sup> and atol 10<sup>−12</sup>, tighter than RoadRunner’s default rtol of 10<sup>−6</sup>. Fits therefore reproduce data made at the default accuracy only to about 10<sup>−6</sup> relative. On the same data with both simulations accurate, the engine’s <code>trf</code> and Hwacha’s <code>lm</code> agree to 2×10<sup>−8</sup> in the calibration parity test.</p>
+
+    <h3>6.3 Download size</h3>
+    <p>The 0.2.0 macOS download is 24 MB. The previous macOS package was 383 MB. The Windows zip is 20 MB and the Linux archive is 25 MB.</p>
+    <p class="sources">Benchmark references: <code>docs/BENCHMARKS.md</code>, <code>docs/bench_large_raw.txt</code>, <code>docs/CALIBRATION.md</code> and <code>engine/features/calibration/tests/parity.rs</code>.</p>
   </section>
 
   <section id="quality">
@@ -362,31 +322,41 @@
     <table class="small">
       <thead><tr><th scope="col">Suite</th><th scope="col">Coverage in the source tree</th></tr></thead>
       <tbody>
-        <tr><th scope="row">Python</th><td>20 <code>test_*.py</code> files under <code>tests/</code> and 3 in <code>server/tests/</code>. The recorded Python run passed all 19 files it covered under <code>tests/</code>. Standalone checks cover engine requests, calibration and data, validation, pathway editing and annotation, exports, scripts, chat and routing, the MCP bridge, and the static launcher.</td></tr>
-        <tr><th scope="row">TypeScript / Vitest</th><td>61 <code>.test.ts</code> or <code>.test.tsx</code> files in <code>hwacha/src/</code>. Vitest passed 217 tests with 9 skipped across 60 passing files and 1 skipped file. The suite includes workspace logic, UI controls, simulation panels, project persistence and bridge actions. Run with <code>npx vitest run</code> from <code>hwacha/</code>. The TypeScript check (<code>npx tsc -b --noEmit</code>) passed.</td></tr>
-        <tr><th scope="row">Live desktop integration</th><td>One script, <code>tests/e2e_mcp_app.py</code>, requires a running app page. It checks project creation, simulation, sliders, steady state, examples, calibration, validation, pathway edits, scripts, export, tab changes and deletion confirmation, and removes its two test projects on a successful run.</td></tr>
+        <tr><th scope="row">App</th><td>Integration tests in <code>app/tests/</code> for the assistant, bifurcation, calibration, import, layout, MCP, pathway, 3D plot, UI and validation, with UI snapshots through <code>egui_kittest</code>. Run with <code>cargo test --manifest-path app/Cargo.toml</code>.</td></tr>
+        <tr><th scope="row">Engine and features</th><td>Engine session tests and per-feature tests: bifurcation, calibration fits and parity, export parity, Layla parity, pathway golden files, SBML import equivalence and BioModels, and validation golden files. Run with <code>cargo test --workspace --manifest-path engine/Cargo.toml</code>.</td></tr>
+        <tr><th scope="row">MCP</th><td><code>cargo test --manifest-path app/Cargo.toml --test mcp</code> drives the stdio harness.</td></tr>
+        <tr><th scope="row">Release packages</th><td><code>scripts/smoke.sh</code> fails if a package contains Python, Node, WebAssembly or web view files, or if the binary links Python, WebKit or Node. It then runs <code>--version</code> and prints sizes. The release workflow runs it on every package. <code>hwacha --smoke</code> simulates a built-in example without a window.</td></tr>
       </tbody>
     </table>
-    <p>The live test covers selected actions. Section 4.11 records the checks run with the screen locked.</p>
+    <p>Some parity tests need external fixtures, such as the Layla weights, and skip with a reason when those are absent.</p>
   </section>
 
   <section id="installation">
     <h2>8. Requirements and installation</h2>
-    <p>The supplied setup targets an Apple Silicon Mac with macOS 13 or later and Homebrew. Install Python, Node, Rust and the Xcode command-line tools. Obtain the Hwacha and Tellurium Nitro source checkouts. From the Hwacha checkout, run <code>scripts/setup-engine.sh ../tellurium-nitro</code> to create the dedicated Python environment, and install frontend dependencies with <code>npm ci</code> in <code>hwacha/</code>.</p>
-    <p><code>scripts/package-mac.sh</code> builds the UI, compiles the Swift shell, copies resources and ad-hoc signs <code>build/Hwacha.app</code>. The <code>--skip-ui</code> option reuses an existing UI build. Open the app bundle when setup is complete. For macOS 13 compatibility, verify the executable’s deployment target with <code>xcrun vtool -show-build</code>. If the Swift compiler used a newer target, rebuild the executable for macOS 13 and re-sign as described in <code>docs/RUN.md</code>. The first launch may require opening the bundle from Finder’s context menu.</p>
-    <p>Developers can use <code>scripts/dev.sh</code> for the engine and Vite UI with hot reload. The launcher log is <code>~/Library/Logs/IridiumNitro.log</code>. MCP clients need their own server registration using the dedicated Python and <code>server/mcp_server.py</code>. The <code>--root</code> argument selects the headless file boundary. Setup commands are in <code>docs/MCP.md</code>.</p>
+    <p>Hwacha 0.2.0 is published at <a href="https://github.com/gshinkimchi/hwacha/releases/tag/v0.2.0">github.com/gshinkimchi/hwacha/releases/tag/v0.2.0</a>. Each download is the whole app: one program with the engine built in. There is no installer. Hwacha installs nothing outside the place the user puts it and does not touch the user’s Python or other software. To remove it, delete it.</p>
+    <table class="small">
+      <thead><tr><th scope="col">System</th><th scope="col">Download</th><th scope="col" style="white-space: nowrap">Size</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">macOS 14 or newer, Apple Silicon</th><td><code>Hwacha-0.2.0-macos-arm64.dmg</code>. Drag Hwacha to Applications.</td><td style="white-space: nowrap">24 MB</td></tr>
+        <tr><th scope="row">Windows x64</th><td><code>Hwacha-0.2.0-windows-x64.zip</code> with one <code>Hwacha.exe</code>.</td><td style="white-space: nowrap">20 MB</td></tr>
+        <tr><th scope="row">Linux x86_64</th><td><code>Hwacha-0.2.0-linux-x86_64.tar.gz</code>. Needs a desktop session with OpenGL.</td><td style="white-space: nowrap">25 MB</td></tr>
+      </tbody>
+    </table>
+    <p>The downloads are not signed by Apple or Microsoft, so the system asks once before the first open. On macOS use <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>. On Windows use <strong>More info → Run anyway</strong> in SmartScreen.</p>
+    <p>To build from source, install Rust 1.95 or newer and git, then run <code>scripts/dev.sh</code> or <code>cargo build --release --manifest-path app/Cargo.toml</code>. Cargo fetches the engine, bifurcata-rs and PathwayDesigner by git. <code>scripts/package-mac.sh [VERSION]</code> builds the macOS app with deployment target 14.0 and a <code>.dmg</code>. Pushing a version tag runs the release workflow, which builds all three downloads. MCP clients register the binary with the <code>mcp</code> argument. Setup commands are in <code>docs/MCP.md</code>.</p>
   </section>
 
   <section id="limitations">
     <h2>9. Known limitations and open issues</h2>
     <ul>
-      <li>The desktop bundle is ad-hoc signed. A force quit or crash can lose roughly the last second of edits. The normal shutdown save has a deadline for unresponsive pages.</li>
-      <li>MCP app actions require a live page. WebKit still manages hidden-page timers and rendering. See Section 4.11 for the scope of the locked-screen checks. If a call times out, unlock if needed and bring Hwacha to the front.</li>
-      <li>The ChronoCell start-up hang is fixed in code. The old engine imported the optional package from <code>HWACHA_DAVIDSON</code> (default <code>~/Desktop/davidson</code>) at start-up. With the ad-hoc signed app, each rebuild could trigger a new macOS permission prompt for the protected Desktop folder. The engine could not listen until someone answered, which required unlocking the screen. The package now loads only when the validation tool runs, when macOS permission to read a protected folder is still required.</li>
-      <li>History restore is available in the UI. The MCP catalogue can show the panel but has no action to list or restore its entries.</li>
-      <li>Calibration intervals rely on a local finite-difference approximation. Profile-likelihood intervals, PEtab import, analytic sensitivities for the fit Jacobian and non-Gaussian noise models are absent. See Section 6 for the limits of the benchmark comparisons, including unresolved engine differences.</li>
-      <li>Validation report status describes a scoped check. Prototype and proposed checks have specific model and data assumptions. A passing result applies only within that scope.</li>
-      <li>The project records no published licence for the WebIridium interface. Distribution requires resolving that upstream permission.</li>
+      <li>The downloads are not signed or notarized. The macOS app is ad-hoc signed.</li>
+      <li>A force quit or crash can lose roughly the last second of edits.</li>
+      <li>The Pathway, Calibrate, Validate, Bifurcation and Assistant tabs are not saved with the project.</li>
+      <li>A deterministic time course or steady state cannot be interrupted. Cancel discards its result.</li>
+      <li><code>hwacha mcp</code> serves the engine, not the open window. It cannot open projects, move sliders or apply edits in the window. That would need an in-app channel. It also reads models only as Antimony.</li>
+      <li>Calibration reads no spreadsheet files. Profile-likelihood intervals, bootstrap, prediction bands, Laplace noise and priors are not exposed. Intervals are local and linearized.</li>
+      <li>Validation report status describes a scoped check. A passing result applies only within that scope.</li>
+      <li>The repository has no licence file yet. The vendored PathwayDesigner code is MIT licensed.</li>
     </ul>
   </section>
 
@@ -394,11 +364,10 @@
     <h2>10. Roadmap proposals</h2>
     <p>These proposals reflect gaps in the current implementation and carry no delivery commitment.</p>
     <ul>
-      <li>Verify background scheduling on macOS 13, with minimised windows, with windows hidden using Cmd-H, and under window occlusion. Measure energy use. Current scheduling settings and timeout handling are in the Mac shell and engine bridge.</li>
-      <li>Expose History listing and restore through MCP using the existing window behavior. The current catalogue only exposes panel selection.</li>
-      <li>Investigate the unresolved Python comparison against libroadrunner 2.11 and distinguish numerical differences from default selection or tolerance differences.</li>
-      <li>Evaluate analytic sensitivities and profile-likelihood intervals for calibration. The documented fitting implementation currently uses finite differences and local intervals.</li>
-      <li>Measure save cost for large projects with many fits. The project persistence code retains full trajectories and flags older-run storage as a candidate for review if saving slows down.</li>
+      <li>Add an in-app channel so an MCP client can act on the open window, and SBML loading in <code>load_model</code>.</li>
+      <li>Expose the engine’s profile likelihood, bootstrap and prediction bands in Calibrate.</li>
+      <li>Repeat the engine benchmark on the pinned engine revision inside the 0.2.0 binary.</li>
+      <li>Sign and notarize the macOS and Windows downloads.</li>
     </ul>
   </section>
 </main>

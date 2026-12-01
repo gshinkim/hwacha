@@ -1,7 +1,7 @@
 //! The 3D results view: real engine data, rotate, snapshots in both themes.
 //! Snapshots: `UPDATE_SNAPSHOTS=true cargo test --test plot3d`.
 use egui_kittest::{Harness, SnapshotOptions, kittest::Queryable};
-use hwacha::plot3d::{View, geometry, project};
+use hwacha::plot3d::{View, geometry, project, view};
 use hwacha::{HwachaApp, Tab, Task};
 
 fn harness(tag: &str, light: bool) -> Harness<'static, HwachaApp> {
@@ -107,7 +107,7 @@ fn steady_bars_light() { bars(true, "plot3d_bars_light"); }
 #[test]
 fn projection_math() {
     let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6);
-    let flat = View { yaw: 0.0, pitch: 0.0, zoom: 1.0 };
+    let flat = View { yaw: 0.0, pitch: 0.0, zoom: 1.0, pan: egui::Vec2::ZERO };
     assert!(close(project([1.0, 2.0, 3.0], &flat), [1.0, 3.0, 2.0]));
     // a quarter turn sends +x straight away from the viewer
     let q = View { yaw: std::f32::consts::FRAC_PI_2, ..flat };
@@ -116,4 +116,75 @@ fn projection_math() {
     let down = View { pitch: std::f32::consts::FRAC_PI_2, ..flat };
     assert!(close(project([0.0, 0.0, 1.0], &down), [0.0, 0.0, -1.0]));
     assert!(close(project([0.0, 1.0, 0.0], &down), [0.0, 1.0, 0.0]));
+}
+
+/// Scroll and pinch zoom; double-click-drag and right-drag pan without rotating; Reset view clears all three.
+#[test]
+fn zoom_pan_reset() {
+    let mut h = harness("zoompan", false);
+    settle(&mut h);
+    h.state_mut().load_example("Simple Three Step Pathway");
+    settle(&mut h);
+    h.state_mut().run_task(Task::Scan);
+    settle(&mut h);
+    h.state_mut().show_tab(Tab::Plot3d);
+    h.run_steps(3);
+    still(&mut h, "lines");
+    let c = h.get_by_label("3D view").rect().center();
+    let start = view(&h.ctx, "lines");
+
+    // scroll over the view zooms in
+    h.hover_at(c);
+    h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, 120.0), modifiers: egui::Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown });
+    h.run_steps(30);
+    let z1 = view(&h.ctx, "lines").zoom;
+    assert!(z1 > start.zoom * 1.05, "scroll did not zoom: {z1}");
+    // pinch (zoom_delta) zooms too
+    h.event(egui::Event::Zoom(1.5));
+    h.run_steps(2);
+    let z2 = view(&h.ctx, "lines").zoom;
+    assert!(z2 > z1 * 1.3, "pinch did not zoom: {z1} -> {z2}");
+
+    // double-click-drag: click, then press again at the same place and drag
+    let press = |h: &mut Harness<'_, HwachaApp>, down: bool, b: egui::PointerButton| {
+        h.event(egui::Event::PointerButton { pos: c, button: b, pressed: down, modifiers: egui::Modifiers::NONE });
+        h.step();
+    };
+    press(&mut h, true, egui::PointerButton::Primary);
+    press(&mut h, false, egui::PointerButton::Primary);
+    press(&mut h, true, egui::PointerButton::Primary);
+    for i in 1..=6 { h.hover_at(c + egui::vec2(10.0 * i as f32, 5.0 * i as f32)); h.step(); }
+    h.event(egui::Event::PointerButton { pos: c + egui::vec2(60.0, 30.0), button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+    h.run_steps(2);
+    let v = view(&h.ctx, "lines");
+    assert!(v.pan.length() > 20.0, "double-click-drag did not pan: {:?}", v.pan);
+    assert_eq!((v.yaw, v.pitch), (start.yaw, start.pitch), "double-click-drag rotated");
+
+    // right-drag pans as well
+    h.hover_at(c);
+    h.step();
+    press(&mut h, true, egui::PointerButton::Secondary);
+    for i in 1..=6 { h.hover_at(c + egui::vec2(-8.0 * i as f32, 0.0)); h.step(); }
+    h.event(egui::Event::PointerButton { pos: c + egui::vec2(-48.0, 0.0), button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE });
+    h.run_steps(2);
+    let w = view(&h.ctx, "lines");
+    assert!(w.pan.x < v.pan.x - 20.0, "right-drag did not pan: {:?} -> {:?}", v.pan, w.pan);
+    assert_eq!((w.yaw, w.pitch), (start.yaw, start.pitch), "right-drag rotated");
+
+    // the hover readout still lands on the drawn line after zoom and pan
+    let pts = still(&mut h, "lines");
+    let r = h.get_by_label("3D view").rect();
+    let p = *pts.iter().find(|p| r.shrink(30.0).contains(**p)).expect("no line point inside the view after pan");
+    h.hover_at(p);
+    h.run_steps(2);
+
+    // a plain drag rotates, then Reset view restores rotation, zoom and pan
+    h.drag_at(c);
+    for i in 1..=6 { h.hover_at(c + egui::vec2(12.0 * i as f32, 0.0)); h.step(); }
+    h.drop_at(c + egui::vec2(72.0, 0.0));
+    h.run_steps(2);
+    assert_ne!(view(&h.ctx, "lines").yaw, start.yaw, "plain drag did not rotate");
+    h.get_by_label("Reset view").click();
+    h.run_steps(2);
+    assert_eq!(view(&h.ctx, "lines"), View::default());
 }

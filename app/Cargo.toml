@@ -1,6 +1,6 @@
 [package]
 name = "hwacha"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.95"
 description = "Hwacha: desktop systems-biology modelling (pure Rust, egui)"
@@ -33,6 +33,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 directories = "6"
 image = { version = "0.25", default-features = false, features = ["png"] }
+# TLS crypto for all HTTPS (installed in main): pure Rust, replaces ring (C + assembly)
+rustls-rustcrypto = "0.1.0-pre.0"
+# Instant/SystemTime that also work in the browser (std's panic on wasm32); already in the tree via eframe
+web-time = "1"
 
 [features]
 # built-in AI assistant (Assistant tab, ai.* handlers, Skills, Layla router in Rust); build without it: --no-default-features
@@ -48,6 +52,10 @@ egui_kittest = { version = "0.37", features = ["wgpu", "snapshot"] }
 
 # standalone: not part of another workspace
 [workspace]
+
+# ehttp main (unreleased 0.7.3+): lets pd-app turn off ehttp's ring default; drop when ehttp > 0.7.3 ships.
+[patch.crates-io]
+ehttp = { git = "https://github.com/emilk/ehttp", rev = "d27791ec9b521393a46f17ba90299dc2713dd141" }
 
 [profile.release]
 codegen-units = 4

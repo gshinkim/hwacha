@@ -1,5 +1,6 @@
 //! Parity with the old Python server: golden outputs in tests/golden were produced by
-//! server/features/pathway.py (generator: see the report; inputs in golden/models.json).
+//! server/features/pathway.py (inputs in golden/models.json). The server and its generator
+//! script are gone; the golden files are fixed fixtures now.
 //! Structure must match exactly, numbers within 1e-9.
 use hwacha_pathway::{apply_ops, diff, graph_of, validate};
 use serde_json::Value;

@@ -1,7 +1,7 @@
 //! Projects as plain JSON files in the OS user data directory, app settings, bundled examples.
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 pub const STARTER: &str = include_str!("../assets/default.ant");
 

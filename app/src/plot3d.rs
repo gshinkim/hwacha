@@ -1,7 +1,8 @@
 //! The 3D results view (§8.3, §7.2). A time course or scan is drawn as one line per variable in a box
 //! (x = independent variable, y = variable, z = value). A steady state is drawn as bars of one
 //! control/Jacobian matrix. Painted with egui's Painter: orthographic projection, drag to rotate,
-//! scroll to zoom, double-click or Reset view to go back. Projected geometry is cached and only
+//! scroll or pinch to zoom, double-click-drag / right-drag / middle-drag / Shift-drag to move,
+//! double-click or Reset view to go back. Projected geometry is cached and only
 //! recomputed when the data, view or canvas size changes.
 use crate::workspaces::{Series, num, series_color};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, pos2, vec2};
@@ -9,12 +10,12 @@ use elegance::{Checkbox, SegmentedControl, SegmentedSize, Theme};
 use hwacha_engine::{NamedMatrix, SteadyState};
 use std::hash::{Hash, Hasher};
 
-/// Camera angles (radians) and zoom factor.
+/// Camera angles (radians), zoom factor and on-screen pan (points).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct View { pub yaw: f32, pub pitch: f32, pub zoom: f32 }
+pub struct View { pub yaw: f32, pub pitch: f32, pub zoom: f32, pub pan: egui::Vec2 }
 impl Default for View {
     // same start as the old echarts view: 40° around, 30° above
-    fn default() -> Self { View { yaw: 40f32.to_radians(), pitch: 30f32.to_radians(), zoom: 1.0 } }
+    fn default() -> Self { View { yaw: 40f32.to_radians(), pitch: 30f32.to_radians(), zoom: 1.0, pan: egui::Vec2::ZERO } }
 }
 
 /// Rotate a box point (x right, y away, z up) by the view.
@@ -43,9 +44,11 @@ const MATRICES: [(&str, &str, [&str; 3]); 4] = [
 const H: f32 = 28.0; // control height (Fitts)
 
 #[derive(Clone)]
-struct St { on: bool, view: View, matrix: usize, viridis: bool, auto_z: bool, z: (f64, f64), key: u64, geo: Geo }
+struct St { on: bool, view: View, matrix: usize, viridis: bool, auto_z: bool, z: (f64, f64), key: u64, geo: Geo,
+    /// time and place of the last primary click (to spot a double-click-drag), and whether the current drag pans
+    click: (f64, Pos2), panning: bool }
 impl Default for St {
-    fn default() -> Self { St { on: false, view: View::default(), matrix: 0, viridis: false, auto_z: true, z: (-1.0, 1.0), key: 0, geo: Geo::default() } }
+    fn default() -> Self { St { on: false, view: View::default(), matrix: 0, viridis: false, auto_z: true, z: (-1.0, 1.0), key: 0, geo: Geo::default(), click: (f64::NEG_INFINITY, Pos2::ZERO), panning: false } }
 }
 
 /// Cached projection. Lines are (series index, screen points) drawn far to near; bars likewise.
@@ -62,6 +65,11 @@ pub fn geometry(ctx: &egui::Context, which: &str) -> Vec<Pos2> {
     g.lines.iter().flat_map(|l| l.1.clone()).chain(g.bars.iter().flat_map(|b| b.faces.iter().flat_map(|f| f.0))).collect()
 }
 
+/// Camera of the last drawn 3D view ("lines" or "bars"); for tests.
+pub fn view(ctx: &egui::Context, which: &str) -> View {
+    ctx.data(|d| d.get_temp::<St>(id(which))).unwrap_or_default().view
+}
+
 /// Lines: the 3D results tab, always drawn. Steady state: a "Tables | 3D" switch, and the bars when 3D is chosen.
 /// Returns Some when the 3D view was drawn.
 pub fn tab(ui: &mut egui::Ui, src: Source) -> Option<Shown> {
@@ -76,9 +84,9 @@ pub fn tab(ui: &mut egui::Ui, src: Source) -> Option<Shown> {
             st.on = i == 1;
         }
         if !st.on { return; }
-        if ui.add(egui::Button::new("Reset view").min_size(vec2(0.0, H))).on_hover_text("Back to the starting angle and zoom (or double-click the plot)").clicked() { st.view = View::default(); }
+        if ui.add(egui::Button::new("Reset view").min_size(vec2(0.0, H))).on_hover_text("Back to the starting angle, zoom and position (or double-click the plot)").clicked() { st.view = View::default(); }
         export = ui.add(egui::Button::new("Export PNG").min_size(vec2(0.0, H))).clicked();
-        ui.add(egui::Label::new(egui::RichText::new("Drag to rotate, scroll to zoom").color(pal.text_muted)).truncate());
+        ui.add(egui::Label::new(egui::RichText::new("Drag to rotate. Scroll or pinch to zoom. Double-click-drag or right-drag to move.").color(pal.text_muted)).wrap());
     });
     if !st.on { ui.data_mut(|d| d.insert_temp(id(which), st)); return None; }
 
@@ -114,14 +122,29 @@ pub fn tab(ui: &mut egui::Ui, src: Source) -> Option<Shown> {
     let (rect, resp) = ui.allocate_exact_size(ui.available_size().max(vec2(200.0, 200.0)), Sense::click_and_drag());
     let resp = resp.on_hover_cursor(egui::CursorIcon::Grab);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "3D view"));
+    if resp.drag_started() {
+        // pan: right/middle drag, Shift-drag, or a drag whose press follows a click at the same place (double-click-drag)
+        let (delay, primary) = (ui.options(|o| o.input_options.max_double_click_delay), resp.dragged_by(egui::PointerButton::Primary));
+        st.panning = ui.input(|i| {
+            let again = i.pointer.press_start_time().is_some_and(|t| t - st.click.0 < delay)
+                && i.pointer.press_origin().is_some_and(|p| p.distance(st.click.1) < 6.0);
+            again || i.modifiers.shift || !primary
+        });
+    }
     if resp.dragged() {
         let d = resp.drag_delta();
-        st.view.yaw -= d.x * 0.008;
-        st.view.pitch = (st.view.pitch + d.y * 0.008).clamp(-1.45, 1.45);
+        if st.panning { st.view.pan += d; } else {
+            st.view.yaw -= d.x * 0.008;
+            st.view.pitch = (st.view.pitch + d.y * 0.008).clamp(-1.45, 1.45);
+        }
     }
+    if resp.clicked() { st.click = (ui.input(|i| i.time), resp.interact_pointer_pos().unwrap_or_default()); }
     if resp.hovered() {
-        let s = ui.input(|i| i.smooth_scroll_delta.y);
-        if s != 0.0 { st.view.zoom = (st.view.zoom * (s * 0.003).exp()).clamp(0.3, 6.0); }
+        // wheel / trackpad scroll and pinch (or Ctrl+scroll); taken here so a parent scroll area does not also scroll
+        let (s, pinch) = ui.input_mut(|i| (std::mem::take(&mut i.smooth_scroll_delta).y, i.zoom_delta()));
+        let f = (st.view.zoom * pinch * (s * 0.003).exp()).clamp(0.3, 6.0) / st.view.zoom;
+        // zoom about the view centre: the pan offset scales with the plot
+        if f != 1.0 { st.view.zoom *= f; st.view.pan *= f; }
     }
     if resp.double_clicked() { st.view = View::default(); }
 
@@ -226,13 +249,17 @@ fn draw(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, st: &mut St, src: &S
     }
     let span = (hi - lo).max(vec2(1e-3, 1e-3));
     let scale = ((area.width() - 2.0 * mx) / span.x).min((area.height() - 2.0 * my) / span.y).max(10.0) * v.zoom;
-    let center = area.center() - (lo + span / 2.0) * scale;
+    // keep at least ~40 pt of the plot inside the view
+    let reach = (area.size() + span * scale) / 2.0 - vec2(40.0, 40.0);
+    st.view.pan = st.view.pan.clamp(-reach.max(egui::Vec2::ZERO), reach.max(egui::Vec2::ZERO));
+    let v = st.view;
+    let center = area.center() - (lo + span / 2.0) * scale + v.pan;
     let to_screen = |p: [f32; 3]| { let q = project(p, &v); pos2(center.x + q[0] * scale, center.y - q[1] * scale) };
     let depth = |p: [f32; 3]| project(p, &v)[2];
 
     // cache: rebuild when data, view, canvas or z range change
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (v.yaw.to_bits(), v.pitch.to_bits(), v.zoom.to_bits(), st.matrix, st.viridis, dark).hash(&mut h);
+    (v.yaw.to_bits(), v.pitch.to_bits(), v.zoom.to_bits(), v.pan.x.to_bits(), v.pan.y.to_bits(), st.matrix, st.viridis, dark).hash(&mut h);
     [area.min.x, area.min.y, area.max.x, area.max.y].map(f32::to_bits).hash(&mut h);
     [az.lo, az.hi].map(f64::to_bits).hash(&mut h);
     match (src, m) {
@@ -285,14 +312,9 @@ fn draw(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, st: &mut St, src: &S
         st.key = key;
     }
 
-    // box: faint edges and a floor grid behind the data
+    // floor grid behind the data
     let grid = Stroke::new(1.0, pal.border);
     let c = |sx: f32, sy: f32, sz: f32| to_screen([sx * e[0], sy * e[1], sz * e[2]]);
-    for s in [-1.0, 1.0] { for t in [-1.0, 1.0] {
-        painter.line_segment([c(-1.0, s, t), c(1.0, s, t)], grid);
-        painter.line_segment([c(s, -1.0, t), c(s, 1.0, t)], grid);
-        painter.line_segment([c(s, t, -1.0), c(s, t, 1.0)], grid);
-    } }
     let fl = -1.0; // floor z
     for (val, _) in ax.ticks() { let x = ax.map(val, e[0]); painter.line_segment([to_screen([x, -e[1], fl * e[2]]), to_screen([x, e[1], fl * e[2]])], grid); }
     for (val, _) in ay.ticks() { let y = ay.map(val, e[1]); painter.line_segment([to_screen([-e[0], y, fl * e[2]]), to_screen([e[0], y, fl * e[2]])], grid); }

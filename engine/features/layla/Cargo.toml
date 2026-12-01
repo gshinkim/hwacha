@@ -13,7 +13,7 @@ candle-nn = "0.9"
 # preserve_order: the state is serialized the way Python's json.dumps does it, in insertion order.
 serde_json = { version = "1", features = ["preserve_order"] }
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
-ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+ureq = { version = "3.5", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] } # TLS provider: rustls-rustcrypto, installed by the app (pure Rust, no ring)
 sha2 = "0.10"
 tar = { version = "0.4", default-features = false }
 candle-transformers = "0.9"
@@ -22,3 +22,6 @@ candle-transformers = "0.9"
 candle-core = { version = "0.9", features = ["accelerate", "metal"] }
 candle-nn = { version = "0.9", features = ["accelerate", "metal"] }
 candle-transformers = { version = "0.9", features = ["accelerate", "metal"] }
+
+[dev-dependencies]
+rustls-rustcrypto = "0.1.0-pre.0" # pure-Rust TLS for the network test

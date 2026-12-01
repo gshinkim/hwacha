@@ -352,7 +352,27 @@ fn clean(v: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bioproof::parity;
+    use crate::common::parity;
+
+    /// Seeded standard normals: splitmix64 + Box-Muller.
+    struct Rng(u64, Option<f64>);
+    impl Rng {
+        pub fn new(seed: u64) -> Rng { Rng(seed, None) }
+        fn u(&mut self) -> f64 {
+            self.0 = self.0.wrapping_add(0x9E3779B97F4A7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+            ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+        }
+        pub fn normal(&mut self) -> f64 {
+            if let Some(v) = self.1.take() { return v; }
+            let (u1, u2) = (1.0 - self.u(), self.u());
+            let r = (-2.0 * u1.ln()).sqrt();
+            self.1 = Some(r * (std::f64::consts::TAU * u2).sin());
+            r * (std::f64::consts::TAU * u2).cos()
+        }
+    }
 
     #[test]
     fn special_functions() {
@@ -403,7 +423,7 @@ mod tests {
         let t: Vec<f64> = (0..61).map(|i| m.get(i, 0)).collect();
         let ctx = Ctx::for_source(ant).unwrap();
         let fails = (0..40).filter(|&s| {
-            let mut g = crate::biobit::Rng::new(s);
+            let mut g = Rng::new(s);
             let y: Vec<f64> = (0..61).map(|i| m.get(i, 1) + 0.3 * g.normal()).collect();
             run(&ctx, &json!({"data": {"time": t, "series": {"S1": y}}})).unwrap()["verdict"] == "fail"
         }).count();

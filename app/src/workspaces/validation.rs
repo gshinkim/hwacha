@@ -3,7 +3,7 @@
 //! tool: verdict, summary, findings grouped by severity with their location and evidence, limitations.
 use super::{AppCtx, Job, Workspace};
 use egui::{RichText, Sense, UiBuilder};
-use elegance::{Accent, Badge, BadgeTone, Button, Callout, CalloutTone, CollapsingSection, ProgressBar, Select, Theme};
+use elegance::{Accent, Badge, BadgeTone, Button, Callout, CalloutTone, CollapsingSection, ProgressBar, Theme};
 use hwacha_engine::serde_json::{self, Map, Value, json};
 
 #[derive(Default)]
@@ -22,7 +22,6 @@ pub struct Validate {
     data_file: Option<String>,
     data: Option<Value>,
     data_error: Option<String>,
-    target: String,
     /// scroll the selected row into view once (set when a run opens a report)
     reveal: bool,
 }
@@ -84,8 +83,7 @@ impl Validate {
     }
 
     fn run(&mut self, ctx: &AppCtx, ids: Vec<String>) {
-        let mut p = json!({"tools": ids, "data": self.data.clone().unwrap_or(Value::Null)});
-        if !self.target.is_empty() { p["options"] = json!({"biobit": {"target": self.target}}); }
+        let p = json!({"tools": ids, "data": self.data.clone().unwrap_or(Value::Null)});
         (self.current, self.inner, self.stopped, self.error) = (None, None, None, None);
         self.run_ids = ids;
         self.job = Some(ctx.spawn("val.runAll", p));
@@ -248,12 +246,6 @@ impl Validate {
             let mut line = format!("{} series × {times} times", names.len());
             if !sd.is_empty() { line += &format!(", sd for {}", sd.iter().map(|x| x.as_str()).collect::<Vec<_>>().join(", ")); }
             ui.label(RichText::new(line).small().color(p.text_muted));
-        }
-        if self.tools.iter().any(|t| t["id"] == "biobit") && !names.is_empty() {
-            if !names.contains(&self.target) { self.target = names[0].clone(); }
-            ui.add(Select::strings("val_biobit_target", &mut self.target, names).label("BioBit target").width(140.0));
-        } else if names.is_empty() {
-            self.target.clear();
         }
     }
 

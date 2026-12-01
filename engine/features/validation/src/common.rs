@@ -49,3 +49,44 @@ pub fn data_dir() -> std::path::PathBuf {
     let xdg = PathBuf::from(std::env::var_os("XDG_DATA_HOME").unwrap_or_default());
     (if xdg.is_absolute() { xdg } else { home.join(".local/share") }).join("Hwacha")
 }
+
+/// Test helper: run a tool on a frozen fixture and compare with its golden Report.
+#[cfg(test)]
+pub(crate) mod parity {
+    use serde_json::Value;
+    pub fn fixture(tool: &str, name: &str) -> Value {
+        let p = format!("{}/tests/fixtures/{tool}/{name}.json", env!("CARGO_MANIFEST_DIR"));
+        serde_json::from_str(&std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{p}: {e}"))).unwrap()
+    }
+    /// Field-by-field equality; numbers within `rtol` relative (plus `rtol` absolute near 0). Returns max rel diff.
+    pub fn compare(got: &Value, want: &Value, rtol: f64, path: &str, skip: &[&str]) -> f64 {
+        match (got, want) {
+            (Value::Number(a), Value::Number(b)) => {
+                let (a, b) = (a.as_f64().unwrap(), b.as_f64().unwrap());
+                let d = (a - b).abs() / (1.0 + a.abs().max(b.abs()));
+                assert!(d <= rtol, "{path}: {a} vs golden {b}");
+                d
+            }
+            (Value::Array(a), Value::Array(b)) => {
+                assert_eq!(a.len(), b.len(), "{path}: length");
+                a.iter().zip(b).enumerate().map(|(i, (x, y))| compare(x, y, rtol, &format!("{path}[{i}]"), skip)).fold(0.0, f64::max)
+            }
+            (Value::Object(a), Value::Object(b)) => {
+                let keys = |m: &serde_json::Map<String, Value>| { let mut k: Vec<_> = m.keys().filter(|k| !skip.contains(&k.as_str())).cloned().collect(); k.sort(); k };
+                assert_eq!(keys(a), keys(b), "{path}: keys");
+                keys(b).iter().map(|k| compare(&a[k], &b[k], rtol, &format!("{path}.{k}"), skip)).fold(0.0, f64::max)
+            }
+            _ => { assert_eq!(got, want, "{path}"); 0.0 }
+        }
+    }
+    pub fn check(tool: &str, name: &str, run: hwacha_engine::Handler, rtol: f64, skip: &[&str]) -> (Value, f64) {
+        let fx = fixture(tool, name);
+        let ctx = hwacha_engine::Ctx::for_source(fx["model"].as_str().unwrap()).unwrap();
+        let got = run(&ctx, &fx["payload"]).unwrap();
+        let mut skip = skip.to_vec();
+        skip.push("runtimeSec");
+        let d = compare(&got, &fx["report"], rtol, name, &skip);
+        eprintln!("parity {tool}/{name}: ok, max rel diff {d:.2e}");
+        (got, d)
+    }
+}

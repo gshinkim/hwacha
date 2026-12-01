@@ -12,7 +12,7 @@ Hwacha is one program written in Rust. The simulation engine, [RoadRunner Nitro]
 - **Parameter scan.** Vary one value over a linear, log or listed range, as time courses or steady states.
 - **Plots.** 2D plots, a table view, and a 3D view. Sliders change parameters and initial values and re-run. **History** restores earlier runs.
 - **Calibrate.** Fit parameters to CSV, TSV or JSON data, or to a PEtab problem. Local, multistart and global methods run on the engine's fitting core. See [docs/CALIBRATION.md](docs/CALIBRATION.md).
-- **Validate.** Six checks: BioProof (conservation laws), BioReceipt (contradictions), ModelMRI (residual patterns), BioBit (measurement redundancy), rate law checks and structural checks.
+- **Validate.** Three checks: ModelMRI (residual patterns), rate law checks and structural checks.
 - **Bifurcation.** Equilibrium continuation with fold, branch point and Hopf detection, by [bifurcata-rs](https://github.com/sys-bio/bifurcata-rs).
 - **Pathway.** [PathwayDesigner](https://github.com/sys-bio/PathwayDesigner-rs) runs in its own tab. Diagram edits reach the model only after **Apply to model**, as a diff you review.
 - **Export.** Antimony, SBML (with the diagram as SBML Layout and Render), SED-ML, COMBINE archive (.omex), results as CSV, the plot as PNG, and a Python script. Calibrate also exports its result as JSON, trajectories as CSV and a reproduction script.

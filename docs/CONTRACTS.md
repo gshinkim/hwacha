@@ -58,11 +58,10 @@ Problem (sent by UI, also the JSON export format):
 
 ### Validation (`val.*`, crate `engine/features/validation`)
 Each check is a module with a `TOOL {id, name, question, inputs:["model"|"data"], status:"prototype"|"proposed"|"port"}`
-and a handler `val.<id>.run`. Registered: `biobit`, `bioproof`, `bioreceipt`, `modelmri`, `ratelaws`, `structure`.
-ChronoCell is not ported and has no handler.
+and a handler `val.<id>.run`. Registered: `modelmri`, `ratelaws`, `structure`.
 Every `run` returns a Report:
 ```json
-{"tool":"bioproof","verdict":"pass"|"fail"|"inconclusive"|"error","summary":"one sentence",
+{"tool":"structure","verdict":"pass"|"fail"|"inconclusive"|"error","summary":"one sentence",
  "findings":[{"severity":"error"|"warning"|"info","message":"...","where":"reaction J1"|null,"evidence":{}}],
  "limitations":["..."],"runtimeSec":0.1}
 ```

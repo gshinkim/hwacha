@@ -48,10 +48,7 @@ Pick checks and press **Run**. Checks that need data use the file you choose wit
 
 | Check | What it looks at |
 |---|---|
-| BioProof | Linear conservation laws, in exact rational arithmetic. |
-| BioReceipt | Contradictions among values, rules and assertions. |
 | ModelMRI | Patterns in residuals between model and data. |
-| BioBit | Whether measurements are redundant for predicting a target. Proposed method. |
 | Check rate laws | Whether rate laws match known kinetic forms. |
 | Structural checks | Dead species and reactions, unused parameters, negative values, stiffness. |
 

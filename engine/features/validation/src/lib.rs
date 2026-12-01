@@ -1,9 +1,5 @@
 //! Model validation: the tool collector (`val.tools`, `val.runAll`) and one `val.<id>.run` per ported tool.
 //! Every tool module exports `TOOL` and `run`; a tool shows up only once `TOOL.ported` is true.
-pub mod biobit;
-pub mod bioproof;
-pub mod bioreceipt;
-pub mod chronocell;
 pub mod common;
 pub mod modelmri;
 pub mod ratelaws;
@@ -23,11 +19,7 @@ pub struct Tool {
 }
 
 /// Every tool, in the Python collector's order (module name), with its handler name and run function.
-const ALL: [(&Tool, &str, Handler); 7] = [
-    (&biobit::TOOL, "val.biobit.run", biobit::run),
-    (&bioproof::TOOL, "val.bioproof.run", bioproof::run),
-    (&bioreceipt::TOOL, "val.bioreceipt.run", bioreceipt::run),
-    (&chronocell::TOOL, "val.chronocell.run", chronocell::run),
+const ALL: [(&Tool, &str, Handler); 3] = [
     (&modelmri::TOOL, "val.modelmri.run", modelmri::run),
     (&ratelaws::TOOL, "val.ratelaws.run", ratelaws::run),
     (&structure::TOOL, "val.structure.run", structure::run),
@@ -53,41 +45,6 @@ pub fn tools(_: &Ctx, _: &Value) -> Result<Value, Error> { Ok(tool_list()) }
 fn report(tid: &str, verdict: &str, summary: impl Into<String>, t0: Instant, limitations: &[&str]) -> Value {
     json!({"tool": tid, "verdict": verdict, "summary": summary.into(), "findings": [], "limitations": limitations,
            "runtimeSec": t0.elapsed().as_secs_f64()})
-}
-
-/// The UI's data shape {time, series:{id:[..]}, sd?:{id:[..]}} (nulls = missing) as ChronoCell's rows.
-fn rows(d: &Value) -> Value {
-    let time = d["time"].as_array().cloned().unwrap_or_default();
-    let mut out = vec![];
-    for (k, ys) in d["series"].as_object().into_iter().flatten() {
-        for (i, (t, v)) in time.iter().zip(ys.as_array().into_iter().flatten()).enumerate() {
-            if !v.is_null() {
-                out.push(json!({"species": k, "time": t, "value": v, "sd": d["sd"][k][i]}));
-            }
-        }
-    }
-    Value::Array(out)
-}
-
-/// ... and as BioBit's experiments.
-fn experiments(d: &Value) -> Value {
-    let obs: serde_json::Map<String, Value> = d["series"].as_object().into_iter().flatten()
-        .map(|(k, v)| (k.clone(), json!({"expr": k, "values": v, "sd": d["sd"][k]}))).collect();
-    json!({"experiments": [{"id": "exp1", "conditions": {}, "time": d["time"], "observables": obs}]})
-}
-
-/// Inputs a tool needs that the caller did not give: reported as inconclusive, not as a tool error.
-fn missing_input(tid: &str, data: &Value, opts: &Value) -> Option<&'static str> {
-    let has_target = opts["target"].as_str().is_some_and(|s| !s.is_empty());
-    if tid == "biobit" && !has_target {
-        return Some("Needs a target species to forecast (options.biobit.target); none was given.");
-    }
-    let any_sd = data["sd"].as_object().into_iter().flatten()
-        .any(|(_, col)| col.as_array().into_iter().flatten().any(|v| !v.is_null()));
-    if tid == "chronocell" && truthy(data) && !any_sd {
-        return Some("Needs a measurement sd for every value (e.g. an S1_sd column); none was given.");
-    }
-    None
 }
 
 fn truthy(v: &Value) -> bool {
@@ -116,16 +73,9 @@ pub fn run_all(ctx: &Ctx, payload: &Value) -> Result<Value, Error> {
         if tool.inputs.contains(&"data") && !truthy(data) {
             reports.push(report(tid, "inconclusive", "Needs experimental data; none was given.", t0,
                                 &["Choose a data file in the Data box to run this tool."]));
-        } else if let Some(why) = missing_input(tid, data, opts) {
-            reports.push(report(tid, "inconclusive", why, t0, &["Not run: a required input was not supplied."]));
         } else {
-            let d = match tid.as_str() {
-                "chronocell" if truthy(data) => rows(data),
-                "biobit" if truthy(data) => experiments(data),
-                _ => data.clone(),
-            };
             let mut p = opts.as_object().cloned().unwrap_or_default();
-            p.insert("data".into(), d);
+            p.insert("data".into(), data.clone());
             // one broken tool must not hide the others' results
             reports.push(run(ctx, &Value::Object(p)).unwrap_or_else(|e| report(tid, "error", e.to_string(), t0, &[])));
         }

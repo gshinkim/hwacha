@@ -2,6 +2,8 @@
 mod mcp;
 
 fn main() -> eframe::Result<()> {
+    // HTTPS for every client in the process (ureq, ehttp): rustls with RustCrypto, pure Rust, no ring/C.
+    let _ = rustls_rustcrypto::provider().install_default();
     match std::env::args().nth(1).as_deref() {
         Some("--version") => { println!("hwacha {}", env!("CARGO_PKG_VERSION")); return Ok(()); }
         Some("--smoke") => match hwacha::smoke() {

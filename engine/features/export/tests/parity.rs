@@ -198,6 +198,7 @@ fn annotate_offline() {
 /// One live call; prints SKIPPED when EBI is unreachable (offline is then reported, not faked).
 #[test]
 fn annotate_live() {
+    let _ = rustls_rustcrypto::provider().install_default(); // the app does this in main
     let r = annotate::search("glucose", "chebi").unwrap();
     if r["offline"] == true { println!("annotate live SKIPPED (offline: {})", r["error"]); return; }
     assert!(r["results"].as_array().unwrap().iter().any(|x| x["uri"] == "http://identifiers.org/CHEBI:17234"), "{r}");

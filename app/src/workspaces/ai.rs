@@ -76,7 +76,7 @@ struct ProposalCard {
 }
 
 fn new_conversation_id() -> String {
-    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let n = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     format!("chat{n:x}")
 }
 

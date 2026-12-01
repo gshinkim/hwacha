@@ -384,6 +384,7 @@ mod tests {
     #[test]
     #[ignore]
     fn real_download_cancels_cleanly() {
+        let _ = rustls_rustcrypto::provider().install_default(); // the app does this in main
         let root = std::env::temp_dir().join(format!("layla-net-test-{}", std::process::id()));
         let home = root.join("layla");
         std::fs::create_dir_all(&root).unwrap();

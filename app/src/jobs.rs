@@ -33,7 +33,7 @@ impl Runner {
             let _ = rtx.send(r.map_err(|e| e.to_string()));
             wake2.request_repaint();
         });
-        Job { progress, cancel, result, done: None, started: std::time::Instant::now() }
+        Job { progress, cancel, result, done: None, started: web_time::Instant::now() }
     }
 
     /// A registry feature call on `source` (loaded into the session first).
@@ -57,7 +57,7 @@ pub struct Job<T = Value> {
     cancel: Arc<AtomicBool>,
     result: Receiver<Result<T, String>>,
     done: Option<Result<T, String>>,
-    started: std::time::Instant,
+    started: web_time::Instant,
 }
 
 impl<T> Job<T> {

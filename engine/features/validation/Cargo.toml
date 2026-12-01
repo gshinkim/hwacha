@@ -9,12 +9,6 @@ name = "hwacha_validation"
 
 [dependencies]
 hwacha-engine = { path = "../.." }
-serde_json = { version = "1", features = ["preserve_order"] }  # payload key order matters (bioproof law text, Python dict order)
-num-rational = "0.4"  # bioproof: exact rationals (BigRational)
-num-traits = "0.2"
-num-bigint = "0.4"
-num-integer = "0.1"
-roxmltree = "0.21"    # bioproof, bioreceipt: SBML rules
-nalgebra = "0.35"     # biobit: ridge, covariance
+serde_json = { version = "1", features = ["preserve_order"] }  # payload key order matters (ratelaws, Python dict order)
 libm = "0.2"          # modelmri: erfc, lgamma
 sbml-io = { git = "https://github.com/gshinkimchi/libroadrunner_nitro", rev = "909d069f99cf08194aa07eb770b56e31b019fbb5" }  # ratelaws: reaction structure from the current SBML

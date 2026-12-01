@@ -27,6 +27,7 @@ fn bad_responses_and_urls() {
 #[test]
 #[ignore]
 fn live() {
+    let _ = rustls_rustcrypto::provider().install_default(); // the app does this in main
     let hits = search("repressilator").unwrap();
     println!("live search: {} hits, first {:?}", hits.len(), hits.first());
     assert!(hits.iter().any(|h| h.id == "BIOMD0000000012"));
