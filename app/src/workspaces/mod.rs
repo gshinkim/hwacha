@@ -46,6 +46,7 @@ pub(crate) mod ai;
 mod bifurcation;
 mod calibration;
 mod pathway;
+pub mod stochastic;
 mod validation;
 use crate::jobs::Runner;
 pub use crate::jobs::Job;
@@ -68,6 +69,7 @@ pub fn registered() -> Vec<Box<dyn Workspace>> {
         Box::new(calibration::Calibrate::default()),
         Box::new(validation::Validate::default()),
         Box::new(pathway::Pathway::default()),
+        Box::new(stochastic::Stochastic::default()),
     ]
 }
 
