@@ -261,6 +261,11 @@ fn time_first(names: &[String]) -> Vec<String> {
 /// Gillespie SSA on a fixed grid, by the engine's ensemble (`gillespie_runs`). n > 1 returns the mean plus
 /// "X + sd" / "X - sd" species columns. On cancel it stops and returns the replicates done so far.
 pub fn gillespie(source: &str, p: &TimeCourseRequest, cancel: &AtomicBool) -> Result<TimeCourse, Error> {
+    gillespie_with_progress(source, p, cancel, &|_, _| {})
+}
+
+/// [`gillespie`], calling `progress(done, total)` after each batch of replicates.
+pub fn gillespie_with_progress(source: &str, p: &TimeCourseRequest, cancel: &AtomicBool, progress: &dyn Fn(usize, usize)) -> Result<TimeCourse, Error> {
     let st = p.stochastic.clone().unwrap_or_default();
     let (n, seed) = (st.replicates, st.seed);
     if !(1..=1000).contains(&n) { return Err(Error::value("Replicates must be between 1 and 1000.")); }
@@ -285,6 +290,7 @@ pub fn gillespie(source: &str, p: &TimeCourseRequest, cancel: &AtomicBool) -> Re
         let y = g.gillespie_runs(m, p.start_time, p.end_time, nrow, Some(base.wrapping_add(runs.len() as u64)))?;
         if y.iter().any(|v| v.is_nan()) { return Err(Error::runtime("A Gillespie replicate failed (non-finite values).")); }
         runs.extend(y.chunks(nrow * ncol).map(|r| r.chunks(ncol).map(<[f64]>::to_vec).collect()));
+        progress(runs.len(), n);
     }
     if runs.is_empty() { return Err(Error::runtime("Cancelled before the first replicate finished.")); }
     let (k, sp) = (runs.len(), species(&g));
