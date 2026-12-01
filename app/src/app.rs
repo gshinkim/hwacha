@@ -373,10 +373,14 @@ impl State {
         self.info = Some(info);
     }
 
-    /// The selection the engine gets (empty = every floating species).
+    /// The selection the engine gets (empty = every floating species; all unchecked = time only).
     pub(crate) fn selection(&self) -> Vec<String> {
         let p = self.project.as_ref().unwrap();
-        if !p.selection.is_empty() { return p.selection.iter().filter(|s| !s.is_empty()).cloned().collect(); }
+        if !p.selection.is_empty() {
+            let s: Vec<String> = p.selection.iter().filter(|s| !s.is_empty()).cloned().collect();
+            // an empty list would make the engine side pick every floating species again
+            return if s.is_empty() { vec!["time".into()] } else { s };
+        }
         self.info.as_ref().map(|i| sim::variable_groups(i)[0].1.clone()).unwrap_or_default()
     }
 

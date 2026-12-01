@@ -134,6 +134,7 @@ impl State {
             .map(|(i, g)| (i, g.1.iter().filter(|v| v.to_lowercase().contains(&f)).cloned().collect::<Vec<_>>()))
             .filter(|g| !g.1.is_empty()).collect();
         if p.selection.is_empty() { p.selection = default; }
+        let before = p.selection.clone();
         ui.horizontal(|ui| {
             if ui.add(Button::new("Select All").outline()).clicked() {
                 for v in shown.iter().flat_map(|g| &g.1) { if !p.selection.contains(v) { p.selection.push(v.clone()); } }
@@ -158,8 +159,11 @@ impl State {
                 }
             });
         }
+        // the run only returns the variables selected when it started: a changed selection re-runs it, as a slider does
+        let changed = p.selection != before;
         // empty means "default (floating species)": a blank marker keeps Unselect All honest
         if p.selection.is_empty() { p.selection.push(String::new()); }
+        if changed && x_axis { self.start(Task::TimeCourse); }
     }
 
     fn scan_panel(&mut self, ui: &mut egui::Ui) {

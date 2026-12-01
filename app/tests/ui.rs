@@ -195,3 +195,41 @@ fn deterministic_stop_abandons_the_run() {
     settle(&mut h);
     assert!(h.state().plotted().is_empty(), "an abandoned run's result is discarded");
 }
+
+/// #28, #12, #17: the Y Axis check boxes drive the plot without pressing Simulate again.
+#[test]
+fn checkboxes_drive_the_plot() {
+    let mut h = harness("select", false);
+    settle(&mut h);
+    h.state_mut().set_editor_text("Xa -> Xb; k*Xa\nk = 0.5\nXa = 10\nXb = 0\n");
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let names = |h: &Harness<'_, HwachaApp>| h.state().plotted().into_iter().map(|s| s.name).collect::<Vec<_>>();
+    // the panel check box comes first; the plot legend entries are check boxes too
+    let tick = |h: &mut Harness<'_, HwachaApp>, v: &str| { h.query_all_by_role_and_label(Role::CheckBox, v).next().unwrap().click(); settle(h); };
+    // the Show option, not the group check box of the same name
+    let show = |h: &mut Harness<'_, HwachaApp>, group: &str| {
+        h.get_by_role_and_label(Role::ComboBox, "Show").click();
+        h.run_steps(2);
+        h.get(by().label(group).predicate(|n| n.role() != Role::CheckBox)).click();
+        settle(h);
+    };
+    assert_eq!(names(&h), ["Xa", "Xb"]);
+    tick(&mut h, "Xa");
+    assert!(!h.state_mut().project_mut().unwrap().selection.contains(&"Xa".to_string()), "the click reached the check box");
+    assert_eq!(names(&h), ["Xb"], "unchecking Xa removes it from the plot");
+    // another variable class: its check box plots it too
+    show(&mut h, "Rate of Changes");
+    tick(&mut h, "Xb'");
+    assert_eq!(names(&h), ["Xb", "Xb'"], "checking a rate of change plots it");
+    h.get_by_label("Unselect All").click();
+    settle(&mut h);
+    assert_eq!(names(&h), ["Xb"], "Unselect All clears only the shown class");
+    show(&mut h, "All");
+    h.get_by_label("Unselect All").click();
+    settle(&mut h);
+    assert!(names(&h).is_empty(), "nothing checked plots nothing, not every species: {:?}", names(&h));
+}
