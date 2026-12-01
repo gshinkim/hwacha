@@ -43,10 +43,8 @@ fn fit(light: bool) {
         .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app);
     steps_until(&mut h, "start", |h| h.query_by_label("View").is_some());
     h.state_mut().set_editor_text(ANT);
-    // View lists every workspace; its tab may sit in the tab strip's overflow menu at this window width
-    h.get_by_label("View").click();
-    h.run_steps(2);
-    h.query_all_by_label("Calibrate").last().unwrap().click();
+    // the toolbar entry (topmost "Calibrate"): the steps on the left, the fit in its tab on the right
+    h.query_all_by_label("Calibrate").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
     h.run_steps(4);
     h.get_by_label("Paste…").click();
     h.run_steps(3);

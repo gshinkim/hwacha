@@ -32,10 +32,8 @@ fn run_with(model: &str, light: bool, tag: &str, double: bool) -> Harness<'stati
         .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app);
     steps_until(&mut h, "start", |h| h.query_by_label("View").is_some());
     h.state_mut().set_editor_text(model);
-    // View lists every workspace; its tab may sit in the tab strip's overflow menu at this window width
-    h.get_by_label("View").click();
-    h.run_steps(2);
-    h.query_all_by_label("Bifurcation").last().unwrap().click();
+    // the toolbar entry (topmost "Bifurcation"): controls on the left, the diagram in its tab on the right
+    h.query_all_by_label("Bifurcation").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
     // Run stays disabled until the setup form has the model's parameters: click it once it is enabled.
     // Only once: the button turns into Stop in the same spot, so a second click would cancel the run.
     steps_until(&mut h, "Run enabled", |h| h.query_by_label("Run bifurcation").is_some_and(|r| !r.accesskit_node().is_disabled()));

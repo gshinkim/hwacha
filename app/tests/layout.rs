@@ -1,5 +1,5 @@
 //! Layout floors on every main screen, at the default window and a small laptop window, both themes:
-//! no button, field or tab smaller than the token floor, and workspaces get a wide pane.
+//! no button, field or tab smaller than the token floor, and workspace output gets the Results pane's width.
 //! `MEASURE_DIR=/some/dir cargo test --test layout -- --nocapture` also writes a PNG per screen and prints the numbers.
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable, by};
@@ -40,10 +40,17 @@ fn measure(h: &mut Harness<'_, HwachaApp>, name: &str, tab: Option<&str>) -> (f3
     let min_h = all.first().map_or(f32::MAX, |a| a.0);
     // buttons, fields, menus and tabs (checkboxes and slider tracks are drawn by elegance at text height)
     let controls: Vec<&(f32, f32, String)> = all.iter().filter(|a| !a.2.starts_with("CheckBox") && !a.2.starts_with("Slider")).collect();
-    // a pane runs from the first tab of its group ("Model" or "Plotting") to the next group or the window edge
-    let starts: Vec<f32> = h.query_all(by().predicate(|n| n.label().is_some_and(|l| ["Plotting", "Model"].contains(&l.as_str()))))
-        .filter(|m| (40.0..100.0).contains(&m.rect().min.y)).map(|m| m.rect().min.x).collect();
-    let pane = tab.and_then(|t| h.query_all_by_label(t).find(|n| (40.0..100.0).contains(&n.rect().min.y))).map(|n| {
+    // a pane runs from the first tab of its group to the next group or the window edge; the tab row sits under
+    // the toolbar (whose buttons share the workspace names). The output strip may have scrolled "Plotting" out
+    // of view, so that group starts at its leftmost tab in view.
+    let row = |r: egui::Rect| (85.0..130.0).contains(&r.min.y);
+    let model = h.query_all_by_label("Model").find(|m| row(m.rect())).map(|m| m.rect());
+    let mut starts: Vec<f32> = model.iter().map(|m| m.min.x).collect();
+    if let Some(m) = model {
+        let first = h.query_all(by().role(Role::Button)).map(|n| n.rect()).filter(|r| row(*r) && r.min.x > m.max.x + 200.0).map(|r| r.min.x).fold(f32::MAX, f32::min);
+        if first < f32::MAX { starts.push(first); }
+    }
+    let pane = tab.and_then(|t| h.query_all_by_label(t).find(|n| row(n.rect()))).map(|n| {
         let x = n.rect().min.x;
         let x0 = starts.iter().copied().filter(|s| *s <= x).fold(0.0, f32::max);
         starts.iter().copied().filter(|s| *s > x).fold(screen.max.x, f32::min) - x0
@@ -63,7 +70,8 @@ fn check(h: &mut Harness<'_, HwachaApp>, name: &str, tab: Option<&str>) {
     if std::env::var("MEASURE_DIR").is_ok() { return; }
     // floor for buttons, fields, menus and tabs; PathwayDesigner draws its own widgets
     if !name.starts_with("ws_pathway") { assert!(min_h >= 20.0, "{name}: a control is {min_h} px tall"); }
-    if tab.is_some_and(|t| t != "Model") { assert!(pane >= 560.0, "{name}: the workspace gets only {pane} px"); }
+    // a workspace's output gets the Results pane's width (Iridium's output column), beside the Model editor
+    if tab.is_some_and(|t| t != "Model") { assert!(pane >= 550.0, "{name}: the workspace output gets only {pane} px"); }
 }
 
 fn screens(light: bool) {
@@ -96,10 +104,9 @@ fn screens(light: bool) {
         check(&mut h, &format!("error_{s}"), Some("Model"));
         h.state_mut().set_editor_text("J1: S -> P; Km*S/(Vmax + S)\nJ2: P -> ; k*P\nS = 10; P = 0; Vmax = 2; Km = 0.5; k = 0.1; kunused = 1\n");
         until(&mut h, "load", |h| h.state().status() == &hwacha::ModelStatus::Loaded);
+        // the toolbar entry (topmost label) picks a workspace
         let open = |h: &mut Harness<'_, HwachaApp>, ws: &str| {
-            h.query_all_by_label("View").next().unwrap().click();
-            h.run_steps(2);
-            h.query_all_by_label(ws).last().unwrap().click();
+            h.query_all_by_label(ws).min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
         };
         for ws in ["Bifurcation", "Calibrate", "Validate"] {
             open(&mut h, ws);
@@ -113,8 +120,8 @@ fn screens(light: bool) {
         open(&mut h, "Pathway");
         h.run_steps(10);
         check(&mut h, &format!("ws_pathway_{s}"), Some("Pathway"));
-        h.query_all_by_label("Plotting").last().unwrap().click();
-        h.run_steps(4); // the task panel returns and the pill moves with it
+        h.query_all_by_label("Time Course").next().unwrap().click();
+        h.run_steps(4); // the task panel returns with the Plotting tab
         h.get_by_label("Assistant options").click();
         h.run_steps(2);
         until(&mut h, "providers", |h| h.query_all_by_label_contains("Detecting").next().is_none() && h.query_all_by_label("AI provider").next().is_some());
@@ -142,6 +149,41 @@ fn screens(light: bool) {
         h.run_steps(6);
         check(&mut h, &format!("modal_biomodels_{s}"), None);
     }
+}
+
+/// Issue #23: Iridium's left-to-right workflow (control panel, model, output) holds for every analysis.
+/// Picking a workspace on the toolbar puts its controls on the left and its output tab in front on the right,
+/// with the Model editor between them; clicking an output tab switches the controls to match.
+#[test]
+fn every_workspace_keeps_three_columns() {
+    let mut h = harness("columns", false, SIZES[1]);
+    until(&mut h, "start", |h| h.query_by_label("View").is_some());
+    h.state_mut().set_editor_text("J1: S -> P; Km*S/(Vmax + S)\nJ2: P -> ; k*P\nS = 10; P = 0; Vmax = 2; Km = 0.5; k = 0.1\n");
+    until(&mut h, "load", |h| h.state().status() == &hwacha::ModelStatus::Loaded);
+    // the toolbar sits under the menus; dock tabs (also buttons) sit below it
+    let tab_y = |r: egui::Rect| (75.0..130.0).contains(&r.min.y);
+    // (toolbar entry, workspace index, a control that sits in its control panel)
+    for (ws, i, control) in [("Bifurcation", 0, "Run bifurcation"), ("Calibrate", 1, "Import files…"), ("Validate", 2, "Run all"),
+                             ("Pathway", 3, "Apply to model"), ("Stochastic", 4, "Run stochastic")] {
+        h.query_all(by().role(Role::Button).label(ws)).min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).expect("toolbar entry").click();
+        for _ in 0..20 { h.step(); if h.query_all_by_label_contains(control).next().is_some() { break } std::thread::sleep(std::time::Duration::from_millis(20)); }
+        h.run_steps(4);
+        if let Ok(dir) = std::env::var("MEASURE_DIR") { h.render().unwrap().save(std::path::Path::new(&dir).join(format!("columns_{ws}.png"))).unwrap(); }
+        assert!(h.state().shows(Tab::Workspace(i)), "{ws}: its output tab is not in front");
+        let c = h.query_all_by_label_contains(control).next().unwrap_or_else(|| panic!("{ws}: no {control} in the control panel")).rect();
+        let m = h.query_all_by_label("Model").find(|n| tab_y(n.rect())).expect("Model tab").rect();
+        let o = h.query_all(by().role(Role::Button).label(ws)).find(|n| tab_y(n.rect())).unwrap_or_else(|| panic!("{ws}: no output tab")).rect();
+        assert!(c.max.x <= m.min.x && m.max.x < o.min.x, "{ws}: controls {c:?}, Model {m:?}, output {o:?} are not left to right");
+        assert!(m.min.x > 280.0 && o.min.x - m.min.x >= 320.0, "{ws}: the Model pane is squeezed (Model at {}, output at {})", m.min.x, o.min.x);
+    }
+    // an output tab picks its controls too: clicking the Validate tab brings its controls back
+    h.query_all(by().role(Role::Button).label("Validate")).find(|n| tab_y(n.rect())).expect("Validate tab in view").click();
+    h.run_steps(4);
+    assert!(h.query_all_by_label_contains("Run stochastic").next().is_none() && h.query_all_by_label_contains("Run all").next().is_some(), "the Validate tab did not bring its controls");
+    // and a results tab brings back the time-course panel
+    h.state_mut().show_tab(Tab::Plot);
+    h.run_steps(4);
+    assert!(h.query_all_by_label_contains("Run all").next().is_none() && h.query_by_label("Simulate").is_some(), "Plotting did not bring back the task panel");
 }
 
 #[test]

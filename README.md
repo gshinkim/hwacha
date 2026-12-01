@@ -17,7 +17,7 @@ The test writes `docs/media/hwacha-tutorial.mp4` and its poster image. Without f
 
 Hwacha is a desktop app for building and testing mathematical models of biological systems, such as chemical reactions, gene circuits and metabolic pathways. You write a model, simulate it, fit it to lab data and check it.
 
-Hwacha is one program written in Rust. The simulation engine, [RoadRunner Nitro](https://github.com/gshinkimchi/libroadrunner_nitro), runs inside it. There is no server, no web page and no Python. Hwacha follows the layout of [Iridium](https://github.com/sys-bio/IridiumSimulator) from the Sauro Lab at the University of Washington.
+Hwacha is one program written in Rust. The simulation engine, [RoadRunner Nitro](https://github.com/gshinkimchi/libroadrunner_nitro), runs inside it. There is no server, no web page and no Python. Hwacha follows the layout of [Iridium](https://github.com/sys-bio/IridiumSimulator) from the Sauro Lab at the University of Washington: control panel on the left, model in the middle, output on the right, for every analysis on the toolbar.
 
 ## Features
 

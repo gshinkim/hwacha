@@ -29,10 +29,8 @@ fn validate_panel(light: bool) {
             .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app);
         steps_until(&mut h, "start", |h| h.query_by_label("View").is_some());
         h.state_mut().set_editor_text(MODEL);
-        // View lists every workspace (the tab may sit in the tab strip's overflow menu)
-        h.get_by_label("View").click();
-        h.run_steps(2);
-        h.query_all_by_label("Validate").last().unwrap().click();
+        // the toolbar entry (topmost "Validate"): tools on the left, the report in its tab on the right
+        h.query_all_by_label("Validate").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
         steps_until(&mut h, "the tool list", |h| h.query_by_label(&run_all).is_some());
         assert!(h.query_by_label("Check rate laws").is_some() && h.query_by_label("Structural checks").is_some());
         h.get_by_label(&run_all).click();

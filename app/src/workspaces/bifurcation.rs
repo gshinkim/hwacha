@@ -210,7 +210,7 @@ impl Bifurcation {
 
     fn setup_row(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
         let running = self.job.is_some();
-        // Three short rows, so the setup also fits a narrow window.
+        // Short rows, so the setup fits the control panel.
         ui.horizontal(|ui| {
             let ids: Vec<String> = self.params.iter().map(|p| p.0.clone()).collect();
             let before = self.param.clone();
@@ -218,10 +218,10 @@ impl Bifurcation {
             if self.param != before { self.default_range(); }
             ui.add_enabled(!running, TextInput::new(&mut self.min).label("Min").desired_width(80.0).id_salt("bif_min"));
             ui.add_enabled(!running, TextInput::new(&mut self.max).label("Max").desired_width(80.0).id_salt("bif_max"));
+        });
+        ui.horizontal_wrapped(|ui| {
             ui.add_enabled(!running, TextInput::new(&mut self.max_step).label("Max step").hint("0.1").desired_width(80.0).id_salt("bif_ms"))
                 .on_hover_text("Largest step along the curve (arclength). Smaller gives a finer curve.");
-        });
-        ui.horizontal(|ui| {
             ui.add_enabled(!running, SegmentedControl::new(&mut self.dir, ["Both ways", "Up", "Down"]).id_salt("bif_dir"))
                 .on_hover_text("Which way to follow the branch from the starting steady state");
             ui.add(Switch::new(&mut self.switch, "Switch at branch points").enabled(!running))
@@ -394,10 +394,12 @@ impl Bifurcation {
 impl Workspace for Bifurcation {
     fn name(&self) -> &'static str { "bifurcation" }
     fn tab_label(&self) -> &str { "Bifurcation" }
-    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
+    fn controls(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         self.refresh_setup(ctx);
         self.poll();
         self.setup_row(ui, ctx);
+    }
+    fn output(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         self.status(ui, ctx);
         ui.add_space(4.0);
         let (w, h) = (ui.available_width(), ui.available_height());

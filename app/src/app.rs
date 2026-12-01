@@ -63,6 +63,8 @@ pub struct State {
     pub(crate) decimals: usize,
     pub(crate) proposal: Option<Proposal>,
     pub(crate) workspaces: Vec<Box<dyn Workspace>>,
+    /// The workspace whose output tab is in front, so its controls fill the control panel (None = the task panel).
+    pub(crate) ws_view: Option<usize>,
     /// The floating chat composer (no tab: it sits under every view so the plot stays visible).
     #[cfg(feature = "assistant")]
     pub(crate) assistant: workspaces::ai::Assistant,
@@ -80,8 +82,7 @@ pub struct State {
     focus_tab: Option<Tab>,
 }
 
-/// `split`: the Model pane's share beside Results [0] and beside a workspace [1], each kept as the user drags it.
-pub struct HwachaApp { layout: DockLayout<Tab>, st: State, split: [f32; 2], ws_mode: bool }
+pub struct HwachaApp { layout: DockLayout<Tab>, st: State }
 
 /// elegance's own type scale and padding (body 14, small 12, 30 px controls): one set of tokens for the whole app.
 /// Text colours that miss WCAG AA (4.5:1) on the card and window backgrounds are darkened (light) or lifted (dark).
@@ -108,7 +109,7 @@ impl HwachaApp {
         let store = Store::new(data_dir);
         let settings = store.settings();
         let workspaces = workspaces::registered();
-        // a workspace takes the Results pane's place (as in the old app), so it gets most of the window
+        // Iridium's columns: control panel (left, beside the dock), Model, output; workspaces output beside Results
         let mut right = vec![Tab::Plot, Tab::Text, Tab::Plot3d, Tab::Steady];
         right.extend((0..workspaces.len()).map(Tab::Workspace));
         let layout = DockLayout::from_node(DockNode::row(0.4, DockNode::tabs([Tab::Model]), DockNode::tabs(right)));
@@ -117,7 +118,7 @@ impl HwachaApp {
             editor: Editor::default(), examples: project::examples(), task: Task::TimeCourse, info: None, status: ModelStatus::Empty,
             load_job: None, load_due: None, run: None, rerun: false, run_ms: None, run_error: None, progress: None, outcome: None,
             steady: None, fields: HashMap::new(), var_filter: String::new(), var_group: 1, slider_filter: String::new(),
-            add_slider: String::new(), decimals: 4, proposal: None, workspaces,
+            add_slider: String::new(), decimals: 4, proposal: None, workspaces, ws_view: None,
             #[cfg(feature = "assistant")]
             assistant: Default::default(),
             plot_rect: egui::Rect::NOTHING,
@@ -135,7 +136,7 @@ impl HwachaApp {
             },
             None => st.refresh_projects(),
         }
-        HwachaApp { layout, st, split: [0.4, 0.3], ws_mode: false }
+        HwachaApp { layout, st }
     }
 
     /// Test hooks.
@@ -196,27 +197,20 @@ impl HwachaApp {
         let st = &mut self.st;
         st.poll(ui.ctx());
         st.shortcuts(ui);
+        // the output tab in front picks the control panel: a workspace's own controls, else the task panel
+        st.ws_view = self.layout.active_tabs().iter().find_map(|t| if let Tab::Workspace(i) = t { Some(*i) } else { None });
 
         egui::Panel::top("menubar").frame(egui::Frame::NONE.fill(pal.card)).show(ui, |ui| st.menu_bar(ui));
         egui::Panel::top("toolbar").frame(egui::Frame::NONE.fill(pal.card).inner_margin(egui::Margin::symmetric(8, 4))).show(ui, |ui| st.toolbar(ui));
         egui::Panel::bottom("status").frame(egui::Frame::NONE.fill(pal.card).inner_margin(egui::Margin::symmetric(12, 4))).show(ui, |ui| st.status_bar(ui));
-        // the task panel sets up the Results tabs: shown while one is in view, a workspace brings its own controls
-        let results = self.layout.active_tabs().iter().any(|t| matches!(t, Tab::Plot | Tab::Text | Tab::Plot3d | Tab::Steady));
-        if results == self.ws_mode {
-            // a workspace in view: the Model pane steps back so the workspace gets most of the window
-            if let Some(DockNode::Split { direction, fraction, first, second }) = self.layout.to_node() {
-                let active: Vec<Tab> = self.layout.active_tabs().into_iter().copied().collect();
-                self.split[self.ws_mode as usize] = fraction;
-                self.layout = DockLayout::from_node(DockNode::Split { direction, fraction: self.split[!results as usize], first, second });
-                for t in &active { self.layout.activate(t); }
-                ui.ctx().request_repaint();
-            }
-            self.ws_mode = !results;
-        }
-        if st.project.is_some() && results {
+        // the control panel is always on the left (Iridium's LayoutContainer), whichever analysis is in view
+        if st.project.is_some() {
             egui::Panel::left("tasks").resizable(true).default_size(330.0).min_size(300.0)
                 .frame(egui::Frame::NONE.fill(pal.card).inner_margin(egui::Margin::same(12)))
-                .show(ui, |ui| st.task_panel(ui));
+                .show(ui, |ui| match st.ws_view {
+                    Some(i) => { egui::ScrollArea::both().id_salt("ws_controls").auto_shrink([false, false]).show(ui, |ui| st.workspace(ui, i, true)); }
+                    None => st.task_panel(ui),
+                });
         }
         // the chat pill gets its own strip above the status bar, so it never covers a plot axis
         #[cfg(feature = "assistant")]
@@ -254,6 +248,14 @@ impl State {
         let theme = Theme::current(egui);
         let State { assistant, editor, proposal, runner, .. } = self;
         f(assistant, &mut AppCtx { antimony: &editor.text, theme: &theme, proposal, runner })
+    }
+
+    /// Workspace `i`'s controls (left panel) or output (its tab), with the app as it sees it.
+    fn workspace(&mut self, ui: &mut egui::Ui, i: usize, controls: bool) {
+        let theme = Theme::current(ui.ctx());
+        let State { workspaces, editor, proposal, runner, .. } = self;
+        let mut ctx = AppCtx { antimony: &editor.text, theme: &theme, proposal, runner };
+        if controls { workspaces[i].controls(ui, &mut ctx) } else { workspaces[i].output(ui, &mut ctx) }
     }
 
     pub(crate) fn push(&mut self, a: Action) { self.pending.push(a); }
@@ -552,7 +554,7 @@ impl State {
             }
             Action::SetTask(t) => {
                 self.task = t;
-                // from a workspace, a toolbar panel button brings back the results (and with them the task panel)
+                // from a workspace, a task button brings back a results tab, and with it the task panel
                 if !layout.active_tabs().iter().any(|t| matches!(t, Tab::Plot | Tab::Text | Tab::Plot3d | Tab::Steady)) {
                     layout.activate(&if t == Task::Steady { Tab::Steady } else { Tab::Plot });
                 }
@@ -759,7 +761,13 @@ impl State {
             for (t, l, tip) in [(Task::TimeCourse, "Time Course", "Time-course simulation panel"), (Task::Steady, "Steady", "Steady-state panel"),
                               (Task::Scan, "Scan", "Parameter scan panel"), (Task::History, "History", "Past runs")] {
                 let b = Button::new(l).enabled(has);
-                if ui.add(if self.task == t { b } else { b.outline() }).on_hover_text(tip).clicked() { self.push(Action::SetTask(t)); }
+                if ui.add(if self.task == t && self.ws_view.is_none() { b } else { b.outline() }).on_hover_text(tip).clicked() { self.push(Action::SetTask(t)); }
+            }
+            // the workspaces too: each puts its controls on the left and brings its output tab to the front
+            for i in 0..self.workspaces.len() {
+                let b = Button::new(self.workspaces[i].tab_label()).enabled(has);
+                let tip = format!("{} panel: settings on the left, output on the right", self.workspaces[i].tab_label());
+                if ui.add(if self.ws_view == Some(i) { b } else { b.outline() }).on_hover_text(tip).clicked() { self.push(Action::ShowTab(Tab::Workspace(i))); }
             }
             ui.separator();
             if icon(ui, "tb-prefs", include_bytes!("../assets/toolbar/preferences.png"), "Preferences", "Editor font size and example loading", true) { self.push(Action::Prefs); }
@@ -919,12 +927,7 @@ impl DockViewer for State {
     fn ui(&mut self, ui: &mut egui::Ui, tab: &Tab) {
         match tab {
             Tab::Model => self.model_tab(ui),
-            Tab::Workspace(i) => {
-                let theme = Theme::current(ui.ctx());
-                let State { workspaces, editor, proposal, runner, .. } = self;
-                let mut ctx = AppCtx { antimony: &editor.text, theme: &theme, proposal, runner };
-                workspaces[*i].ui(ui, &mut ctx);
-            }
+            Tab::Workspace(i) => self.workspace(ui, *i, false),
             Tab::Plot => self.plot_tab(ui),
             Tab::Text => self.text_tab(ui),
             Tab::Plot3d => self.plot3d_tab(ui),

@@ -33,7 +33,8 @@ impl Workspace for Pathway {
     fn name(&self) -> &'static str { "pathway" }
     fn tab_label(&self) -> &str { "Pathway" }
 
-    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
+    /// Apply and Reload: the diagram's edits against the model text. The canvas, with its own tools, is the output.
+    fn controls(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         let Some(pd) = &mut self.pd else {
             // Its diagram fonts are added now and usable from the next frame.
             self.pd = Some(PathwayApp::embedded(ui.ctx()));
@@ -57,7 +58,7 @@ impl Workspace for Pathway {
         let edited = pd.view().is_modified() && !self.settling;
         let pal = Theme::current(ui.ctx()).palette;
         let mut reload = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let apply = ui.add_enabled(edited, Button::new("Apply to model").accent(Accent::Green))
                 .on_hover_text("Propose the diagram's edits as one change to the model text (shown as a diff first)");
             if apply.clicked() {
@@ -74,7 +75,12 @@ impl Workspace for Pathway {
                 ui.label(egui::RichText::new(if edited { "Diagram edits not in the model yet" } else { "Diagram matches the model" }).color(pal.text_muted));
             }
         });
-        ui.push_id("pathway-designer", |ui| pd.show(ui));
         if reload { self.open(&text); }
+    }
+
+    fn output(&mut self, ui: &mut egui::Ui, _ctx: &mut AppCtx) {
+        // the control panel opens PathwayDesigner on the first frame
+        let Some(pd) = &mut self.pd else { return };
+        ui.push_id("pathway-designer", |ui| pd.show(ui));
     }
 }

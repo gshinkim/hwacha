@@ -1,4 +1,9 @@
-//! Workspaces: wide tabs beside the Model tab (Pathway, Calibrate, Validate, ...).
+//! Workspaces: analyses beside the built-in ones (Bifurcation, Calibrate, Validate, Pathway, Stochastic).
+//!
+//! The window keeps Iridium's left-to-right workflow for every analysis: control panel, Model
+//! editor, output. A workspace is picked on the toolbar (or by its output tab); its
+//! [`Workspace::controls`] draw in the left control panel and its [`Workspace::output`] in its
+//! tab on the right. Both share the workspace's one state, and `controls` runs first each frame.
 //!
 //! Adding one takes two lines outside your own file:
 //! 1. `app/src/workspaces/<name>.rs` with a type implementing [`Workspace`], plus
@@ -20,7 +25,7 @@
 //! impl Workspace for Decay {
 //!     fn name(&self) -> &'static str { "decay" }
 //!     fn tab_label(&self) -> &str { "Decay" }
-//!     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
+//!     fn controls(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
 //!         if ui.button("Run").clicked() {
 //!             self.job = Some(ctx.spawn("model.info", json!({})));   // engine call on a thread
 //!         }
@@ -37,6 +42,8 @@
 //!             let text = format!("{}\n// reviewed\n", ctx.antimony());
 //!             ctx.propose_model("Add a review comment", text);        // user sees a diff first
 //!         }
+//!     }
+//!     fn output(&mut self, ui: &mut egui::Ui, _ctx: &mut AppCtx) {
 //!         plot(ui, "decay_plot", "time", "S1", &[Series::line("S1", self.points.clone())]);
 //!     }
 //! }
@@ -53,16 +60,19 @@ pub use crate::jobs::Job;
 use elegance::{BadgeTone, Theme, Toast};
 use hwacha_engine::serde_json::Value;
 
-/// One wide tab beside the Model tab.
+/// One analysis: settings in the control panel on the left, output in its tab on the right.
 pub trait Workspace {
     /// Stable id (persisted layout, tests). Lowercase, no spaces.
     fn name(&self) -> &'static str;
-    /// Text on the tab.
+    /// Text on the toolbar entry and the output tab.
     fn tab_label(&self) -> &str;
-    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx);
+    /// Settings and run controls, in the left control panel (drawn first each frame: poll jobs here).
+    fn controls(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx);
+    /// Plot or report, in the workspace's output tab on the right.
+    fn output(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx);
 }
 
-/// Every workspace the app shows, in tab order. One line per workspace.
+/// Every workspace the app shows, in toolbar and tab order. One line per workspace.
 pub fn registered() -> Vec<Box<dyn Workspace>> {
     vec![
         Box::new(bifurcation::Bifurcation::default()),

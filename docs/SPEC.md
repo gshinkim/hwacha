@@ -5,10 +5,13 @@ What each part of the app does. For downloads and building see [README.md](../RE
 ## The window
 
 - **Menu bar.** File (New Project, Import File, Open from BioModels, Examples, Download as Antimony or SBML, Close Project), View (Sliders, Light Theme), Run (Simulate Time Course, Compute Steady State, Run Parameter Scan, Run Current Panel, Cancel Simulation), Export (Antimony, SBML, SED-ML, COMBINE archive, Python script) and Help (Antimony Reference, About).
-- **Toolbar.** Under the menus: New, Open, Save, the panel buttons Time Course, Steady, Scan and History, and Preferences (editor font size, simulate examples on load).
-- **Left panel.** The task chosen on the toolbar and its settings: Time Course, Steady State, Parameter Scan or History.
-- **Centre.** The **Model** tab with the Antimony editor, and the tabs Pathway, Calibrate, Validate, Bifurcation and Stochastic. The assistant is the chat bar at the bottom.
-- **Right.** Results: **Plotting**, **Text View**, **3D** and **Steady State**. The 3D view draws a time course or scan as lines; drag to rotate, scroll to zoom.
+- **Toolbar.** Under the menus: New, Open, Save, the analysis buttons Time Course, Steady, Scan, History, Bifurcation, Calibrate, Validate, Pathway and Stochastic, and Preferences (editor font size, simulate examples on load).
+
+Below the toolbar the window keeps Iridium's three columns, left to right, for every analysis: control panel, model, output.
+
+- **Control panel (left).** The settings and run buttons of the analysis chosen on the toolbar: Time Course, Steady State, Parameter Scan, History, or a workspace (Bifurcation, Calibrate, Validate, Pathway, Stochastic).
+- **Model (middle).** The **Model** tab with the Antimony editor and sliders. It stays in view whatever analysis is chosen. The assistant is the chat bar at the bottom.
+- **Output (right).** Results: **Plotting**, **Text View**, **3D** and **Steady State**, then one tab per workspace for its plot or report. The 3D view draws a time course or scan as lines; drag to rotate, scroll to zoom. Choosing an analysis on the toolbar brings its output tab to the front, and clicking an output tab switches the control panel to match.
 
 Shortcuts (⌘ is Ctrl on Windows and Linux): ⌘↵ runs the current panel, ⌘. cancels, ⌘N new project, ⌘O import a file, ⌘S download as Antimony. In the editor, ⌘Z undoes and ⌘⇧Z or ⌘Y redoes.
 
@@ -30,22 +33,22 @@ Results can be saved as CSV (**Export CSV**) and the plot as PNG (**Export PNG**
 
 ## Pathway
 
-PathwayDesigner runs inside the tab and shows the model as a diagram. Edits stay in the diagram until **Apply to model**, which shows them as a diff to accept. **Reload diagram** redraws it from the model text.
+PathwayDesigner runs in the Pathway output tab and shows the model as a diagram, with its own tools beside the canvas. Edits stay in the diagram until **Apply to model** in the control panel, which shows them as a diff to accept. **Reload diagram**, also in the control panel, redraws it from the model text.
 
 ## Calibrate
 
-Four steps:
+Four steps in the control panel. The output tab shows the cost while a fit runs, then the result.
 
 1. **Data.** Import CSV, TSV or JSON files, paste a table, or import a PEtab problem. Map columns to model ids and set conditions per experiment. Spreadsheet files are not read; save them as CSV first.
 2. **Parameters.** Choose which values to fit, with bounds and a linear or log scale. **Reset to suggested** restores the suggested bounds, which are a heuristic.
 3. **Run.** A preset (Quick, Balanced, Thorough, Ultra) or a method and objective by hand. **Stop** keeps the best parameters found so far.
-4. **Results.** Fitted curves over the data, estimates with 95% intervals when available, cost, RMSE, AIC, AICc and BIC. **Apply to model** proposes the estimates as a diff. **Export JSON**, **Export CSV** and **Export Python script** save the result.
+4. **Results.** The output tab shows fitted curves over the data, estimates with 95% intervals when available, cost, RMSE, AIC, AICc and BIC. In the control panel, **Apply to model** proposes the estimates as a diff, and **Export JSON**, **Export CSV** and **Export Python script** save the result.
 
 Methods and their limits are in [CALIBRATION.md](CALIBRATION.md).
 
 ## Validate
 
-Pick checks and press **Run**. Checks that need data use the file you choose with **Choose data file**. Each report has a verdict (pass, fail, inconclusive or error), findings with evidence, and limitations. **Export JSON** saves every report.
+The checks are listed in the control panel: press **Run all** or a check's **Run**. Checks that need data use the file you choose with **Choose data file**. The report opens in the output tab. Each report has a verdict (pass, fail, inconclusive or error), findings with evidence, and limitations. **Export JSON** saves every report.
 
 | Check | What it looks at |
 |---|---|
@@ -55,7 +58,7 @@ Pick checks and press **Run**. Checks that need data use the file you choose wit
 
 ## Bifurcation
 
-Choose a parameter and a range, then **Run bifurcation**. The run starts at the model's steady state and follows equilibria both ways or one way. The diagram marks stable and unstable branches and special points: folds, branch points, Hopf points and neutral saddles. **Switch at branch points** follows the crossing branch. **Export CSV** and **Export JSON** save the run. The contract is in [CONTRACTS.md](CONTRACTS.md).
+In the control panel, choose a parameter and a range, then **Run bifurcation**. The run starts at the model's steady state and follows equilibria both ways or one way. The diagram in the output tab marks stable and unstable branches and special points: folds, branch points, Hopf points and neutral saddles. **Switch at branch points** follows the crossing branch. **Export CSV** and **Export JSON** save the run. The contract is in [CONTRACTS.md](CONTRACTS.md).
 
 ## Assistant
 

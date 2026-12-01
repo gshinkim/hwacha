@@ -34,9 +34,14 @@ fn wait(h: &mut Harness<'_, HwachaApp>, mut done: impl FnMut(&mut Harness<'_, Hw
     h.run_steps(4);
 }
 
+/// The toolbar's Pathway entry (above the output tab of the same name).
+fn pick_pathway(h: &mut Harness<'_, HwachaApp>) {
+    h.query_all_by_label("Pathway").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
+}
+
 fn open_tab(h: &mut Harness<'_, HwachaApp>) {
     wait(h, |h| !h.state_mut().is_busy());
-    h.get_by_label("Pathway").click();
+    pick_pathway(h);
     wait(h, |h| h.query_by_label("Diagram matches the model").is_some());
     h.remove_cursor();
     h.run_steps(8);
@@ -139,7 +144,7 @@ fn add_species_then_apply() {
     h.get_by_label("Model").click();
     h.run_steps(2);
     h.state_mut().set_editor_text(&after);
-    h.get_by_label("Pathway").click();
+    pick_pathway(&mut h);
     wait(&mut h, |h| h.query_by_label("Diagram matches the model").is_some());
     assert_eq!(h.state().editor_text(), after);
 }

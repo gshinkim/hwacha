@@ -77,18 +77,21 @@ impl Workspace for Stochastic {
     fn name(&self) -> &'static str { "stochastic" }
     fn tab_label(&self) -> &str { "Stochastic" }
 
-    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
+    fn controls(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         self.poll();
         let running = self.job.is_some();
+        // two rows, so the fields fit the control panel
         ui.horizontal(|ui| {
-            for (v, label, id) in [(&mut self.start, "Start time", "ssa_start"), (&mut self.end, "End time", "ssa_end"),
-                                   (&mut self.points, "Points", "ssa_points"), (&mut self.runs, "Runs", "ssa_runs")] {
+            for (v, label, id) in [(&mut self.start, "Start time", "ssa_start"), (&mut self.end, "End time", "ssa_end"), (&mut self.points, "Points", "ssa_points")] {
                 ui.add_enabled(!running, TextInput::new(v).label(label).desired_width(70.0).id_salt(id));
             }
+        });
+        ui.horizontal(|ui| {
+            ui.add_enabled(!running, TextInput::new(&mut self.runs).label("Runs").desired_width(70.0).id_salt("ssa_runs"));
             ui.add_enabled(!running, TextInput::new(&mut self.seed).label("Seed").hint("random").desired_width(90.0).id_salt("ssa_seed"))
                 .on_hover_text("Same seed, same runs. Run i of an ensemble uses seed + i.");
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if let Some(job) = &self.job {
                 if crate::jobs::stop_clicked(&ui.add(Button::new("Stop").accent(Accent::Red))) { job.cancel(); }
                 let (d, n) = self.done;
@@ -112,6 +115,9 @@ impl Workspace for Stochastic {
                                  if k > 1 { ": mean ± 1 sd" } else { "" }, if tc.cancelled == Some(true) { " (stopped early)" } else { "" }));
             }
         });
+    }
+
+    fn output(&mut self, ui: &mut egui::Ui, _ctx: &mut AppCtx) {
         if let Some(e) = &self.error {
             Callout::new(CalloutTone::Danger).title("Stochastic run failed").body(e.clone()).tinted().show(ui, |_| {});
         }
