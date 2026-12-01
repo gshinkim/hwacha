@@ -82,7 +82,17 @@ pub struct State {
     focus_tab: Option<Tab>,
 }
 
-pub struct HwachaApp { layout: DockLayout<Tab>, st: State }
+/// `split`: the user's Model / output split, kept while a wide workspace (Pathway) narrows it.
+pub struct HwachaApp { layout: DockLayout<Tab>, st: State, split: Option<f32> }
+
+/// Set the Model / output split of the dock's root; elegance has no setter, so rebuild it and keep the tabs in front.
+fn set_split(layout: &mut DockLayout<Tab>, to: f32) -> Option<f32> {
+    let Some(DockNode::Split { direction, fraction, first, second }) = layout.to_node() else { return None };
+    let front: Vec<Tab> = layout.active_tabs().into_iter().cloned().collect();
+    *layout = DockLayout::from_node(DockNode::Split { direction, fraction: to, first, second });
+    for t in &front { layout.activate(t); }
+    Some(fraction)
+}
 
 /// elegance's own type scale and padding (body 14, small 12, 30 px controls): one set of tokens for the whole app.
 /// Text colours that miss WCAG AA (4.5:1) on the card and window backgrounds are darkened (light) or lifted (dark).
@@ -136,7 +146,7 @@ impl HwachaApp {
             },
             None => st.refresh_projects(),
         }
-        HwachaApp { layout, st }
+        HwachaApp { layout, st, split: None }
     }
 
     /// Test hooks.
@@ -199,12 +209,18 @@ impl HwachaApp {
         st.shortcuts(ui);
         // the output tab in front picks the control panel: a workspace's own controls, else the task panel
         st.ws_view = self.layout.active_tabs().iter().find_map(|t| if let Tab::Workspace(i) = t { Some(*i) } else { None });
+        // a wide workspace (Pathway's diagram) folds the control panel into its tab and takes most of the width
+        let wide = st.ws_view.is_some_and(|i| st.workspaces[i].wide());
+        // the output gets ~980 px (canvas ~450 beside PathwayDesigner's palette and inspector), the Model pane the rest
+        let dock_w = ui.available_width() - 16.0;
+        if wide && self.split.is_none() { self.split = set_split(&mut self.layout, ((dock_w - 980.0).max(280.0) / dock_w).min(0.4)); }
+        if !wide { if let Some(f) = self.split.take() { set_split(&mut self.layout, f); } }
 
         egui::Panel::top("menubar").frame(egui::Frame::NONE.fill(pal.card)).show(ui, |ui| st.menu_bar(ui));
         egui::Panel::top("toolbar").frame(egui::Frame::NONE.fill(pal.card).inner_margin(egui::Margin::symmetric(8, 4))).show(ui, |ui| st.toolbar(ui));
         egui::Panel::bottom("status").frame(egui::Frame::NONE.fill(pal.card).inner_margin(egui::Margin::symmetric(12, 4))).show(ui, |ui| st.status_bar(ui));
         // the control panel is always on the left (Iridium's LayoutContainer), whichever analysis is in view
-        if st.project.is_some() {
+        if st.project.is_some() && !wide {
             egui::Panel::left("tasks").resizable(true).default_size(330.0).min_size(300.0)
                 .frame(egui::Frame::NONE.fill(pal.card).inner_margin(egui::Margin::same(12)))
                 .show(ui, |ui| match st.ws_view {
@@ -219,7 +235,7 @@ impl HwachaApp {
             .show(ui, |ui| { let c = ui.ctx().clone(); st.with_ai(&c, |ai, ctx| ai.bar(ui, ctx)) }).inner);
         let dock = egui::CentralPanel::default().frame(egui::Frame::NONE.fill(pal.bg).inner_margin(egui::Margin::same(8))).show(ui, |ui| {
             if st.project.is_some() {
-                Dock::new("main").min_pane_size(320.0).show(ui, &mut self.layout, st);
+                Dock::new("main").min_pane_size(if wide { 280.0 } else { 320.0 }).show(ui, &mut self.layout, st);
             } else {
                 st.start_screen(ui);
             }
@@ -927,7 +943,10 @@ impl DockViewer for State {
     fn ui(&mut self, ui: &mut egui::Ui, tab: &Tab) {
         match tab {
             Tab::Model => self.model_tab(ui),
-            Tab::Workspace(i) => self.workspace(ui, *i, false),
+            Tab::Workspace(i) => {
+                if self.workspaces[*i].wide() { self.workspace(ui, *i, true); ui.separator(); }
+                self.workspace(ui, *i, false)
+            }
             Tab::Plot => self.plot_tab(ui),
             Tab::Text => self.text_tab(ui),
             Tab::Plot3d => self.plot3d_tab(ui),

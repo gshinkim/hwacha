@@ -32,8 +32,10 @@ impl Pathway {
 impl Workspace for Pathway {
     fn name(&self) -> &'static str { "pathway" }
     fn tab_label(&self) -> &str { "Pathway" }
+    /// PathwayDesigner's palette and inspector take about 470 px; the canvas needs the rest.
+    fn wide(&self) -> bool { true }
 
-    /// Apply and Reload: the diagram's edits against the model text. The canvas, with its own tools, is the output.
+    /// Apply and Reload: the diagram's edits against the model text, in a bar above the canvas.
     fn controls(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         let Some(pd) = &mut self.pd else {
             // Its diagram fonts are added now and usable from the next frame.
@@ -79,7 +81,7 @@ impl Workspace for Pathway {
     }
 
     fn output(&mut self, ui: &mut egui::Ui, _ctx: &mut AppCtx) {
-        // the control panel opens PathwayDesigner on the first frame
+        // the bar above (controls) opens PathwayDesigner on the first frame
         let Some(pd) = &mut self.pd else { return };
         ui.push_id("pathway-designer", |ui| pd.show(ui));
     }

@@ -72,6 +72,9 @@ fn check(h: &mut Harness<'_, HwachaApp>, name: &str, tab: Option<&str>) {
     if !name.starts_with("ws_pathway") { assert!(min_h >= 20.0, "{name}: a control is {min_h} px tall"); }
     // a workspace's output gets the Results pane's width (Iridium's output column), beside the Model editor
     if tab.is_some_and(|t| t != "Model") { assert!(pane >= 550.0, "{name}: the workspace output gets only {pane} px"); }
+    // Pathway, the documented exception: PathwayDesigner's palette (~200 px) and inspector (~280 px) sit inside
+    // its output, so at 1280 px the output takes ~950 px to leave the diagram canvas ~450 px (issue #23)
+    if name.starts_with("ws_pathway") && name.ends_with("1280x720") { assert!(pane >= 920.0, "{name}: the Pathway output gets only {pane} px, the canvas under 450"); }
 }
 
 fn screens(light: bool) {
@@ -154,6 +157,7 @@ fn screens(light: bool) {
 /// Issue #23: Iridium's left-to-right workflow (control panel, model, output) holds for every analysis.
 /// Picking a workspace on the toolbar puts its controls on the left and its output tab in front on the right,
 /// with the Model editor between them; clicking an output tab switches the controls to match.
+/// Pathway is the exception the issue allows: a diagram editor, its three controls sit in a bar above its canvas.
 #[test]
 fn every_workspace_keeps_three_columns() {
     let mut h = harness("columns", false, SIZES[1]);
@@ -173,6 +177,11 @@ fn every_workspace_keeps_three_columns() {
         let c = h.query_all_by_label_contains(control).next().unwrap_or_else(|| panic!("{ws}: no {control} in the control panel")).rect();
         let m = h.query_all_by_label("Model").find(|n| tab_y(n.rect())).expect("Model tab").rect();
         let o = h.query_all(by().role(Role::Button).label(ws)).find(|n| tab_y(n.rect())).unwrap_or_else(|| panic!("{ws}: no output tab")).rect();
+        if ws == "Pathway" {
+            // the documented exception, a diagram editor: no control panel, its controls in a bar above the canvas
+            assert!(m.min.x < 40.0 && c.min.x > m.max.x && c.min.y > o.max.y, "{ws}: controls {c:?} are not in a bar on the output right of Model {m:?}");
+            continue;
+        }
         assert!(c.max.x <= m.min.x && m.max.x < o.min.x, "{ws}: controls {c:?}, Model {m:?}, output {o:?} are not left to right");
         assert!(m.min.x > 280.0 && o.min.x - m.min.x >= 320.0, "{ws}: the Model pane is squeezed (Model at {}, output at {})", m.min.x, o.min.x);
     }

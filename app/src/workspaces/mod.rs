@@ -70,6 +70,9 @@ pub trait Workspace {
     fn controls(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx);
     /// Plot or report, in the workspace's output tab on the right.
     fn output(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx);
+    /// A diagram editor that needs the width (Pathway): no control panel, `controls` draw as a bar
+    /// on top of the output, and the output takes most of the window beside a narrow Model pane.
+    fn wide(&self) -> bool { false }
 }
 
 /// Every workspace the app shows, in toolbar and tab order. One line per workspace.
