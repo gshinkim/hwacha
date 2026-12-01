@@ -33,6 +33,13 @@ fn steps_until(h: &mut Harness<'_, HwachaApp>, what: &str, done: impl Fn(&Harnes
     panic!("timed out waiting for {what}");
 }
 
+/// Wide tables are not controls: a table's last column header sits in the output, right of the Model pane, inside the window.
+fn in_output(h: &Harness<'_, HwachaApp>, header: &str) {
+    let m = h.query_all_by_label("Model").find(|n| (75.0..130.0).contains(&n.rect().min.y)).expect("Model tab").rect();
+    let r = h.get_by_label(header).rect();
+    assert!(r.min.x > m.min.x + 320.0 && r.max.x <= h.ctx.content_rect().max.x - 8.0, "{header} column at {r:?} is not in the output (Model tab {m:?})");
+}
+
 fn fit(light: bool) {
     let t = if light { "light" } else { "dark" };
     let dir = std::env::temp_dir().join(format!("hwacha-cal-{t}-{}", std::process::id()));
@@ -55,10 +62,12 @@ fn fit(light: bool) {
     h.get_by_label("Add as experiment").click();
     steps_until(&mut h, "parse and mapping", |h| h.query_by_label_contains("(2 mapped)").is_some());
     assert_eq!(h.query_all_by_label("high 95%").count(), 2, "both columns map with high confidence");
+    in_output(&h, "Missing");
     h.snapshot_options(&format!("calibration_data_{t}"), &SnapshotOptions::new().max_failed_pixels(400));
 
     h.get_by_label("Parameters step").click();
     steps_until(&mut h, "suggested parameters", |h| h.query_by_label("Problem is valid.").is_some());
+    in_output(&h, "Bounds");
     h.snapshot_options(&format!("calibration_parameters_{t}"), &SnapshotOptions::new().max_failed_pixels(400));
     h.get_by_label("Run step").click();
     h.run_steps(3);

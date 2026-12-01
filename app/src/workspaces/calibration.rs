@@ -321,25 +321,13 @@ impl Calibrate {
             return;
         }
         ui.add_space(6.0);
-        let wide = ui.available_width() >= 760.0;
-        let list = |me: &mut Self, ui: &mut egui::Ui| {
-            ui.label(RichText::new("Experiments").strong());
-            for (i, e) in me.exps.iter().enumerate() {
-                let n = e.map.iter().filter(|m| !m.target.is_empty() && !["time", "sd", "se"].contains(&m.role.as_str())).count();
-                if ui.selectable_label(me.sel == i, format!("{}  ({n} mapped)", e.id)).on_hover_text(&e.file).clicked() { me.sel = i; }
-            }
-        };
-        if wide {
-            ui.horizontal_top(|ui| {
-                ui.allocate_ui(egui::vec2(170.0, ui.available_height()), |ui| ui.vertical(|ui| list(self, ui)));
-                ui.separator();
-                ui.vertical(|ui| self.experiment(ui));
-            });
-        } else {
-            list(self, ui);
-            ui.separator();
-            self.experiment(ui);
+        // the picked experiment's mapping table is wide: it shows in the output on the right
+        ui.label(RichText::new("Experiments").strong());
+        for (i, e) in self.exps.iter().enumerate() {
+            let n = e.map.iter().filter(|m| !m.target.is_empty() && !["time", "sd", "se"].contains(&m.role.as_str())).count();
+            if ui.selectable_label(self.sel == i, format!("{}  ({n} mapped)", e.id)).on_hover_text(&e.file).clicked() { self.sel = i; }
         }
+        ui.label(muted(ui, "Its column mapping and conditions are on the right."));
     }
 
     fn experiment(&mut self, ui: &mut egui::Ui) {
@@ -366,7 +354,6 @@ impl Calibrate {
         ui.add_space(4.0);
         ui.label(RichText::new("Mapping").strong());
         let targets: Vec<String> = std::iter::once("— unmapped —".to_string()).chain(self.targets.iter().cloned()).collect();
-        // five columns are wider than the control panel: the table scrolls sideways on its own
         egui::ScrollArea::horizontal().id_salt(("cal_map_scroll", sel)).show(ui, |ui| egui::Grid::new(("cal_map", sel)).num_columns(5).spacing([12.0, 6.0]).striped(true).show(ui, |ui| {
             for h in ["Column", "Model id", "Expression", "Confidence", "Missing"] { ui.label(muted(ui, h).small()); }
             ui.end_row();
@@ -420,23 +407,39 @@ impl Calibrate {
         if drop_exp { self.exps.remove(sel); self.sel = sel.saturating_sub(1); }
     }
 
-    fn parameters(&mut self, ui: &mut egui::Ui) {
+    fn no_params(&self, ui: &mut egui::Ui) -> bool {
         if self.params.is_empty() {
             ui.label(muted(ui, if self.suggest.is_some() { "Reading the model's parameters…" } else { "This model has no global parameter set by a plain value." }));
-            return;
         }
-        egui::ScrollArea::both().id_salt("cal_params").max_height((ui.available_height() - 90.0).max(120.0)).show(ui, |ui| {
-            egui::Grid::new("cal_pgrid").num_columns(8).spacing([12.0, 6.0]).striped(true).show(ui, |ui| {
-                for h in ["Fit", "Parameter", "Start value", "Lower", "Upper", "Scale", "Bounds", ""] { ui.label(muted(ui, h).small()); }
+        self.params.is_empty()
+    }
+
+    /// The Parameters step in the control panel: the check and the reset; the table is in the output.
+    fn parameters(&mut self, ui: &mut egui::Ui) {
+        if self.no_params(ui) { return; }
+        ui.label(muted(ui, "Pick the parameters to fit and their bounds in the table on the right."));
+        ui.add_space(4.0);
+        self.validation_line(ui);
+        let can = !self.suggested.is_empty();
+        if ui.add(Button::new("Reset to suggested").outline().enabled(can)).on_hover_text("Replaces the table with fresh suggestions; your edits are discarded").clicked() {
+            self.params = self.suggested.clone();
+        }
+    }
+
+    fn param_table(&mut self, ui: &mut egui::Ui) {
+        if self.no_params(ui) { return; }
+        egui::ScrollArea::both().id_salt("cal_params").show(ui, |ui| {
+            egui::Grid::new("cal_pgrid").num_columns(7).spacing([10.0, 6.0]).striped(true).show(ui, |ui| {
+                for h in ["Fit", "Parameter", "Start value", "Lower", "Upper", "Scale", "Bounds"] { ui.label(muted(ui, h).small()); }
                 ui.end_row();
                 for (i, p) in self.params.iter_mut().enumerate() {
                     ui.add(Checkbox::new(&mut p.fit, format!("fit {}", p.id)).hide_label());
                     ui.label(RichText::new(&p.id).monospace());
                     let before = (p.lower.clone(), p.upper.clone());
-                    let sz = [72.0, 30.0];
-                    ui.add_sized(sz, TextInput::new(&mut p.value).desired_width(72.0).id_salt(("cal_pv", i)));
-                    ui.add_enabled_ui(p.fit, |ui| ui.add_sized(sz, TextInput::new(&mut p.lower).desired_width(72.0).id_salt(("cal_pl", i))));
-                    ui.add_enabled_ui(p.fit, |ui| ui.add_sized(sz, TextInput::new(&mut p.upper).desired_width(72.0).id_salt(("cal_pu", i))));
+                    let sz = [62.0, 30.0];
+                    ui.add_sized(sz, TextInput::new(&mut p.value).desired_width(62.0).id_salt(("cal_pv", i)));
+                    ui.add_enabled_ui(p.fit, |ui| ui.add_sized(sz, TextInput::new(&mut p.lower).desired_width(62.0).id_salt(("cal_pl", i))));
+                    ui.add_enabled_ui(p.fit, |ui| ui.add_sized(sz, TextInput::new(&mut p.upper).desired_width(62.0).id_salt(("cal_pu", i))));
                     let mut sc = p.log as usize;
                     ui.add_enabled(p.fit, SegmentedControl::new(&mut sc, ["lin", "log10"]).id_salt(("cal_ps", i)));
                     p.log = sc == 1;
@@ -444,17 +447,12 @@ impl Calibrate {
                     if p.source == "heuristic" {
                         ui.add(Badge::new("heuristic", BadgeTone::Warning)).on_hover_text("Suggested from the model value (value/100 to value*100), not from data. Check it is plausible.");
                     } else { ui.add(Badge::new("user", BadgeTone::Neutral)); }
-                    match p.issue() { Some(m) => { ui.label(RichText::new(m).color(Theme::current(ui.ctx()).palette.red)); } None => { ui.label(""); } }
                     ui.end_row();
                 }
             });
-        });
-        ui.add_space(4.0);
-        self.validation_line(ui);
-        ui.horizontal(|ui| {
-            let can = !self.suggested.is_empty();
-            if ui.add(Button::new("Reset to suggested").outline().enabled(can)).on_hover_text("Replaces the table with fresh suggestions; your edits are discarded").clicked() {
-                self.params = self.suggested.clone();
+            // a row's own problem goes under the table, so no column of messages runs off the pane
+            for p in &self.params {
+                if let Some(m) = p.issue() { ui.label(RichText::new(format!("{}: {m}", p.id)).color(Theme::current(ui.ctx()).palette.red)); }
             }
         });
     }
@@ -621,7 +619,8 @@ impl Calibrate {
         let pts = |xs: &Value, ys: &Value| -> Vec<[f64; 2]> {
             xs.as_array().into_iter().flatten().zip(ys.as_array().into_iter().flatten()).filter(|(_, y)| !y.is_null()).map(|(x, y)| [f(x), f(y)]).collect()
         };
-        let h = (ui.available_height() - 8.0).max(180.0);
+        // inside a scroll area the space left can be unbounded: keep the plots a readable height
+        let h = (ui.available_height() - 8.0).clamp(180.0, 900.0);
         let w = ui.available_width();
         let fitplot = |ui: &mut egui::Ui| {
             ui.label(RichText::new("Fitted trajectories vs data").strong());
@@ -650,8 +649,8 @@ impl Calibrate {
                 ui.allocate_ui(egui::vec2(w * 0.4 - 6.0, h), |ui| ui.vertical(resplot));
             });
         } else {
-            ui.allocate_ui(egui::vec2(w, h * 0.6), |ui| ui.vertical(fitplot));
-            ui.allocate_ui(egui::vec2(w, h * 0.4), |ui| ui.vertical(resplot));
+            ui.allocate_ui(egui::vec2(w, (h * 0.6).max(240.0)), |ui| ui.vertical(fitplot));
+            ui.allocate_ui(egui::vec2(w, (h * 0.4).max(200.0)), |ui| ui.vertical(resplot));
         }
     }
 
@@ -698,5 +697,14 @@ impl Workspace for Calibrate {
             _ => self.result_actions(ui, ctx),
         }
     }
-    fn output(&mut self, ui: &mut egui::Ui, _ctx: &mut AppCtx) { self.results(ui); }
+    /// Wide tables are not controls: the Data step's mapping and the Parameters step's table show here.
+    fn output(&mut self, ui: &mut egui::Ui, _ctx: &mut AppCtx) {
+        match self.step {
+            0 if self.exps.is_empty() => { ui.label(muted(ui, "No data yet. Import or paste a table on the left; its column mapping appears here.")); }
+            0 => { egui::ScrollArea::vertical().id_salt("cal_exp").show(ui, |ui| self.experiment(ui)); }
+            1 => self.param_table(ui),
+            // a short window leaves the residuals below the fold: the result scrolls
+            _ => { egui::ScrollArea::vertical().id_salt("cal_res_scroll").show(ui, |ui| self.results(ui)); }
+        }
+    }
 }
