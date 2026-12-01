@@ -32,8 +32,8 @@ cargo test --workspace --manifest-path engine/Cargo.toml
 
 ## Packages
 
-- macOS: `scripts/package-mac.sh [VERSION]` on an Apple Silicon Mac. It builds with `MACOSX_DEPLOYMENT_TARGET=14.0`, ad-hoc signs `build/Hwacha.app` and writes `build/release/Hwacha-VERSION-macos-arm64.dmg`.
-- Release: push a tag such as `v0.1.0`, or run **Build Hwacha releases** in GitHub Actions. [release.yml](../.github/workflows/release.yml) builds the macOS `.dmg`, the Windows `.zip` (with the icon from `packaging/windows/hwacha.rc`) and the Linux `.tar.gz`. A manual run without a tag makes a prerelease.
+- macOS: `scripts/package-mac.sh [VERSION]` on a Mac. It builds with `MACOSX_DEPLOYMENT_TARGET=14.0`, ad-hoc signs `build/Hwacha.app` and writes `build/release/Hwacha-VERSION-macos-ARCH.dmg`, where ARCH is `arm64` on Apple Silicon and `x86_64` on Intel.
+- Release: push a tag such as `v0.1.0`, or run **Build Hwacha releases** in GitHub Actions. [release.yml](../.github/workflows/release.yml) builds the macOS `.dmg` files (Apple Silicon on `macos-15`, Intel on `macos-15-intel`), the Windows `.zip` (with the icon from `packaging/windows/hwacha.rc`) and the Linux `.tar.gz`. A manual run without a tag makes a prerelease. A push to `main` that changes more than `docs/` and root `*.md` files rebuilds the `dev` prerelease: it deletes the old `dev` release and tag, then publishes `Hwacha-<Cargo version>-dev-*` files at the pushed commit. A newer push cancels an older dev build still running.
 - `scripts/smoke.sh PACKAGE_DIR BINARY RELEASE_FILE...` fails if a package contains Python, Node, WebAssembly or web view files, or if the binary links Python, WebKit or Node. It also fails if the build pulls in `ring`, `cmake`, `bindgen`, `openssl-sys`, or `cc` for anything but `wayland-backend`. It then runs `--version` and prints sizes. The workflow runs it on every package.
 
 ## Where Hwacha keeps files

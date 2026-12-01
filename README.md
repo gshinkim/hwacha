@@ -41,8 +41,11 @@ Hwacha never runs, finds or installs Python. The exported Python scripts are for
 Choose one file for your computer from the [latest GitHub Release](https://github.com/gshinkimchi/hwacha/releases/latest). Each download is the whole app: one program with the Nitro engine built in. There is no installer. Hwacha does not use Python, does not install anything outside the place you put it, and does not touch any Python or other software already on your computer. Your projects are saved in your user data folder. To remove the app, delete it.
 
 - **macOS 14 or newer (Apple Silicon)**: `Hwacha-<version>-macos-arm64.dmg`
+- **macOS 14 or newer (Intel)**: `Hwacha-<version>-macos-x86_64.dmg`
 - **Windows (x64)**: `Hwacha-<version>-windows-x64.zip`
 - **Linux (x86_64)**: `Hwacha-<version>-linux-x86_64.tar.gz`
+
+To try the newest code, use the [dev build](https://github.com/gshinkimchi/hwacha/releases/tag/dev). It is rebuilt from `main` on every push, with the same four files named `Hwacha-<version>-dev-...`. It is a prerelease, so it may be less stable than the latest release.
 
 The downloads are not signed by Apple or Microsoft, so the system asks once before the first open.
 
@@ -113,7 +116,7 @@ cargo test --manifest-path app/Cargo.toml
 cargo test --workspace --manifest-path engine/Cargo.toml
 ```
 
-Packages: `scripts/package-mac.sh [VERSION]` builds `build/Hwacha.app` and a `.dmg` on an Apple Silicon Mac. Pushing a tag such as `v0.1.0` runs [.github/workflows/release.yml](.github/workflows/release.yml), which builds the macOS, Windows and Linux downloads and checks each with `scripts/smoke.sh`. See [docs/RUN.md](docs/RUN.md) for details.
+Packages: `scripts/package-mac.sh [VERSION]` builds `build/Hwacha.app` and a `.dmg` for the Mac it runs on (Apple Silicon or Intel). Pushing a tag such as `v0.1.0` runs [.github/workflows/release.yml](.github/workflows/release.yml), which builds the macOS (Apple Silicon and Intel), Windows and Linux downloads and checks each with `scripts/smoke.sh`. A push to `main` does the same for the `dev` prerelease. See [docs/RUN.md](docs/RUN.md) for details.
 
 ## Architecture
 

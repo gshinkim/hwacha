@@ -2,7 +2,11 @@ name: Build Hwacha releases
 
 on:
   push:
+    # A push to main replaces the rolling `dev` prerelease. Path filters are not applied to tag pushes.
+    branches: [main]
     tags: ['v*']
+    # Root *.md only: vendored help and assistant .md files are compiled into the app.
+    paths-ignore: ['docs/**', '*.md']
   workflow_dispatch:
     inputs:
       tag:
@@ -13,9 +17,10 @@ on:
 permissions:
   contents: read
 
+# A newer push to main cancels an older dev build. Tag and manual releases are never cancelled.
 concurrency:
-  group: hwacha-release-${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || github.run_id }}
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'push' && github.ref_type == 'branch' && 'hwacha-dev' || format('hwacha-release-{0}', inputs.tag || (github.ref_type == 'tag' && github.ref_name) || github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
 
 jobs:
   metadata:
@@ -36,6 +41,13 @@ jobs:
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == branch ]]; then
+            version="$(sed -n 's/^version = "\(.*\)"$/\1/p' app/Cargo.toml | head -1)-dev"
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev$ ]] || { echo "Bad dev version: $version" >&2; exit 1; }
+            # Not the existing dev tag's commit: the dev tag is moved to this push.
+            printf 'tag=dev\nversion=%s\nprerelease=true\ncommit=%s\n' "$version" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           tag="$INPUT_TAG"
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             tag="$GITHUB_REF_NAME"
@@ -74,6 +86,8 @@ jobs:
           # GitHub retired its macOS 14 hosted runners in November 2026; the app still targets macOS 14.
           - platform: macos-arm64
             runner: macos-15
+          - platform: macos-x86_64
+            runner: macos-15-intel
           - platform: windows-x64
             runner: windows-latest
           - platform: linux-x86_64
@@ -139,6 +153,14 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Remove the previous dev build and its tag
+        if: needs.metadata.outputs.tag == 'dev'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view dev -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release delete dev --cleanup-tag --yes -R "$GITHUB_REPOSITORY"
+          fi
       - uses: actions/download-artifact@v7
         with:
           pattern: hwacha-*
@@ -149,9 +171,12 @@ jobs:
           tag_name: ${{ needs.metadata.outputs.tag }}
           target_commitish: ${{ needs.metadata.outputs.commit }}
           prerelease: ${{ needs.metadata.outputs.prerelease }}
-          generate_release_notes: true
+          name: ${{ needs.metadata.outputs.tag == 'dev' && 'Hwacha dev build (latest main)' || '' }}
+          body: ${{ needs.metadata.outputs.tag == 'dev' && format('Build of commit {0} on main, replaced on every push to main. For a stable version, use the latest release.', needs.metadata.outputs.commit) || '' }}
+          generate_release_notes: ${{ needs.metadata.outputs.tag != 'dev' }}
           fail_on_unmatched_files: true
           files: |
             release/Hwacha-${{ needs.metadata.outputs.version }}-macos-arm64.dmg
+            release/Hwacha-${{ needs.metadata.outputs.version }}-macos-x86_64.dmg
             release/Hwacha-${{ needs.metadata.outputs.version }}-windows-x64.zip
             release/Hwacha-${{ needs.metadata.outputs.version }}-linux-x86_64.tar.gz
