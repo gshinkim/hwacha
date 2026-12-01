@@ -395,7 +395,7 @@ impl State {
         self.results_header(ui);
         let (x, series) = self.series();
         if series.is_empty() { return Self::empty(ui, "No plot yet. Press Simulate (⌘↵)."); }
-        let style_id = egui::Id::new("plot_style_open");
+        let style_id = egui::Id::unique("plot_style_open");
         ui.horizontal(|ui| {
             if ui.add(Button::icon_text(glyphs::FILE_IMAGE, "Export PNG").outline()).clicked() { self.push(Action::ExportPng); }
             if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Export CSV").outline()).clicked() { self.push(Action::ExportCsv); }
