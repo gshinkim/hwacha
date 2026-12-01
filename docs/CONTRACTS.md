@@ -99,7 +99,7 @@ AI output never applies itself. The app shows proposals with a diff and **Apply 
 
 ### Bifurcation (`bifurcation.*`, crate `engine/features/bifurcation`, panel `app/src/workspaces/bifurcation.rs`)
 Equilibrium continuation by bifurcata (https://github.com/sys-bio/bifurcata-rs, pinned rev) over a private RoadRunner. State = independent floating species (concentrations) and rate-rule targets; models with conserved moieties run on the reduced system, full values are rebuilt per point. A model's `[bifurcation]` comment block (bifurcata/websim) supplies defaults for parameter, range, ds, dsMax, maxSteps; request fields override it. Every other setting is bifurcata's default.
-- `bifurcation.setup` `{}` → `{parameters:[{id, value}] (rule-set ones left out), species:[floating ids], block:{parameter|null, range:[min,max]|null}}` for the setup form.
+- `bifurcation.setup` `{}` → `{parameters:[{id, value}] (global parameters then boundary species; rule-set ones left out), species:[floating ids], block:{parameter|null, range:[min,max]|null}}` for the setup form.
 - `bifurcation.run` `{parameter, min, max, direction?:"both"|"+"|"-" (both), maxPoints?:int (1000), switch?:bool (false), maxStep?:number (0.1)}`. Starts at the model's steady state at its own value of `parameter`, which must lie in [min, max].
 - progress, one frame per accepted point: `{branch, parentId, points:[Point], special:[Special]}` (only what is new since the last frame of that branch).
 - result `{parameter, species:[names], start, range:[min,max], branches:[{id, parentId, originId, stop, stopDetail, points:[Point]}], special:[Special], switchFailures:[text], message, cancelled, bifurcata:<bifurcata/1 document>}`.

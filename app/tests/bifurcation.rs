@@ -83,6 +83,33 @@ fn bistable_dark() { bistable(false, "dark") }
 #[test]
 fn bistable_light() { bistable(true, "light") }
 
+/// Issue #19: a pan or zoom of the diagram stuck to every later run, so a new run showed only part of
+/// its curve. Each run must refit the view to the whole curve. The step size sits in the main form.
+#[test]
+fn new_run_refits_the_view() {
+    let mut h = run(BISTABLE, false, "refit");
+    assert!(h.query_all_by_label("Max step").next().is_some(), "the step size is in the main form, not under Advanced");
+    let id = egui::Id::new("bif_plot");
+    let fits = |h: &Harness<'_, HwachaApp>| {
+        let b = *egui_plot::PlotMemory::load(&h.ctx, id).expect("plot memory").bounds();
+        b.min()[0] <= -1.0 && b.max()[0] >= 1.0 && b.min()[1] <= -1.3 && b.max()[1] >= 1.3
+    };
+    assert!(fits(&h), "the first run shows the whole curve");
+    // pan the diagram well away from the curve
+    let (from, to) = (egui::pos2(760.0, 500.0), egui::pos2(1000.0, 700.0));
+    h.hover_at(from);
+    h.input_mut().events.push(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+    h.step();
+    for i in 1..=8 { h.hover_at(from + (to - from) * (i as f32 / 8.0)); h.step(); }
+    h.input_mut().events.push(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
+    h.run_steps(2);
+    assert!(!fits(&h), "the pan moved the view");
+    h.get_by_label("Run bifurcation").click();
+    h.run_steps(2);
+    steps_until(&mut h, "the second run", |h| h.query_by_label("Export JSON").is_some());
+    assert!(fits(&h), "a new run shows the whole curve again");
+}
+
 /// Run turns into Stop in place: the second click of a double-click must not cancel the run.
 #[test]
 fn double_click_run_keeps_running() {
