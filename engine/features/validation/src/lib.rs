@@ -16,6 +16,8 @@ pub struct Tool {
     pub inputs: &'static [&'static str],
     pub status: &'static str,
     pub ported: bool,
+    /// One line per check the tool runs, shown in the app; docs/VALIDATION.md has the long form.
+    pub help: &'static [&'static str],
 }
 
 /// Every tool, in the Python collector's order (module name), with its handler name and run function.
@@ -34,7 +36,7 @@ pub fn handlers() -> Vec<(&'static str, Handler)> {
 }
 
 fn tool_json(t: &Tool) -> Value {
-    json!({"id": t.id, "name": t.name, "question": t.question, "inputs": t.inputs, "status": t.status})
+    json!({"id": t.id, "name": t.name, "question": t.question, "inputs": t.inputs, "status": t.status, "help": t.help})
 }
 
 /// `val.tools` without an engine call: the GUI lists tools even while the model does not load.

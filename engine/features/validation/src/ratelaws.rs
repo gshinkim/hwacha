@@ -22,6 +22,13 @@ pub const TOOL: crate::Tool = crate::Tool {
     id: "ratelaws", name: "Check rate laws",
     question: "Is each reaction's kinetic law a correctly written instance of a known rate law?",
     inputs: &["model"], status: "port", ported: true,
+    help: &[
+        "Port of the Sauro lab ModelCheckerLib rate-law checker (Delphi), with its 18 built-in laws as JSON, plus user laws in <app data folder>/ratelaws.",
+        "Per reaction: no kinetic law (S015), unreadable law (S016), undefined symbol (S014), reactant the rate ignores (S017).",
+        "Matches the rate law to a registered law by shape (S001 no match, S002 ambiguous, S013 '# @ratelaw <id>' annotation not usable).",
+        "Against the matched law: wrong operator (S003), duplicated operand (S004), missing term (S005), extra term (S006), wrong or transposed symbol (S007), wrong exponent (S008), regrouped (S010), unconventional name (S011), wrong number (S012).",
+        "The app runs the structural pass only. The behavioural pass (D001-D008, D101) is in the engine but the app does not turn it on.",
+    ],
 };
 
 const FLOOR: f64 = 0.55;
