@@ -4,8 +4,8 @@ use crate::sim::{self, Outcome};
 use crate::workspaces::{self, Series, num};
 use egui::RichText;
 use elegance::{
-    Accent, Button, Callout, CalloutTone, Checkbox, CollapsingSection, ProgressBar, ResponseCommitExt, SegmentedControl,
-    Select, Slider, TextInput, Theme, glyphs,
+    Accent, Button, Callout, CalloutTone, Checkbox, CollapsingSection, ColorPicker, ProgressBar, ResponseCommitExt,
+    SegmentedControl, Select, Slider, TextInput, Theme, glyphs,
 };
 use hwacha_engine::NamedMatrix;
 use std::collections::HashMap;
@@ -58,6 +58,14 @@ impl State {
             } else {
                 let label = match self.task { Task::TimeCourse => "Simulate", Task::Steady => "Compute", _ => "Run Scan" };
                 if ui.add(Button::icon_text(glyphs::PLAY, label).full_width()).on_hover_text("Run (⌘↵)").clicked() { self.push(Action::Run); }
+                if self.task == Task::TimeCourse && ui.add(Button::icon_text(glyphs::REFRESH, "Reset").outline().full_width())
+                    .on_hover_text("Simulate again from the model's initial conditions").clicked() {
+                    // one run with reset on (the request is built in start), without ticking Always reset
+                    let tc = &mut self.project.as_mut().unwrap().time_course;
+                    let keep = std::mem::replace(&mut tc.reset, true);
+                    self.start(Task::TimeCourse);
+                    self.project.as_mut().unwrap().time_course.reset = keep;
+                }
             }
         }
         if let Some(e) = &self.run_error { ui.label(RichText::new(e).small().color(pal.danger)); }
@@ -122,6 +130,8 @@ impl State {
         section(ui, "Y Axis");
         let mut names = vec![(0usize, "All".to_string())];
         names.extend(groups.iter().enumerate().filter(|g| !g.1.1.is_empty()).map(|(i, g)| (i + 1, g.0.to_string())));
+        // Floating Species by default (#11); All when this model has none of the chosen class
+        if !names.iter().any(|n| n.0 == self.var_group) { self.var_group = 0; }
         ui.add(Select::new("show", &mut self.var_group).options(names).label("Show").width(ui.available_width()));
         ui.add(TextInput::new(&mut self.var_filter).hint("Variable Name").desired_width(ui.available_width()).id_salt("varfilter")).accessible_name("Filter variables");
         let f = self.var_filter.to_lowercase();
@@ -130,6 +140,7 @@ impl State {
             .map(|(i, g)| (i, g.1.iter().filter(|v| v.to_lowercase().contains(&f)).cloned().collect::<Vec<_>>()))
             .filter(|g| !g.1.is_empty()).collect();
         if p.selection.is_empty() { p.selection = default; }
+        let before = p.selection.clone();
         ui.horizontal(|ui| {
             if ui.add(Button::new("Select All").outline()).clicked() {
                 for v in shown.iter().flat_map(|g| &g.1) { if !p.selection.contains(v) { p.selection.push(v.clone()); } }
@@ -154,8 +165,11 @@ impl State {
                 }
             });
         }
+        // the run only returns the variables selected when it started: a changed selection re-runs it, as a slider does
+        let changed = p.selection != before;
         // empty means "default (floating species)": a blank marker keeps Unselect All honest
         if p.selection.is_empty() { p.selection.push(String::new()); }
+        if changed && x_axis { self.start(Task::TimeCourse); }
     }
 
     fn scan_panel(&mut self, ui: &mut egui::Ui) {
@@ -208,10 +222,19 @@ impl State {
 
     pub(crate) fn model_tab(&mut self, ui: &mut egui::Ui) {
         let pal = Theme::current(ui.ctx()).palette;
-        if !self.settings.hide_sliders {
+        if self.settings.show_sliders {
             egui::Panel::bottom("sliders").resizable(true).default_size(190.0).min_size(80.0)
                 .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 4)))
                 .show(ui, |ui| self.sliders(ui));
+        } else {
+            // closed by default (#10): large models have too many sliders to show unasked
+            let n = self.project.as_ref().map_or(0, |p| p.sliders.len());
+            egui::Panel::bottom("sliders_closed").resizable(false).frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 4))).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.add(Button::icon_text(glyphs::CHEVRON_RIGHT, "Show sliders").outline()).clicked() { self.push(Action::ToggleSliders); }
+                    ui.label(RichText::new(format!("{n} slider{}", if n == 1 { "" } else { "s" })).small().color(pal.text_muted));
+                });
+            });
         }
         let err = if let ModelStatus::Error(e) = &self.status { Some(e.clone()) } else { None };
         if let Some(e) = &err {
@@ -227,7 +250,7 @@ impl State {
 
     fn sliders(&mut self, ui: &mut egui::Ui) {
         let pal = Theme::current(ui.ctx()).palette;
-        let (mut rerun, mut reload) = (false, false);
+        let (mut rerun, mut reload, mut hide) = (false, false, false);
         let scanned = match &self.outcome { Some(Outcome::Scan { .. }) => self.project.as_ref().map(|p| p.scan.parameter.clone()), _ => None };
         let addable: Vec<(String, String, f64)> = self.info.as_ref().map(sim::settable).unwrap_or_default().into_iter()
             .filter(|(n, _, _)| !self.project.as_ref().unwrap().sliders.iter().any(|s| &s.name == n)).collect();
@@ -236,6 +259,7 @@ impl State {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Sliders").strong().size(12.0).color(pal.text_muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add(Button::icon(glyphs::CHEVRON_DOWN, "Hide sliders").outline()).on_hover_text("Hide sliders").clicked() { hide = true; }
                 if ui.add(Button::icon(glyphs::REFRESH, "Reset every slider to its model value").outline())
                     .on_hover_text("Reset every slider to its model value").clicked() {
                     for s in &mut p.sliders { s.value = s.model_value; }
@@ -297,8 +321,8 @@ impl State {
                     num_field(ui, &mut self.fields, &format!("smax.{}", s.name), &format!("#{} maximum", s.label), 64.0, &mut s.max, false, |v| if v <= lo { Err(format!("Must be above min ({})", num(lo))) } else { Ok(()) });
                     if ui.add(Button::icon(glyphs::REFRESH, format!("Reset {} to model value", s.label)).outline())
                         .on_hover_text(format!("Reset {} to model value ({})", s.label, num(s.model_value))).clicked() { s.value = s.model_value; rerun = true; }
-                    // parameters and boundary species always have a slider; added ones can go
-                    if s.label.ends_with(" (initial)") && ui.add(Button::icon(glyphs::X, format!("Remove {} slider", s.label)).outline())
+                    // any slider can go (#10); a removed parameter slider stays off until added back
+                    if ui.add(Button::icon(glyphs::X, format!("Remove {} slider", s.label)).outline())
                         .on_hover_text(format!("Remove {} slider", s.label)).clicked() { remove = Some(i); }
                 }));
             }
@@ -312,13 +336,19 @@ impl State {
                         if let Some((n, l, v)) = addable.iter().find(|a| a.0 == self.add_slider) {
                             let (lo, hi) = range_for(*v);
                             p.sliders.push(crate::project::SliderState { name: n.clone(), label: l.clone(), value: *v, min: lo, max: hi, model_value: *v });
+                            p.no_slider.retain(|x| x != n);
                         }
                     }
                 });
             }
         });
-        if let Some(i) = remove { let s = p.sliders.remove(i); if s.value != s.model_value { rerun = true; } }
+        if let Some(i) = remove {
+            let s = p.sliders.remove(i);
+            if s.value != s.model_value { rerun = true; }
+            if !p.no_slider.contains(&s.name) { p.no_slider.push(s.name); }
+        }
         if reload { self.model_changed(0.0); }
+        if hide { self.push(Action::ToggleSliders); }
         if rerun { self.start(Task::TimeCourse); }
     }
 
@@ -335,6 +365,12 @@ impl State {
             // time-course scan: one colour per scan value, one dash style per variable; legend reads "[k1=0.1] S1"
             let name = c.rsplit_once(" [").map_or(c.clone(), |(v, k)| format!("[{k} {v}"));
             Series::line(name, pts).styled((i - 1) / per, ((i - 1) % per) as u8)
+        }).map(|mut s: Series| {
+            if let Some(p) = &self.project {
+                s.width = p.line_width;
+                s.rgb = p.colors.get(&s.name).map(|c| egui::Color32::from_rgb(c[0], c[1], c[2]));
+            }
+            s
         }).collect();
         (t.columns[x].clone(), s)
     }
@@ -355,14 +391,30 @@ impl State {
         self.results_header(ui);
         let (x, series) = self.series();
         if series.is_empty() { return Self::empty(ui, "No plot yet. Press Simulate (⌘↵)."); }
+        let style_id = egui::Id::unique("plot_style_open");
         ui.horizontal(|ui| {
             if ui.add(Button::icon_text(glyphs::FILE_IMAGE, "Export PNG").outline()).clicked() { self.push(Action::ExportPng); }
             if ui.add(Button::icon_text(glyphs::FILE_IMAGE, "Export PDF").outline()).on_hover_text("Vector PDF, for publication").clicked() { self.push(Action::ExportPdf); }
             if ui.add(Button::icon_text(glyphs::COPY, "Copy PNG").outline()).on_hover_text("Copy the plot to the clipboard as an image").clicked() { self.push(Action::CopyPng); }
             if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Export CSV").outline()).clicked() { self.push(Action::ExportCsv); }
+            // an inline strip, not a popover: each colour picker opens its own popover, which would close an outer one
+            if ui.add(Button::new("Plot style").outline()).clicked() { ui.data_mut(|d| { let o = d.get_temp_mut_or(style_id, false); *o = !*o; }); }
             let pal = Theme::current(ui.ctx()).palette;
             ui.add(egui::Label::new(RichText::new("Click a legend entry to hide it. Drag to pan, scroll to zoom, double-click to fit.").small().color(pal.text_faint)).truncate());
         });
+        if let Some(p) = self.project.as_mut().filter(|_| ui.data(|d| d.get_temp(style_id).unwrap_or(false))) {
+            let dark = ui.visuals().dark_mode;
+            ui.horizontal_wrapped(|ui| {
+                ui.add(Slider::new(&mut p.line_width, 0.5..=6.0).label("Line width").desired_width(120.0));
+                for (i, s) in series.iter().enumerate() {
+                    let mut c = s.rgb.unwrap_or_else(|| workspaces::series_color(s.color.unwrap_or(i), dark));
+                    if ui.add(ColorPicker::new(("series_color", i), &mut c).label(s.name.as_str())).changed() {
+                        p.colors.insert(s.name.clone(), [c.r(), c.g(), c.b()]);
+                    }
+                }
+                if ui.add(Button::new("Default colours").outline()).clicked() { p.colors.clear(); }
+            });
+        }
         let kind = self.outcome.as_ref().map(Outcome::kind).unwrap_or("");
         let y = if kind.starts_with("Steady") { "steady-state value" } else { "value" };
         let top = ui.cursor().min;

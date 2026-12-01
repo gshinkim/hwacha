@@ -116,7 +116,7 @@ impl HwachaApp {
             runner: Runner::new(egui), store, settings, project: None, projects: vec![], confirm_delete: None, renaming: None,
             editor: Editor::default(), examples: project::examples(), task: Task::TimeCourse, info: None, status: ModelStatus::Empty,
             load_job: None, load_due: None, run: None, rerun: false, run_ms: None, run_error: None, progress: None, outcome: None,
-            steady: None, fields: HashMap::new(), var_filter: String::new(), var_group: 0, slider_filter: String::new(),
+            steady: None, fields: HashMap::new(), var_filter: String::new(), var_group: 1, slider_filter: String::new(),
             add_slider: String::new(), decimals: 4, proposal: None, workspaces,
             #[cfg(feature = "assistant")]
             assistant: Default::default(),
@@ -354,9 +354,9 @@ impl State {
 
     fn model_loaded(&mut self, info: ModelInfo) {
         let Some(p) = &mut self.project else { return };
-        // sliders: parameters and boundary species always; others the user added (§9)
+        // sliders: parameters and boundary species unless the user removed theirs; others the user added (§9)
         let set = sim::settable(&info);
-        let auto: Vec<&(String, String, f64)> = set.iter().filter(|(n, _, _)| {
+        let auto: Vec<&(String, String, f64)> = set.iter().filter(|(n, _, _)| !p.no_slider.contains(n)).filter(|(n, _, _)| {
             info.parameters.iter().any(|(k, _)| k == n && !info.rate_rules.contains(k)) || info.boundary_species.iter().any(|(k, _)| format!("init([{k}])") == *n)
         }).collect();
         let mut sliders = vec![];
@@ -385,10 +385,14 @@ impl State {
         self.info = Some(info);
     }
 
-    /// The selection the engine gets (empty = every floating species).
+    /// The selection the engine gets (empty = every floating species; all unchecked = time only).
     pub(crate) fn selection(&self) -> Vec<String> {
         let p = self.project.as_ref().unwrap();
-        if !p.selection.is_empty() { return p.selection.iter().filter(|s| !s.is_empty()).cloned().collect(); }
+        if !p.selection.is_empty() {
+            let s: Vec<String> = p.selection.iter().filter(|s| !s.is_empty()).cloned().collect();
+            // an empty list would make the engine side pick every floating species again
+            return if s.is_empty() { vec!["time".into()] } else { s };
+        }
         self.info.as_ref().map(|i| sim::variable_groups(i)[0].1.clone()).unwrap_or_default()
     }
 
@@ -557,7 +561,7 @@ impl State {
                     layout.activate(&if t == Task::Steady { Tab::Steady } else { Tab::Plot });
                 }
             }
-            Action::ToggleSliders => { self.settings.hide_sliders ^= true; let _ = self.store.save_settings(&self.settings); }
+            Action::ToggleSliders => { self.settings.show_sliders ^= true; let _ = self.store.save_settings(&self.settings); }
             Action::ToggleTheme => { self.settings.light ^= true; let _ = self.store.save_settings(&self.settings); }
             Action::LoadExample(i) => {
                 let ex = &self.examples[i];
@@ -681,7 +685,7 @@ impl State {
                     if ui.add(MenuItem::new(l).radio(self.task == t).enabled(has)).clicked() { out.push(Action::SetTask(t)); }
                 }
                 ui.separator();
-                if ui.add(MenuItem::new("Sliders").checked(!self.settings.hide_sliders).enabled(has)).clicked() { out.push(Action::ToggleSliders); }
+                if ui.add(MenuItem::new("Sliders").checked(self.settings.show_sliders).enabled(has)).clicked() { out.push(Action::ToggleSliders); }
                 if ui.add(MenuItem::new("Light Theme").checked(self.settings.light)).clicked() { out.push(Action::ToggleTheme); }
                 // every workspace by name, also when the tab strip has scrolled it into its overflow menu
                 ui.separator();

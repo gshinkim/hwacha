@@ -39,11 +39,16 @@ pub struct Project {
     /// plotted variables (UI names); empty = all floating species
     pub selection: Vec<String>, pub x_axis: String,
     pub sliders: Vec<SliderState>, pub history: Vec<HistoryEntry>,
+    /// Plotting tab style: line width (points) and colours the user picked, by series name
+    pub line_width: f32, pub colors: std::collections::BTreeMap<String, [u8; 3]>,
+    /// parameters whose slider the user removed: not given one again when the model reloads
+    pub no_slider: Vec<String>,
 }
 impl Default for Project {
     fn default() -> Self {
         Project { id: String::new(), name: String::new(), created: 0, updated: 0, model: STARTER.into(), time_course: Default::default(),
-                  scan: Default::default(), selection: vec![], x_axis: "time".into(), sliders: vec![], history: vec![] }
+                  scan: Default::default(), selection: vec![], x_axis: "time".into(), sliders: vec![], history: vec![],
+                  line_width: 2.0, colors: Default::default(), no_slider: vec![] }
     }
 }
 
@@ -51,12 +56,12 @@ impl Default for Project {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
-    pub light: bool, pub last_project: Option<String>, pub hide_sliders: bool,
+    pub light: bool, pub last_project: Option<String>, pub show_sliders: bool,
     /// Antimony editor font size (points); `auto_simulate`: picking an example also runs the current panel.
     pub editor_font: f32, pub auto_simulate: bool,
 }
 impl Default for Settings {
-    fn default() -> Self { Settings { light: false, last_project: None, hide_sliders: false, editor_font: 13.0, auto_simulate: false } }
+    fn default() -> Self { Settings { light: false, last_project: None, show_sliders: false, editor_font: 13.0, auto_simulate: false } }
 }
 
 /// Summary row for the start screen.
@@ -190,7 +195,7 @@ mod tests {
         s.delete(&b.id).unwrap();
         assert_eq!(s.list().len(), 1);
         // settings written before the font and auto-simulate options existed get their defaults
-        assert_eq!(serde_json::from_str::<Settings>(r#"{"light":true}"#).unwrap().editor_font, 13.0);
+        assert_eq!(serde_json::from_str::<Settings>(r#"{"light":true,"hide_sliders":true}"#).unwrap().editor_font, 13.0);
         let set = Settings { light: true, last_project: Some(a.id.clone()), editor_font: 17.0, auto_simulate: true, ..Default::default() };
         s.save_settings(&set).unwrap();
         assert_eq!(s.settings(), set);

@@ -418,6 +418,8 @@ fn tutorial() {
     t.settle(0.8);
     t.idle(0.8);
     t.say("Drag a slider and the plot follows");
+    t.click("Show sliders");
+    t.idle(0.4);
     let s = t.need("VM1 slider", |l| l == "VM1", |r| r.left() > 340.0 && r.width() > 60.0 && r.height() < 24.0);
     t.drag(s.lerp_inside(vec2(0.35, 0.5)), s.lerp_inside(vec2(0.7, 0.5)), 1.4);
     t.settle(1.0);

@@ -140,6 +140,7 @@ fn gillespie_replicates_and_stop() {
 fn model_error_shown_with_line() {
     let mut h = harness("err", false);
     settle(&mut h);
+    h.get_by_label("Show sliders").click();
     let good = h.state().editor_text().to_string();
     h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = = 10\n");
     settle(&mut h);
@@ -148,11 +149,11 @@ fn model_error_shown_with_line() {
     h.run_steps(4);
     h.snapshot_options("model_error_dark", &SnapshotOptions::new().max_failed_pixels(400));
     // the last good model's variables are not offered as this model's; its sliders are off and come back on recovery
-    assert!(h.query_by_label("Fix the model error to choose variables.").is_some() && h.query_by_label("_J1").is_none());
+    assert!(h.query_by_label("Fix the model error to choose variables.").is_some() && h.query_by_role_and_label(egui::accesskit::Role::CheckBox, "Floating Species").is_none());
     assert!(h.query_by_label_contains("Sliders of the last model that loaded").is_some());
     h.state_mut().set_editor_text(&good);
     settle(&mut h);
-    assert!(h.query_by_label("_J1").is_some() && h.query_by_label_contains("Sliders of the last model").is_none());
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::CheckBox, "Floating Species").is_some() && h.query_by_label_contains("Sliders of the last model").is_none());
 }
 
 #[test]
@@ -244,4 +245,130 @@ fn editor_font_persists() {
     assert_eq!(b.settings_mut().editor_font, 18.0);
     assert!(!b.settings_mut().auto_simulate);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// #9: Reset re-runs from the model's initial conditions when runs otherwise continue.
+#[test]
+fn reset_button_restarts_from_initial_conditions() {
+    let mut h = harness("reset", false);
+    settle(&mut h);
+    h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = 10\nB = 0\n");
+    settle(&mut h);
+    h.state_mut().project_mut().unwrap().time_course.reset = false;
+    let a0 = |h: &Harness<'_, HwachaApp>| h.state().plotted().iter().find(|s| s.name == "A").unwrap().points[0][1];
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    assert!(a0(&h) < 1.0, "without reset the second run continues: A(0) = {}", a0(&h));
+    h.get_by_label("Reset").click();
+    settle(&mut h);
+    assert_eq!(a0(&h), 10.0);
+    assert!(!h.state_mut().project_mut().unwrap().time_course.reset, "Reset does not tick Always reset");
+}
+
+/// #10: the slider panel starts closed, and the user picks which parameters have a slider.
+#[test]
+fn sliders_closed_by_default_and_chosen() {
+    let mut h = harness("sliders", false);
+    settle(&mut h);
+    h.state_mut().set_editor_text("A -> B; k*A + j\nk = 0.5\nj = 0\nA = 10\nB = 0\n");
+    settle(&mut h);
+    let sliders = |h: &mut Harness<'_, HwachaApp>| h.state_mut().project_mut().unwrap().sliders.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+    assert_eq!(sliders(&mut h), ["k", "j"]);
+    assert!(h.query_by_label("Copy Slider Values to Model").is_none(), "closed by default");
+    h.get_by_label("Show sliders").click();
+    h.run_steps(2);
+    assert!(h.query_by_label("Copy Slider Values to Model").is_some());
+    h.get_by_label("Remove k slider").click();
+    h.run_steps(2);
+    assert_eq!(sliders(&mut h), ["j"]);
+    // a reload keeps it off; Add brings it back
+    h.state_mut().set_editor_text("A -> B; k*A + j\nk = 0.5\nj = 0\nA = 9\nB = 0\n");
+    settle(&mut h);
+    assert_eq!(sliders(&mut h), ["j"], "a removed slider stays removed");
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Value to add a slider for").click();
+    h.run_steps(2);
+    h.get_by_label("k").click();
+    h.run_steps(2);
+    h.get_by_label("Add slider").click();
+    settle(&mut h);
+    assert_eq!(sliders(&mut h), ["j", "k"]);
+    h.state_mut().set_editor_text("A -> B; k*A + j\nk = 0.5\nj = 0\nA = 10\nB = 0\n");
+    settle(&mut h);
+    assert_eq!(sliders(&mut h), ["k", "j"]);
+    h.get_by_label("Hide sliders").click();
+    h.run_steps(2);
+    assert!(h.query_by_label("Copy Slider Values to Model").is_none());
+}
+
+/// #27: line width and per-series colour, kept with the project; the default line is not hairline thin.
+#[test]
+fn plot_style_width_and_colour() {
+    let mut h = harness("style", false);
+    settle(&mut h);
+    h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = 10\nB = 0\n");
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    assert!(h.state().plotted().iter().all(|s| s.width >= 2.0 && s.rgb.is_none()));
+    h.get_by_label("Plot style").click();
+    h.run_steps(2);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Slider, "Line width").is_some());
+    // B's colour swatch (the wide one; the panel and legend check boxes are named B too) opens its picker
+    let inputs = |h: &Harness<'_, HwachaApp>| h.query_all_by_role(egui::accesskit::Role::TextInput).count();
+    let before = inputs(&h);
+    h.query_all_by_label("B").find(|n| n.rect().width() > 60.0).unwrap().click();
+    h.run_steps(3);
+    assert_eq!(inputs(&h), before + 1, "the picker's hex box is open");
+    h.state_mut().hide_run_time();
+    h.run_steps(4);
+    h.snapshot_options("plot_style_dark", &SnapshotOptions::new().max_failed_pixels(400));
+    let p = h.state_mut().project_mut().unwrap();
+    p.line_width = 4.0;
+    p.colors.insert("B".into(), [255, 0, 0]);
+    let s = h.state().plotted();
+    let b = s.iter().find(|s| s.name == "B").unwrap();
+    assert_eq!((b.width, b.rgb), (4.0, Some(egui::Color32::from_rgb(255, 0, 0))));
+    assert!(s.iter().find(|s| s.name == "A").unwrap().rgb.is_none());
+}
+
+/// #28, #12, #17: the Y Axis check boxes drive the plot without pressing Simulate again.
+#[test]
+fn checkboxes_drive_the_plot() {
+    let mut h = harness("select", false);
+    settle(&mut h);
+    h.state_mut().set_editor_text("Xa -> Xb; k*Xa\nk = 0.5\nXa = 10\nXb = 0\n");
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let names = |h: &Harness<'_, HwachaApp>| h.state().plotted().into_iter().map(|s| s.name).collect::<Vec<_>>();
+    // the panel check box comes first; the plot legend entries are check boxes too
+    let tick = |h: &mut Harness<'_, HwachaApp>, v: &str| { h.query_all_by_role_and_label(Role::CheckBox, v).next().unwrap().click(); settle(h); };
+    // the Show option, not the group check box of the same name
+    let show = |h: &mut Harness<'_, HwachaApp>, group: &str| {
+        h.get_by_role_and_label(Role::ComboBox, "Show").click();
+        h.run_steps(2);
+        h.get(by().label(group).predicate(|n| n.role() != Role::CheckBox)).click();
+        settle(h);
+    };
+    assert_eq!(names(&h), ["Xa", "Xb"]);
+    // #11: the list opens on Floating Species, not every variable class
+    assert!(h.query_all_by_role_and_label(Role::CheckBox, "Xa'").next().is_none() && h.query_all_by_role_and_label(Role::CheckBox, "k").next().is_none());
+    tick(&mut h, "Xa");
+    assert!(!h.state_mut().project_mut().unwrap().selection.contains(&"Xa".to_string()), "the click reached the check box");
+    assert_eq!(names(&h), ["Xb"], "unchecking Xa removes it from the plot");
+    // another variable class: its check box plots it too
+    show(&mut h, "Rate of Changes");
+    tick(&mut h, "Xb'");
+    assert_eq!(names(&h), ["Xb", "Xb'"], "checking a rate of change plots it");
+    h.get_by_label("Unselect All").click();
+    settle(&mut h);
+    assert_eq!(names(&h), ["Xb"], "Unselect All clears only the shown class");
+    show(&mut h, "All");
+    h.get_by_label("Unselect All").click();
+    settle(&mut h);
+    assert!(names(&h).is_empty(), "nothing checked plots nothing, not every species: {:?}", names(&h));
 }
