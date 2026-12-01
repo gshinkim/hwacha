@@ -4,7 +4,7 @@
 
 [![Hwacha tutorial: a silent walk through every feature](docs/media/hwacha-tutorial-poster.png)](docs/media/hwacha-tutorial.mp4)
 
-A silent video of about 3.3 minutes, with captions: projects, the toolbar and examples, the editor, the time course and plot, Y Axis choices, plot style, Reset, sliders, PDF and PNG export, steady state, parameter scan, history, Text View with its Python script, 3D, the Stochastic tab, Bifurcation, Calibrate, Validate, Pathway, export, BioModels, themes and the assistant. Click the picture to watch it, or open [`hwacha-tutorial.mp4`](docs/media/hwacha-tutorial.mp4).
+A silent video of about 3.2 minutes, with captions: projects, the toolbar and examples, the editor, the time course and plot, Y Axis choices, plot style, Reset, sliders, PDF and PNG export, steady state, parameter scan, history, Text View with its Python script, 3D, the Stochastic tab, Bifurcation, Calibrate, Validate, Pathway, export, BioModels, themes and the assistant. Click the picture to watch it, or open [`hwacha-tutorial.mp4`](docs/media/hwacha-tutorial.mp4).
 
 The app draws every frame itself, headless, in a test that drives the real window with a moving pointer. The assistant scene talks to a fake endpoint on your own computer, so nothing goes over the network. To make the video again:
 

@@ -501,9 +501,11 @@ fn tutorial() {
 
     // 6. Workspaces
     t.chapter("Workspaces: Stochastic, Bifurcation, Calibrate, Validate, Pathway");
+    t.say("Every analysis: settings on the left, model in the middle, output on the right");
+    t.idle(1.2);
     t.say("Paste a birth and death model");
     t.paste_model(BIRTH_DEATH);
-    t.say("Stochastic runs Gillespie: settings on the left, the plot on the right");
+    t.say("Stochastic runs Gillespie: settings left, model middle, plot right");
     t.toolbar("Stochastic");
     t.idle(0.4);
     t.fill("Runs", "1000");
@@ -515,7 +517,7 @@ fn tutorial() {
 
     t.say("Paste a bistable switch model");
     t.paste_model(BISTABLE);
-    t.say("Bifurcation traces the steady states as k changes");
+    t.say("Bifurcation: settings on the left, the steady-state curve on the right");
     t.toolbar("Bifurcation");
     let run = t.need("Run bifurcation", |l| l == "Run bifurcation", |_| true);
     t.wait("Run enabled", 1.0, |h| h.query_by_label("Run bifurcation").is_some_and(|r| !r.accesskit_node().is_disabled()));
@@ -526,10 +528,11 @@ fn tutorial() {
     t.wait("bifurcation", 1.5, |h| h.query_by_label("Export JSON").is_some());
     t.idle(2.0);
 
-    t.say("Calibrate fits parameters to data");
+    t.say("Paste a decay model to fit");
     t.paste_model(DECAY);
     t.toolbar("Calibrate");
-    t.idle(0.4);
+    t.say("Calibrate: steps on the left, tables and results on the right");
+    t.idle(1.0);
     t.click("Paste…");
     t.idle(0.3);
     let table = t.need("Table", |l| l == "Table", |_| true);
@@ -539,9 +542,9 @@ fn tutorial() {
     t.idle(0.6);
     t.click("Add as experiment");
     t.wait("mapping", 1.0, |h| h.query_by_label_contains("(2 mapped)").is_some());
-    t.say("Columns map to species by themselves");
+    t.say("Columns map to species by themselves, in the table on the right");
     t.idle(1.6);
-    t.say("Choose the parameters to fit");
+    t.say("Choose the parameters to fit in the table on the right");
     t.click("Parameters step");
     t.wait("parameters", 1.0, |h| h.query_by_label("Problem is valid.").is_some());
     t.idle(1.4);
@@ -553,10 +556,10 @@ fn tutorial() {
         && h.query_by_label("Run fit").is_some_and(|r| !r.accesskit_node().is_disabled()));
     t.click("Run fit");
     t.wait("fit", 1.5, |h| h.query_by_label("Export JSON").is_some());
-    t.say("Fitted values, fit quality and plots");
+    t.say("Fitted values, fit quality and plots, on the right");
     t.idle(2.4);
 
-    t.say("Validate checks rate laws and structure");
+    t.say("Validate: checks on the left, the report on the right");
     t.toolbar("Validate");
     let all = t.need("Run all", |l| l.starts_with("Run all"), |_| true);
     let p = t.aim(all);
@@ -567,7 +570,7 @@ fn tutorial() {
     t.click("What this checks");
     t.idle(2.2);
 
-    t.say("Pathway draws the reaction network");
+    t.say("Pathway gives the diagram the width: Apply and Reload sit above it");
     t.toolbar("Pathway");
     t.wait("diagram", 1.5, |h| h.query_by_label("Diagram matches the model").is_some());
     t.idle(2.2);
