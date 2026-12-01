@@ -323,10 +323,12 @@ impl Tut {
         self.idle(0.3);
     }
 
-    fn open_view(&mut self, item: &str) {
-        self.click("View");
-        self.idle(0.2);
-        self.click(item);
+    /// A toolbar entry: its controls fill the left panel and its output tab comes to the front.
+    fn toolbar(&mut self, item: &str) {
+        // the toolbar sits above the dock tabs, which share the workspace names
+        let r = self.need(item, |l| l == item, |r| r.min.y < 85.0);
+        let p = self.aim(r);
+        self.click_at(p);
     }
 
     fn finish(mut self) {
@@ -501,8 +503,8 @@ fn tutorial() {
     t.chapter("Workspaces: Stochastic, Bifurcation, Calibrate, Validate, Pathway");
     t.say("Paste a birth and death model");
     t.paste_model(BIRTH_DEATH);
-    t.say("The Stochastic tab runs Gillespie, once or as an ensemble");
-    t.open_view("Stochastic");
+    t.say("Stochastic runs Gillespie: settings on the left, the plot on the right");
+    t.toolbar("Stochastic");
     t.idle(0.4);
     t.fill("Runs", "1000");
     t.say("An ensemble of 1000 runs, with a progress bar");
@@ -514,7 +516,7 @@ fn tutorial() {
     t.say("Paste a bistable switch model");
     t.paste_model(BISTABLE);
     t.say("Bifurcation traces the steady states as k changes");
-    t.open_view("Bifurcation");
+    t.toolbar("Bifurcation");
     let run = t.need("Run bifurcation", |l| l == "Run bifurcation", |_| true);
     t.wait("Run enabled", 1.0, |h| h.query_by_label("Run bifurcation").is_some_and(|r| !r.accesskit_node().is_disabled()));
     t.say("Max step sets how finely the curve is traced");
@@ -526,7 +528,7 @@ fn tutorial() {
 
     t.say("Calibrate fits parameters to data");
     t.paste_model(DECAY);
-    t.open_view("Calibrate");
+    t.toolbar("Calibrate");
     t.idle(0.4);
     t.click("Paste…");
     t.idle(0.3);
@@ -555,7 +557,7 @@ fn tutorial() {
     t.idle(2.4);
 
     t.say("Validate checks rate laws and structure");
-    t.open_view("Validate");
+    t.toolbar("Validate");
     let all = t.need("Run all", |l| l.starts_with("Run all"), |_| true);
     let p = t.aim(all);
     t.click_at(p);
@@ -566,14 +568,13 @@ fn tutorial() {
     t.idle(2.2);
 
     t.say("Pathway draws the reaction network");
-    t.open_view("Pathway");
+    t.toolbar("Pathway");
     t.wait("diagram", 1.5, |h| h.query_by_label("Diagram matches the model").is_some());
     t.idle(2.2);
 
     // 7. Export, BioModels, theme
     t.chapter("Export, BioModels, theme");
-    t.click("Plotting");
-    t.click("Time Course");
+    t.toolbar("Time Course"); // brings back the time-course panel and the Plotting tab
     t.click_contains("Simulate");
     t.settle(0.6);
     t.say("Export to Antimony, SBML, SED-ML, COMBINE, Python, CSV, PNG or PDF");

@@ -294,7 +294,7 @@ impl Calibrate {
     // ------------------------------------------------------------ steps
 
     fn data(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.add(Button::new("Import files…").accent(Accent::Blue)).on_hover_text("CSV, TSV or JSON; each file becomes one experiment").clicked() { self.import(ctx); }
             if ui.add(Button::new("Import PEtab problem…").outline().enabled(self.petab.is_none()))
                 .on_hover_text("A PEtab problem YAML: its experiments, observables and parameters, and its SBML model (shown for review before it replaces yours)").clicked() {
@@ -349,7 +349,7 @@ impl Calibrate {
         let p = &e.parsed;
         let (layout, time) = (s(&p["layout"]), p["timeColumn"].as_str().map(String::from));
         let rows = p["rows"].as_array().map_or(0, Vec::len);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(TextInput::new(&mut e.id).label("Experiment id").desired_width(140.0).id_salt(("cal_eid", self.sel)));
             ui.label(muted(ui, format!("{}  ·  {rows} rows, {layout} layout, time: {}", e.file, time.as_deref().unwrap_or("none"))));
         });
@@ -366,7 +366,8 @@ impl Calibrate {
         ui.add_space(4.0);
         ui.label(RichText::new("Mapping").strong());
         let targets: Vec<String> = std::iter::once("— unmapped —".to_string()).chain(self.targets.iter().cloned()).collect();
-        egui::Grid::new(("cal_map", sel)).num_columns(5).spacing([12.0, 6.0]).striped(true).show(ui, |ui| {
+        // five columns are wider than the control panel: the table scrolls sideways on its own
+        egui::ScrollArea::horizontal().id_salt(("cal_map_scroll", sel)).show(ui, |ui| egui::Grid::new(("cal_map", sel)).num_columns(5).spacing([12.0, 6.0]).striped(true).show(ui, |ui| {
             for h in ["Column", "Model id", "Expression", "Confidence", "Missing"] { ui.label(muted(ui, h).small()); }
             ui.end_row();
             for (i, m) in e.map.iter_mut().enumerate() {
@@ -393,7 +394,7 @@ impl Calibrate {
                 ui.label(if m.missing > 0 { m.missing.to_string() } else { String::new() });
                 ui.end_row();
             }
-        });
+        }));
         ui.add_space(6.0);
         ui.label(RichText::new("Conditions").strong()).on_hover_text("Starting amounts or parameter values for this experiment only");
         let mut remove = None;
@@ -470,7 +471,7 @@ impl Calibrate {
     fn run(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
         let running = self.fit.is_some();
         let mut preset = self.preset().unwrap_or(usize::MAX);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Preset").strong());
             let mut pick = preset.min(3);
             let r = ui.add_enabled(!running, SegmentedControl::new(&mut pick, PRESETS.map(|p| p.0)).id_salt("cal_preset"));
@@ -519,25 +520,20 @@ impl Calibrate {
             }
         });
         if let Some(e) = &self.error { Callout::new(CalloutTone::Danger).title("The fit did not run").body(e.clone()).tinted().show(ui, |_| {}); }
-        if !self.trace.is_empty() || running {
-            let c = series_color(0, ui.visuals().dark_mode);
-            Plot::new("cal_trace").x_axis_label("evaluations").y_axis_label("best cost").height(ui.available_height().clamp(160.0, 320.0))
-                .show(ui, |p| p.line(Line::new("best cost", self.trace.clone()).color(c).width(1.5)));
-        }
     }
 
-    fn results(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
+    /// The best cost so far, while a fit runs and until its result is in.
+    fn trace(&self, ui: &mut egui::Ui) {
+        let c = series_color(0, ui.visuals().dark_mode);
+        Plot::new("cal_trace").x_axis_label("evaluations").y_axis_label("best cost").height(ui.available_height().clamp(160.0, 320.0))
+            .show(ui, |p| p.line(Line::new("best cost", self.trace.clone()).color(c).width(1.5)));
+    }
+
+    /// Apply and export, for the result in the output pane (the Results step in the control panel).
+    fn result_actions(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         let Some(r) = self.result.clone() else { ui.label(muted(ui, "No fit yet. Run one on the Run step.")); return };
         let status = s(&r["status"]);
-        let (tone, title) = match status.as_str() {
-            "converged" => (CalloutTone::Success, "Converged"),
-            "maxiter" => (CalloutTone::Warning, "Stopped: iteration/evaluation limit reached"),
-            "cancelled" => (CalloutTone::Warning, "Cancelled: partial result"),
-            _ => (CalloutTone::Danger, "Failed"),
-        };
-        let caveat = if status == "converged" { "The optimizer's own tests were met; this is not a proof of the best possible answer. " } else { "" };
-        Callout::new(tone).title(title).body(format!("{caveat}{}", s(&r["message"]))).multiline().tinted().show(ui, |_| {});
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.add(Button::new("Apply to model…").accent(Accent::Blue)).on_hover_text("Shows the change as a diff; nothing changes until you apply it").clicked() {
                 let t = if status == "converged" { "Fitted parameters".to_string() } else { format!("Fitted parameters (warning: the fit ended {status})") };
                 ctx.propose_model(t, s(&r["antimony"]));
@@ -554,6 +550,24 @@ impl Calibrate {
                 self.script = Some(ctx.spawn("calib.script", json!({"problem": self.ran})));
             }
         });
+    }
+
+    fn results(&mut self, ui: &mut egui::Ui) {
+        // the Run step shows the cost trace, as it did beside its settings; the other steps the result
+        if (self.step == 2 || self.result.is_none()) && (!self.trace.is_empty() || self.fit.is_some()) { return self.trace(ui); }
+        let Some(r) = self.result.clone() else {
+            ui.label(muted(ui, "No fit yet. Import data, choose parameters and run a fit in the control panel. The result appears here."));
+            return;
+        };
+        let status = s(&r["status"]);
+        let (tone, title) = match status.as_str() {
+            "converged" => (CalloutTone::Success, "Converged"),
+            "maxiter" => (CalloutTone::Warning, "Stopped: iteration/evaluation limit reached"),
+            "cancelled" => (CalloutTone::Warning, "Cancelled: partial result"),
+            _ => (CalloutTone::Danger, "Failed"),
+        };
+        let caveat = if status == "converged" { "The optimizer's own tests were met; this is not a proof of the best possible answer. " } else { "" };
+        Callout::new(tone).title(title).body(format!("{caveat}{}", s(&r["message"]))).multiline().tinted().show(ui, |_| {});
         ui.add_space(4.0);
         let stats = [("Cost", num(f(&r["cost"])), "The final score in the units of the objective. Lower is better."),
             ("RMSE", num(f(&r["rmse"])), "Root mean squared error: the typical gap between model and data, in the data's units."),
@@ -661,7 +675,7 @@ impl Calibrate {
 impl Workspace for Calibrate {
     fn name(&self) -> &'static str { "calibration" }
     fn tab_label(&self) -> &str { "Calibrate" }
-    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
+    fn controls(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         self.poll(ctx);
         let w = (ui.available_width() - 48.0).clamp(240.0, 560.0);
         ui.add_space(4.0);
@@ -681,7 +695,8 @@ impl Workspace for Calibrate {
             0 => self.data(ui, ctx),
             1 => self.parameters(ui),
             2 => self.run(ui, ctx),
-            _ => self.results(ui, ctx),
+            _ => self.result_actions(ui, ctx),
         }
     }
+    fn output(&mut self, ui: &mut egui::Ui, _ctx: &mut AppCtx) { self.results(ui); }
 }

@@ -144,7 +144,7 @@ impl Validate {
 
     fn toolbar(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
         let muted = Theme::current(ui.ctx()).palette.text_muted;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             let n = self.tools.len();
             if self.job.is_some() {
@@ -164,6 +164,9 @@ impl Validate {
                     self.run(ctx, ids);
                 }
             }
+        });
+        // the tally and export on their own row, so the control panel's width holds both rows
+        if !self.reports.is_empty() { ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if !self.reports.is_empty() {
                     if ui.add(Button::new("Export JSON").outline()).on_hover_text("Every report, as the engine returned it").clicked() {
@@ -175,7 +178,7 @@ impl Validate {
                     ui.label(RichText::new(tally.join(" · ")).color(muted));
                 }
             });
-        });
+        }); }
     }
 
     fn tool_list(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
@@ -267,7 +270,7 @@ impl Validate {
             ui.add_space(6.0);
         }
         let Some(id) = &self.selected else {
-            let msg = if self.reports.is_empty() { "Run all tools, or one from its row. Each report opens here." } else { "Choose a tool on the left to read its report." };
+            let msg = if self.reports.is_empty() { "Run all tools, or one from its row on the left. Each report opens here." } else { "Choose a tool on the left to read its report." };
             ui.label(RichText::new(msg).color(p.text_muted));
             return;
         };
@@ -338,35 +341,17 @@ impl Validate {
 impl Workspace for Validate {
     fn name(&self) -> &'static str { "validation" }
     fn tab_label(&self) -> &str { "Validate" }
-    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
+    fn controls(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         if self.tools.is_empty() {
             self.tools = hwacha_validation::tool_list()["tools"].as_array().cloned().unwrap_or_default();
         }
         self.poll();
         self.toolbar(ui, ctx);
         ui.add_space(6.0);
-        let h = ui.available_height();
-        if ui.available_width() >= 760.0 {
-            ui.horizontal_top(|ui| {
-                // top-down inside each column: a column in a horizontal row would lay its labels side by side, unwrapped
-                let col = egui::Layout::top_down(egui::Align::Min);
-                ui.allocate_ui_with_layout(egui::vec2(300.0, h), col, |ui| {
-                    egui::ScrollArea::vertical().id_salt("val_tools").show(ui, |ui| {
-                        ui.vertical(|ui| { self.tool_list(ui, ctx); self.data_box(ui); });
-                    });
-                });
-                ui.separator();
-                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), h), col, |ui| self.detail_scroll(ui));
-            });
-        } else {
-            // a narrow pane: the list above, the report below
-            egui::ScrollArea::vertical().id_salt("val_tools").max_height(h * 0.45).show(ui, |ui| {
-                ui.vertical(|ui| { self.tool_list(ui, ctx); self.data_box(ui); });
-            });
-            ui.separator();
-            self.detail_scroll(ui);
-        }
+        self.tool_list(ui, ctx);
+        self.data_box(ui);
     }
+    fn output(&mut self, ui: &mut egui::Ui, _ctx: &mut AppCtx) { self.detail_scroll(ui); }
 }
 
 #[cfg(test)]
