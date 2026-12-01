@@ -144,11 +144,11 @@ fn model_error_shown_with_line() {
     h.run_steps(4);
     h.snapshot_options("model_error_dark", &SnapshotOptions::new().max_failed_pixels(400));
     // the last good model's variables are not offered as this model's; its sliders are off and come back on recovery
-    assert!(h.query_by_label("Fix the model error to choose variables.").is_some() && h.query_by_label("_J1").is_none());
+    assert!(h.query_by_label("Fix the model error to choose variables.").is_some() && h.query_by_role_and_label(egui::accesskit::Role::CheckBox, "Floating Species").is_none());
     assert!(h.query_by_label_contains("Sliders of the last model that loaded").is_some());
     h.state_mut().set_editor_text(&good);
     settle(&mut h);
-    assert!(h.query_by_label("_J1").is_some() && h.query_by_label_contains("Sliders of the last model").is_none());
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::CheckBox, "Floating Species").is_some() && h.query_by_label_contains("Sliders of the last model").is_none());
 }
 
 #[test]
@@ -218,6 +218,8 @@ fn checkboxes_drive_the_plot() {
         settle(h);
     };
     assert_eq!(names(&h), ["Xa", "Xb"]);
+    // #11: the list opens on Floating Species, not every variable class
+    assert!(h.query_all_by_role_and_label(Role::CheckBox, "Xa'").next().is_none() && h.query_all_by_role_and_label(Role::CheckBox, "k").next().is_none());
     tick(&mut h, "Xa");
     assert!(!h.state_mut().project_mut().unwrap().selection.contains(&"Xa".to_string()), "the click reached the check box");
     assert_eq!(names(&h), ["Xb"], "unchecking Xa removes it from the plot");

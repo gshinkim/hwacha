@@ -126,6 +126,8 @@ impl State {
         section(ui, "Y Axis");
         let mut names = vec![(0usize, "All".to_string())];
         names.extend(groups.iter().enumerate().filter(|g| !g.1.1.is_empty()).map(|(i, g)| (i + 1, g.0.to_string())));
+        // Floating Species by default (#11); All when this model has none of the chosen class
+        if !names.iter().any(|n| n.0 == self.var_group) { self.var_group = 0; }
         ui.add(Select::new("show", &mut self.var_group).options(names).label("Show").width(ui.available_width()));
         ui.add(TextInput::new(&mut self.var_filter).hint("Variable Name").desired_width(ui.available_width()).id_salt("varfilter")).accessible_name("Filter variables");
         let f = self.var_filter.to_lowercase();

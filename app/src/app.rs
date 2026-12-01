@@ -112,7 +112,7 @@ impl HwachaApp {
             runner: Runner::new(egui), store, settings, project: None, projects: vec![], confirm_delete: None, renaming: None,
             editor: Editor::default(), examples: project::examples(), task: Task::TimeCourse, info: None, status: ModelStatus::Empty,
             load_job: None, load_due: None, run: None, rerun: false, run_ms: None, run_error: None, progress: None, outcome: None,
-            steady: None, fields: HashMap::new(), var_filter: String::new(), var_group: 0, slider_filter: String::new(),
+            steady: None, fields: HashMap::new(), var_filter: String::new(), var_group: 1, slider_filter: String::new(),
             add_slider: String::new(), decimals: 4, proposal: None, workspaces,
             #[cfg(feature = "assistant")]
             assistant: Default::default(),
