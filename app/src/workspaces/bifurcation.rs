@@ -326,7 +326,7 @@ impl Bifurcation {
         let special = &self.special;
         let sy = |s: &Value| s["u"][yi].as_f64().unwrap_or(f64::NAN);
         let fit = std::mem::take(&mut self.fit);
-        let resp = Plot::new("bif_plot").id(egui::Id::new("bif_plot"))
+        let resp = Plot::new("bif_plot").id(egui::Id::unique("bif_plot"))
             .legend(Legend::default().position(Corner::LeftTop))
             .x_axis_label(&self.ran.0).y_axis_label(&self.y)
             .label_formatter(|h| {
