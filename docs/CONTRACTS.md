@@ -57,8 +57,8 @@ Problem (sent by UI, also the JSON export format):
 - `calib.script` {problem} → {python:"..."} (standalone `tellurium_nitro` + scipy reproduction for the user to run; not for pso/shade)
 
 ### Validation (`val.*`, crate `engine/features/validation`)
-Each check is a module with a `TOOL {id, name, question, inputs:["model"|"data"], status:"prototype"|"proposed"|"port"}`
-and a handler `val.<id>.run`. Registered: `modelmri`, `ratelaws`, `structure`.
+Each check is a module with a `TOOL {id, name, question, inputs:["model"|"data"], status:"prototype"|"proposed"|"port", help:["one line per check"]}`
+and a handler `val.<id>.run`. Registered: `modelmri`, `ratelaws`, `structure`. What each check does: `docs/VALIDATION.md`.
 Every `run` returns a Report:
 ```json
 {"tool":"structure","verdict":"pass"|"fail"|"inconclusive"|"error","summary":"one sentence",

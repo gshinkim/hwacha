@@ -277,6 +277,7 @@ impl Validate {
             if let Some(t) = t { ui.label(RichText::new(s(t, "question")).color(p.text_muted)); }
             ui.add_space(4.0);
             ui.label(RichText::new("Not run yet.").color(p.text_muted));
+            self.help(ui, id, true);
             return;
         };
         ui.horizontal(|ui| {
@@ -318,6 +319,19 @@ impl Validate {
             ui.label(RichText::new("Limitations").strong());
             for l in lims { ui.label(RichText::new(format!("- {l}")).color(p.text_muted)); }
         }
+        self.help(ui, id, false);
+    }
+
+    /// "What this checks": the tool's own help lines (docs/VALIDATION.md has the long form).
+    fn help(&self, ui: &mut egui::Ui, id: &str, open: bool) {
+        let Some(t) = self.tools.iter().find(|t| t["id"] == id) else { return };
+        let lines: Vec<&str> = t["help"].as_array().into_iter().flatten().filter_map(|l| l.as_str()).collect();
+        if lines.is_empty() { return; }
+        let muted = Theme::current(ui.ctx()).palette.text_muted;
+        ui.add_space(10.0);
+        CollapsingSection::new(("val_help", id), RichText::new("What this checks").strong()).default_open(open).show(ui, |ui| {
+            for l in lines { ui.label(RichText::new(format!("- {l}")).color(muted)); }
+        });
     }
 }
 

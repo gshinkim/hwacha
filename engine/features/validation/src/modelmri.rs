@@ -10,9 +10,17 @@ use serde_json::{json, Map, Value};
 use std::time::Instant;
 
 pub const TOOL: crate::Tool = crate::Tool {
-    id: "modelmri", name: "ModelMRI residual diagnostics",
-    question: "Do the residuals between model and data look like noise, and if not, what pattern do they show?",
+    id: "modelmri", name: "Data residuals",
+    question: "ModelMRI residual tests. Needs a data file. Simulates the model as written at your data times and tests whether data minus model looks like random noise.",
     inputs: &["model", "data"], status: "port", ported: true,
+    help: &[
+        "Input: a time column and one column per species, parameter or reaction (optional X_sd columns). Series that match no model id are skipped; a series needs at least 12 finite points.",
+        "The model is simulated from its initial state at the data times. No parameters are fitted.",
+        "Per series, residual r = data - model gets up to four tests: mean offset (z test), sign runs (Wald-Wolfowitz), autocorrelation (Ljung-Box, n/5 lags clamped to 1..10) and, with SDs, chi-square against the stated noise.",
+        "alpha = 0.05, Bonferroni-split over 4 tests x series. Any failed test makes the series an error and the verdict fail.",
+        "Score per series: smallest p-value x (4 x series), capped at 1. Near 1: residuals look like noise. Near 0: they do not.",
+        "Also reported, not tested: NRMSE, Durbin-Watson, and for oscillating models period, amplitude and phase compared by FFT peak, 5-95% range and cross-correlation.",
+    ],
 };
 
 const MIN_POINTS: usize = 12; // below this the whiteness tests have almost no power

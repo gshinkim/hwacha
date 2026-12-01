@@ -11,6 +11,14 @@ pub const TOOL: crate::Tool = crate::Tool {
     id: "structure", name: "Structural checks",
     question: "Are there dead species, dead reactions, unused parameters, negative values or stiffness?",
     inputs: &["model"], status: "prototype", ported: true,
+    help: &[
+        "Stoichiometry: a floating species in no reaction (note), only consumed (note), or only produced (warning). Net stoichiometry, so a catalyst on both sides counts as in no reaction.",
+        "Reachability: starting from species above 0 and boundary species, fire every reaction whose reactants are all present. Species never produced and reactions never fired are warnings. Rate laws and modifiers are ignored.",
+        "Unused parameters: a global parameter that no math in the SBML refers to (note).",
+        "Negative values: simulate 0 to 100 (200 points); a species below -1e-8 x max(1, its largest magnitude) at an output point is an error. The only check that can fail the model.",
+        "Stiffness: Jacobian eigenvalues at the initial state; a largest to smallest |real part| ratio above 1000 is a warning. Heuristic.",
+        "Zero flux: reaction rates at steady state (or at t = 1000 if the solver fails); a rate with |v| <= 1e-12 x max(1, largest |v|) is a note.",
+    ],
 };
 
 const LIMITATIONS: [&str; 4] = [
