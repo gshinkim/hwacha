@@ -16,6 +16,8 @@ const EXCLUDED: [&str; 2] = ["script.", "ai."];
 /// chars of tool-result JSON; Claude Code drops a server on a stdout line over 16 MB (the reply carries it twice)
 const MAX_RESULT: usize = 4_000_000;
 const MAX_ROWS: usize = 2000;
+/// tools that replace the session's model: run on the reader thread, in request order
+const LOADS: [&str; 4] = ["load_model", "load_example", "load_biomodel", "open_project"];
 
 type Run = Box<dyn Fn(&Server, &Value, &Ctx) -> Result<Value, Error> + Send + Sync>;
 struct Tool { name: String, desc: String, schema: Value, run: Run }
@@ -46,7 +48,9 @@ pub fn serve(root: PathBuf) {
             Err(e) => { send(&json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": format!("Parse error: {e}")}})); continue; }
         };
         for m in if let Value::Array(a) = msg { a } else { vec![msg] } {
-            if m["method"] == "tools/call" && m.get("id").is_some() { // long jobs on a thread: ping and cancel still work
+            // long jobs on a thread: ping and cancel still work. Tools that replace the model run here, in order,
+            // so a call sent after them sees the new model (else a pipelined simulate could beat load_model).
+            if m["method"] == "tools/call" && m.get("id").is_some() && !LOADS.contains(&m["params"]["name"].as_str().unwrap_or_default()) {
                 s.running.lock().unwrap().insert(m["id"].to_string(), Arc::default()); // before the cancel can arrive
                 let s = s.clone();
                 threads.push(std::thread::spawn(move || s.dispatch(m)));
@@ -82,7 +86,7 @@ impl Server {
                 *self.protocol.lock().unwrap() = asked.into();
                 Ok(json!({"protocolVersion": asked, "capabilities": {"tools": {"listChanged": false}},
                     "serverInfo": {"name": "hwacha", "title": "Hwacha", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": "Load a model with load_model (Antimony text or a file under the project root), then simulate, \
+                    "instructions": "Load a model with load_model (Antimony or SBML, text or a file under the project root), load_example, load_biomodel or open_project, then simulate, \
                         analyse (steady_state, mca, parameter_scan, bifurcation_run), validate or calibrate. Model edits come back \
                         as proposals; files are written only under the root and only with write:true."}))
             }
@@ -143,17 +147,34 @@ impl Server {
         if q.components().any(|c| c == Component::ParentDir) { return Err(out()); }
         let mut a = q.as_path();
         while !a.exists() { a = a.parent().ok_or_else(out)?; }
-        let real = a.canonicalize().map_err(|_| out())?.join(q.strip_prefix(a).unwrap());
+        let rest = q.strip_prefix(a).unwrap(); // empty when q exists: join("") would add a trailing '/' (ENOTDIR on a file)
+        let real = a.canonicalize().map_err(|_| out())?;
+        let real = if rest.as_os_str().is_empty() { real } else { real.join(rest) };
         if real.starts_with(&self.root) { Ok(real) } else { Err(out()) }
     }
 
-    fn write(&self, p: &str, text: &str) -> Result<String, Error> {
+    fn write(&self, p: &str, body: impl AsRef<[u8]>) -> Result<String, Error> {
         let q = self.path(p)?;
         let io = |e: std::io::Error| Error::new("OSError", e.to_string());
         if let Some(d) = q.parent() { std::fs::create_dir_all(d).map_err(io)?; }
-        std::fs::write(&q, text).map_err(io)?;
+        std::fs::write(&q, body).map_err(io)?;
         Ok(q.display().to_string())
     }
+
+    /// Load Antimony, or SBML (`sbml` or text starting with `<`) converted as File > Import does.
+    fn load_text(&self, text: &str, sbml: bool) -> Result<Value, Error> {
+        let (text, notes) = if sbml || text.trim_start().starts_with('<') {
+            let imp = hwacha_sbml_import::sbml_to_antimony(text).map_err(Error::value)?;
+            (imp.antimony, imp.warnings)
+        } else { (text.to_string(), vec![]) };
+        *self.session() = Session::default(); // the session keeps a same-text model as is (state after a run): a load starts fresh
+        let mut v = self.info(Some(&text))?;
+        if !notes.is_empty() { v["importNotes"] = json!(notes); }
+        Ok(v)
+    }
+
+    /// The app's project store (`HWACHA_DATA` overrides the OS data dir, for tests).
+    fn store(&self) -> hwacha::project::Store { hwacha::project::Store::new(std::env::var_os("HWACHA_DATA").map(PathBuf::from)) }
 
     fn session(&self) -> std::sync::MutexGuard<'_, Session> { self.session.lock().unwrap_or_else(|e| e.into_inner()) }
 
@@ -181,6 +202,7 @@ impl Server {
         let tc = if req.stochastic.is_some() { gillespie(&self.source()?, &req, ctx.cancel_flag())? } // private models, session stays free
                  else { self.session().time_course(None, &req, ctx.cancel_flag())? };
         let mut v = serde_json::to_value(&tc)?;
+        if let Some(p) = a["csv"].as_str() { v["written"] = json!(self.write(p, hwacha::sim::csv(&tc.column_names, &tc.rows))?); }
         let n = tc.rows.len();
         if n > MAX_ROWS { // evenly spaced, first and last kept
             let rows: Vec<&Vec<f64>> = (0..MAX_ROWS).map(|i| &tc.rows[i * (n - 1) / (MAX_ROWS - 1)]).collect();
@@ -295,6 +317,10 @@ fn update_parameters(src: &str, params: &[(String, f64)]) -> (String, Vec<String
     (text, appended)
 }
 
+fn example(e: &hwacha::project::Example) -> Value {
+    json!({"name": e.name, "preset": e.preset.map(|(start, end, points)| json!({"start": start, "end": end, "points": points})), "xAxis": e.x_axis})
+}
+
 fn obj(props: Value, required: &[&str]) -> Value {
     json!({"type": "object", "properties": props, "required": required, "additionalProperties": false})
 }
@@ -327,22 +353,67 @@ fn tools(reg: &Registry) -> Vec<Tool> {
     let mut t: Vec<Tool> = vec![];
     let mut add = |name: &str, desc: &str, schema: Value, run: Run| t.push(Tool { name: name.into(), desc: desc.into(), schema, run });
 
-    add("load_model", "Load a model from Antimony text or an Antimony file under the root. Returns species, reactions and parameter values. \
-        (SBML files are not read yet.)", obj(json!({"antimony": {"type": "string"}, "path": path_s}), &[]), Box::new(|s, a, _| {
-        let text = match (a["path"].as_str(), a["antimony"].as_str()) {
-            (Some(p), _) => {
+    add("load_model", "Load a model from Antimony text, SBML text, or an Antimony/SBML file under the root (SBML is converted to \
+        Antimony as File > Import does; conversion notes come back in importNotes). Returns species, reactions and parameter values.",
+        obj(json!({"antimony": {"type": "string"}, "sbml": {"type": "string"}, "path": path_s}), &[]), Box::new(|s, a, _| {
+        match (a["path"].as_str(), a["antimony"].as_str(), a["sbml"].as_str()) {
+            (Some(p), ..) => {
                 let q = s.path(p)?;
                 let text = std::fs::read_to_string(&q).map_err(|e| Error::new("OSError", format!("{}: {e}", q.display())))?;
                 let ext = q.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
-                if ext == "xml" || ext == "sbml" || text.trim_start().starts_with('<') {
-                    return Err(Error::value("SBML import is not in this build yet; give the model as Antimony."));
-                }
-                text
+                s.load_text(&text, ext == "xml" || ext == "sbml")
             }
-            (None, Some(t)) => t.to_string(),
-            _ => return Err(Error::value("Give antimony or path.")),
+            (None, Some(t), _) => s.load_text(t, false),
+            (None, None, Some(t)) => s.load_text(t, true),
+            _ => Err(Error::value("Give antimony, sbml or path.")),
+        }
+    }));
+    add("list_examples", "The bundled example models (File > Examples), with their time-course presets.", obj(json!({}), &[]),
+        Box::new(|_, _, _| Ok(json!({"examples": hwacha::project::examples().iter().map(example).collect::<Vec<_>>()}))));
+    add("load_example", "Load a bundled example by name (see list_examples). Returns the model and the example's time-course preset \
+        (pass it to simulate as start/end/points).", obj(json!({"name": {"type": "string"}}), &["name"]), Box::new(|s, a, _| {
+        let name = a["name"].as_str().unwrap_or_default();
+        let ex = hwacha::project::examples().into_iter().find(|e| e.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| Error::new("LookupError", format!("No example named '{name}'; see list_examples.")))?;
+        let mut v = example(&ex);
+        v["model"] = s.load_text(ex.text, false)?;
+        Ok(v)
+    }));
+    add("biomodels_search", "Search BioModels (File > Open from BioModels). Digits alone are a model number. Needs the internet.",
+        obj(json!({"query": {"type": "string"}}), &["query"]), Box::new(|_, a, _| {
+        let hits = hwacha_sbml_import::biomodels::search(a["query"].as_str().unwrap_or_default()).map_err(Error::runtime)?;
+        Ok(json!({"hits": hits.iter().map(|h| json!({"id": h.id, "name": h.name})).collect::<Vec<_>>()}))
+    }));
+    add("load_biomodel", "Download a BioModels model's SBML by id (e.g. BIOMD0000000010) and load it. path: also save the SBML under the root.",
+        obj(json!({"id": {"type": "string"}, "path": path_s}), &["id"]), Box::new(|s, a, _| {
+        let sbml = hwacha_sbml_import::biomodels::download(a["id"].as_str().unwrap_or_default()).map_err(Error::runtime)?;
+        let mut v = s.load_text(&sbml, true)?;
+        if let Some(p) = a["path"].as_str() { v["written"] = json!(s.write(p, &sbml)?); }
+        Ok(v)
+    }));
+    add("list_projects", "The app's saved projects (the start screen list), newest first.", obj(json!({}), &[]), Box::new(|s, _, _| {
+        Ok(json!({"projects": s.store().list().iter().map(|p| json!({"id": p.id, "name": p.name, "created": p.created, "updated": p.updated})).collect::<Vec<_>>()}))
+    }));
+    add("open_project", "Load a saved app project's model. Returns the model and the project's settings (time course, scan, \
+        selection, sliders) to pass to simulate / parameter_scan.", obj(json!({"id": {"type": "string"}}), &["id"]), Box::new(|s, a, _| {
+        let p = s.store().load(a["id"].as_str().unwrap_or_default()).map_err(|e| Error::new("LookupError", e))?;
+        Ok(json!({"id": p.id, "name": p.name, "model": s.load_text(&p.model, false)?, "timeCourse": p.time_course, "scan": p.scan,
+                  "selection": p.selection, "xAxis": p.x_axis, "sliders": p.sliders}))
+    }));
+    add("save_project", "Save the loaded model as an app project, shown on the start screen. With id: update that project's model; \
+        else create a new project named name.", obj(json!({"id": {"type": "string"}, "name": {"type": "string", "default": "MCP Project"}}), &[]),
+        Box::new(|s, a, _| {
+        let (src, store) = (s.source()?, s.store());
+        let p = match a["id"].as_str() {
+            Some(id) => {
+                let mut p = store.load(id).map_err(|e| Error::new("LookupError", e))?;
+                (p.model, p.updated) = (src, hwacha::project::now());
+                store.save(&p).map_err(|e| Error::new("OSError", e))?;
+                p
+            }
+            None => store.create(a["name"].as_str().unwrap_or("MCP Project"), &src).map_err(|e| Error::new("OSError", e))?,
         };
-        s.info(Some(&text))
+        Ok(json!({"id": p.id, "name": p.name}))
     }));
     add("get_model", "Current model Antimony source and its ids/values.", obj(json!({}), &[]), Box::new(|s, _, _| {
         let src = s.source()?;
@@ -350,10 +421,13 @@ fn tools(reg: &Registry) -> Vec<Tool> {
         v["antimony"] = json!(src);
         Ok(v)
     }));
-    add("inspect_model", "Structure of the loaded model: species, reactions, parameters with values, compartments, stoichiometry.",
+    add("inspect_model", "Structure of the loaded model: species, reactions, parameters with values, compartments, stoichiometry, the plottable variables by group (variables) and the ids sliders and scans can set (settable).",
         obj(json!({}), &[]), Box::new(|s, _, _| {
         let mut v = s.info(None)?;
         let mut ses = s.session();
+        let mi = ses.load_model(None)?;
+        v["variables"] = Value::Object(hwacha::sim::variable_groups(&mi).into_iter().map(|(g, ids)| (g.to_string(), json!(ids))).collect());
+        v["settable"] = json!(hwacha::sim::settable(&mi).into_iter().map(|(name, label, value)| json!({"name": name, "label": label, "value": value})).collect::<Vec<_>>());
         let rr = ses.model(None)?;
         v["compartments"] = json!(rr.compartment_ids());
         v["stoichiometry"] = if rr.reaction_ids().is_empty() { Value::Null } else {
@@ -371,8 +445,22 @@ fn tools(reg: &Registry) -> Vec<Tool> {
         "values": values_s, "reset": {"type": "boolean", "default": true},
         "stochastic": {"type": "boolean", "default": false, "description": "Gillespie SSA instead of ODE."},
         "replicates": {"type": "integer", "default": 1, "minimum": 1, "maximum": 1000, "description": "Stochastic: >1 returns mean and mean ± sd columns."},
-        "seed": {"type": "integer", "default": 0, "description": "Stochastic: replicate i uses seed + i."}}), &[]),
+        "seed": {"type": "integer", "default": 0, "description": "Stochastic: replicate i uses seed + i."},
+        "csv": {"type": "string", "description": "Also write the full result as CSV to this path under the root (Export CSV); returns written."}}), &[]),
         Box::new(|s, a, c| s.simulate(a, c)));
+    add("export_file", "Write the loaded model to a file under the root, as File > Export does: antimony (.ant), sbml (.xml, with the \
+        diagram's Layout/Render), sedml, omex (COMBINE archive) or python (a script reproducing the time course). Returns written.",
+        obj(json!({"kind": {"enum": ["antimony", "sbml", "sedml", "omex", "python"]}, "path": path_s,
+            "startTime": {"type": "number", "default": 0}, "endTime": {"type": "number", "default": 20},
+            "numberOfPoints": {"type": "integer", "default": 200}, "selections": sel.clone()}), &["kind", "path"]),
+        Box::new(|s, a, c| {
+        let kind = a["kind"].as_str().unwrap_or_default();
+        let body = if kind == "omex" { hwacha_export::omex_bytes(c, a)? } else {
+            let v = s.reg.call(&format!("export.{kind}"), c, a)?;
+            v[kind].as_str().ok_or_else(|| Error::value(format!("Unknown kind '{kind}'.")))?.as_bytes().to_vec()
+        };
+        Ok(json!({"written": s.write(a["path"].as_str().unwrap_or_default(), body)?}))
+    }));
     add("steady_state", "Steady state: concentrations, eigenvalues, Jacobian and scaled MCA matrices.",
         obj(json!({"values": values_s}), &[]), Box::new(|s, a, _| s.steady(a)));
     add("mca", "Metabolic control analysis at steady state: scaled flux and concentration control coefficients and elasticities.",

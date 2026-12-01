@@ -38,16 +38,22 @@ impl Mcp {
     }
 }
 
-#[test]
-fn mcp_over_stdio() {
-    let root = std::env::temp_dir().join(format!("hwacha-mcp-{}", std::process::id()));
+/// The real binary as a server rooted at a fresh temp dir; its app project store lives under it too.
+fn start(tag: &str) -> (Mcp, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("hwacha-mcp-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hwacha")).args(["mcp", "--root"]).arg(&root)
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hwacha")).args(["mcp", "--root"]).arg(&root).env("HWACHA_DATA", root.join("data"))
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
     let (stdin, stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
     let (tx, lines) = channel();
     std::thread::spawn(move || for l in BufReader::new(stdout).lines() { if tx.send(l.unwrap()).is_err() { break } });
-    let mut m = Mcp { child, stdin, lines, notes: vec![] };
+    (Mcp { child, stdin, lines, notes: vec![] }, root)
+}
+
+#[test]
+fn mcp_over_stdio() {
+    let (mut m, root) = start("main");
 
     let init = m.rpc(1, "initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}));
     assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
@@ -130,6 +136,101 @@ fn mcp_over_stdio() {
     for k in folds { assert!((k - 2.0 / (3.0 * 3f64.sqrt())).abs() < 1e-8, "{k}"); }
 
     assert_eq!(m.rpc(21, "initialize", json!({"protocolVersion": "2099-01-01"}))["result"]["protocolVersion"], "2025-06-18");
+    drop(m.stdin);
+    assert!(m.child.wait().unwrap().success());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A client that sends load_model and simulate without waiting must get the simulation, every time.
+/// Before the fix each tools/call ran on its own thread, so simulate could run first: "No model loaded."
+#[test]
+fn simulate_right_after_load() {
+    for i in 0..30u64 { // a fresh server each time, as a client starting up sends its first calls
+        let (mut m, root) = start("pipe");
+        m.rpc(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+        let (a, b) = (10, 11);
+        m.send(json!({"jsonrpc": "2.0", "id": a, "method": "tools/call", "params": {"name": "load_model", "arguments": {"antimony": ANT}}}));
+        m.send(json!({"jsonrpc": "2.0", "id": b, "method": "tools/call", "params": {"name": "simulate", "arguments": {"end": 50, "points": 51}}}));
+        let mut got = std::collections::HashMap::new();
+        while got.len() < 2 {
+            let r: Value = serde_json::from_str(&m.lines.recv_timeout(Duration::from_secs(120)).unwrap()).unwrap();
+            got.insert(r["id"].as_u64().unwrap(), r);
+        }
+        let sim = &got[&b]["result"];
+        assert_eq!(sim["isError"], false, "run {i}: {sim}");
+        assert_eq!(sim["structuredContent"]["columnNames"], json!(["time", "S1"]));
+        assert_eq!(sim["structuredContent"]["rows"].as_array().unwrap().len(), 51);
+        drop(m.stdin);
+        assert!(m.child.wait().unwrap().success());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// Every app action has a tool, and each area returns real results.
+#[test]
+fn mcp_covers_the_app() {
+    let (mut m, root) = start("cover");
+    m.rpc(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    let tools = m.rpc(2, "tools/list", json!({}))["result"]["tools"].as_array().unwrap().clone();
+    let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    for n in ["load_model", "get_model", "inspect_model", "list_examples", "load_example", "biomodels_search", "load_biomodel",
+              "list_projects", "open_project", "save_project", "simulate", "steady_state", "mca", "parameter_scan", "export_file",
+              "bifurcation_setup", "bifurcation_run", "import_dataset", "calib_suggest_parameters", "run_local_fit", "get_fit_results",
+              "propose_parameter_update", "val_tools", "val_run_all", "val_ratelaws_run", "val_structure_run", "val_modelmri_run",
+              "pathway_graph", "pathway_edit", "export_sbml", "export_python", "export_csv"] {
+        assert!(names.contains(&n), "{n} missing: {names:?}");
+    }
+
+    // SBML round trip: export to a file under the root, load it back (as Import File does), simulate
+    m.ok(3, "load_model", json!({"antimony": ANT}));
+    let w = m.ok(4, "export_file", json!({"kind": "sbml", "path": "out/model.xml"}));
+    assert!(w["written"].as_str().unwrap().ends_with("out/model.xml") && root.join("out/model.xml").exists(), "{w}");
+    let info = m.ok(5, "load_model", json!({"path": "out/model.xml"}));
+    assert_eq!(info["parameters"]["k2"], 0.2, "{info}");
+    let sim = m.ok(6, "simulate", json!({"end": 50, "points": 51, "selections": ["time", "S1"], "csv": "out/run.csv"}));
+    assert!((sim["rows"][50][1].as_f64().unwrap() - 25.0 * (1.0 - (-10f64).exp())).abs() < 1e-3, "{sim}");
+    assert_eq!(std::fs::read_to_string(root.join("out/run.csv")).unwrap().lines().count(), 52);
+    for (kind, file) in [("python", "out/m.py"), ("omex", "out/m.omex"), ("sedml", "out/m.sedml"), ("antimony", "out/m.ant")] {
+        m.ok(7, "export_file", json!({"kind": kind, "path": file}));
+        assert!(std::fs::metadata(root.join(file)).unwrap().len() > 0, "{kind}");
+    }
+
+    // variable list and slider names, as the Y Axis and slider panels show them
+    let v = m.ok(8, "inspect_model", json!({}));
+    assert_eq!(v["variables"]["Floating Species"], json!(["S1"]), "{v}");
+    assert!(v["settable"].as_array().unwrap().iter().any(|s| s["name"] == "init([X0])"), "{v}");
+
+    // loading the same text again starts from its initial values, not the state the last run left
+    assert_eq!(m.ok(30, "load_model", json!({"path": "out/model.xml"}))["floatingSpecies"]["S1"], 0.0);
+
+    // examples with their presets
+    let ex = m.ok(9, "list_examples", json!({}));
+    assert_eq!(ex["examples"].as_array().unwrap().len(), 30);
+    let jw = m.ok(10, "load_example", json!({"name": "Jana Wolf Glycolytic Model"}));
+    assert_eq!(jw["preset"], json!({"start": 0.0, "end": 5.0, "points": 500}), "{jw}");
+    assert_eq!(m.ok(11, "simulate", json!({"end": 5, "points": 500}))["rows"].as_array().unwrap().len(), 500);
+
+    // steady state and validation on the same model
+    m.ok(12, "load_model", json!({"antimony": ANT}));
+    assert!((m.ok(13, "steady_state", json!({}))["concentrations"][0]["value"].as_f64().unwrap() - 25.0).abs() < 1e-6);
+    let rl = m.ok(14, "val_ratelaws_run", json!({}));
+    assert!(rl["verdict"].is_string(), "{rl}");
+    let st = m.ok(15, "val_structure_run", json!({}));
+    assert!(st["verdict"].is_string(), "{st}");
+
+    // projects: save the loaded model to the app's store, list it, open it back
+    let p = m.ok(16, "save_project", json!({"name": "From MCP"}));
+    let id = p["id"].as_str().unwrap().to_string();
+    assert!(m.ok(17, "list_projects", json!({}))["projects"].as_array().unwrap().iter().any(|x| x["id"] == id.as_str()));
+    m.ok(18, "load_example", json!({"name": "Simple Three Step Pathway"}));
+    let o = m.ok(19, "open_project", json!({"id": id}));
+    assert_eq!(o["model"]["parameters"], json!({"k1": 0.5, "k2": 0.2}), "{o}");
+    assert_eq!(m.ok(20, "get_model", json!({}))["antimony"], ANT);
+
+    // writes stay under the root
+    let (err, msg) = m.tool(21, "export_file", json!({"kind": "sbml", "path": "../x.xml"}));
+    assert!(err && msg.as_str().unwrap().contains("outside"), "{msg}");
+
     drop(m.stdin);
     assert!(m.child.wait().unwrap().success());
     let _ = std::fs::remove_dir_all(&root);
