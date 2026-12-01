@@ -72,7 +72,7 @@ The server lists exactly these 51 tools (the `<area>_<verb>` rows come from `reg
 | `run_local_fit`, `run_multistart_fit`, `run_global_fit`, `run_hybrid_fit` | `calib.fit` with the matching default method. | Calibration: Fit |
 | `get_fit_results` | Any fit from this session, by `fit_id` (default: the latest). | Calibration results |
 | `propose_parameter_update` | New Antimony and a diff, with the given values or a fit's estimates. Writes a file only with `write: true`. | Apply fitted values |
-| `bifurcation_setup`, `bifurcation_run` | Parameters and species a run can use; equilibrium continuation in one parameter with stability and fold/Hopf/branch points. | Bifurcation |
+| `bifurcation_setup`, `bifurcation_run` | Parameters (boundary species included) and species a run can use; equilibrium continuation in one parameter (`maxStep` sets the step size) with stability and fold/Hopf/branch points. | Bifurcation |
 | `calib_fit`, `calib_import_petab`, `calib_parse_data`, `calib_script`, `calib_suggest_mapping`, `calib_suggest_parameters`, `calib_validate` | The calibration handlers by name. `calib_script` is the reproduction script. | Calibration |
 | `val_tools`, `val_run_all`, `val_ratelaws_run`, `val_structure_run`, `val_modelmri_run` | Validation: list the tools, run all, or run one (rate laws, structure, ModelMRI). Each returns a report with a `verdict` and its checks. | Validation |
 | `pathway_graph`, `pathway_edit`, `pathway_validate_edit`, `pathway_search_annotation`, `pathway_suggest_annotations` | The pathway diagram graph (species, reactions, layout), edit proposals (never applied), annotation search and suggestions. | Pathway |

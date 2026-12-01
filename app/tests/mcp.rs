@@ -134,6 +134,10 @@ fn mcp_over_stdio() {
     let folds: Vec<f64> = b["special"].as_array().unwrap().iter().filter(|s| s["kind"] == "fold").map(|s| s["p"].as_f64().unwrap().abs()).collect();
     assert_eq!(folds.len(), 2, "{}", b["special"]);
     for k in folds { assert!((k - 2.0 / (3.0 * 3f64.sqrt())).abs() < 1e-8, "{k}"); }
+    // a boundary species is a bifurcation parameter, and the run takes a step size (#19)
+    m.ok(23, "load_model", json!({"antimony": "J1: $Xo -> x; Xo + x - x^3\nXo = 0; x = 1.5\n"}));
+    assert_eq!(m.ok(24, "bifurcation_setup", json!({}))["parameters"], json!([{"id": "Xo", "value": 0.0}]));
+    assert!(m.ok(25, "bifurcation_run", json!({"parameter": "Xo", "min": -1, "max": 1, "maxStep": 0.05}))["branches"].as_array().is_some_and(|b| !b.is_empty()));
 
     assert_eq!(m.rpc(21, "initialize", json!({"protocolVersion": "2099-01-01"}))["result"]["protocolVersion"], "2025-06-18");
     drop(m.stdin);

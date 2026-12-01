@@ -557,7 +557,7 @@ fn tools(reg: &Registry) -> Vec<Tool> {
         ("val.tools", "List available model validation tools."),
         ("pathway.edit", "Propose a model edit (returns new Antimony and a diff; never applies it)."),
         ("model.info", "Ids of species, parameters and reactions in the loaded model."),
-        ("bifurcation.setup", "Parameters (with values) and species the bifurcation run can use; the model's [bifurcation] block."),
+        ("bifurcation.setup", "Parameters and boundary species (with values) and floating species the bifurcation run can use; the model's [bifurcation] block."),
         ("bifurcation.run", "Equilibrium continuation in one parameter over [min, max] from the model's steady state: branches with \
             stability and special points (fold LP, Hopf H, branch points). Contract: docs/CONTRACTS.md, Bifurcation."),
     ]);
