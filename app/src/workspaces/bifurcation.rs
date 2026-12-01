@@ -33,6 +33,8 @@ pub struct Bifurcation {
     cancelled: bool,
     error: Option<String>,
     selected: Option<usize>,
+    /// Refit the diagram on the next frame: a pan or zoom must not hide a new run's curve.
+    fit: bool,
 }
 
 fn pt(v: &Value) -> Pt {
@@ -179,7 +181,7 @@ impl Bifurcation {
     }
 
     fn run(&mut self, ctx: &AppCtx, payload: Value) {
-        (self.branches, self.special, self.raw, self.error, self.selected, self.cancelled) = (vec![], vec![], None, None, None, false);
+        (self.branches, self.special, self.raw, self.error, self.selected, self.cancelled, self.fit) = (vec![], vec![], None, None, None, false, true);
         self.ran = (self.param.clone(), self.species.clone());
         self.job = Some(ctx.spawn("bifurcation.run", payload));
     }
@@ -216,6 +218,8 @@ impl Bifurcation {
             if self.param != before { self.default_range(); }
             ui.add_enabled(!running, TextInput::new(&mut self.min).label("Min").desired_width(80.0).id_salt("bif_min"));
             ui.add_enabled(!running, TextInput::new(&mut self.max).label("Max").desired_width(80.0).id_salt("bif_max"));
+            ui.add_enabled(!running, TextInput::new(&mut self.max_step).label("Max step").hint("0.1").desired_width(80.0).id_salt("bif_ms"))
+                .on_hover_text("Largest step along the curve (arclength). Smaller gives a finer curve.");
         });
         ui.horizontal(|ui| {
             ui.add_enabled(!running, SegmentedControl::new(&mut self.dir, ["Both ways", "Up", "Down"]).id_salt("bif_dir"))
@@ -224,7 +228,9 @@ impl Bifurcation {
                 .on_hover_text("At each branch point (BP), also follow the crossing branch both ways");
         });
         ui.horizontal(|ui| {
+            let before = self.y.clone();
             ui.add(Select::strings("bif_y", &mut self.y, self.species.clone()).label("Y axis").width(130.0));
+            self.fit |= self.y != before;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
                 if running {
                     if crate::jobs::stop_clicked(&ui.add(Button::new("Stop").accent(elegance::Accent::Red))) { if let Some(j) = &self.job { j.cancel() } }
@@ -238,10 +244,7 @@ impl Bifurcation {
             });
         });
         CollapsingSection::new("bif_adv", "Advanced").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.add_enabled(!running, TextInput::new(&mut self.max_points).label("Max points per branch").hint("1000").desired_width(80.0).id_salt("bif_mp"));
-                ui.add_enabled(!running, TextInput::new(&mut self.max_step).label("Max step (arclength)").hint("0.1").desired_width(80.0).id_salt("bif_ms"));
-            });
+            ui.add_enabled(!running, TextInput::new(&mut self.max_points).label("Max points per branch").hint("1000").desired_width(80.0).id_salt("bif_mp"));
         });
     }
 
@@ -322,7 +325,8 @@ impl Bifurcation {
         let branches = &self.branches;
         let special = &self.special;
         let sy = |s: &Value| s["u"][yi].as_f64().unwrap_or(f64::NAN);
-        let resp = Plot::new("bif_plot")
+        let fit = std::mem::take(&mut self.fit);
+        let resp = Plot::new("bif_plot").id(egui::Id::new("bif_plot"))
             .legend(Legend::default().position(Corner::LeftTop))
             .x_axis_label(&self.ran.0).y_axis_label(&self.y)
             .label_formatter(|h| {
@@ -336,6 +340,7 @@ impl Bifurcation {
                     eig_text(&p.eig)))
             })
             .show(ui, |plot| {
+                if fit { plot.set_auto_bounds(true); }
                 for b in branches {
                     let mut i = 0;
                     while i + 1 < b.pts.len() {

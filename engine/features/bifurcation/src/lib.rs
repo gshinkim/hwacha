@@ -23,7 +23,7 @@ fn setup(ctx: &Ctx, _: &Value) -> Result<Value, Error> {
     let spec = RunSpec::parse(&ctx.source().unwrap_or_default());
     ctx.with_model(|rr| {
         let rules = assignment_rule_ids(rr);
-        let ids: Vec<String> = rr.global_parameter_ids().into_iter().filter(|p| !rules.contains(p) && !rr.rate_rule_ids().contains(p)).collect();
+        let ids: Vec<String> = rr.global_parameter_ids().into_iter().chain(rr.boundary_ids()).filter(|p| !rules.contains(p) && !rr.rate_rule_ids().contains(p)).collect();
         let params: Vec<Value> = ids.iter().map(|p| Ok(json!({"id": p, "value": rr.get_value(p)?}))).collect::<Result<_, String>>()?;
         Ok(json!({"parameters": params, "species": rr.floating_ids(),
             "block": {"parameter": spec.parameter, "range": spec.range.map(|(a, b)| [a, b])}}))
@@ -127,7 +127,7 @@ fn run(ctx: &Ctx, p: &Value) -> Result<Value, Error> {
         return Err(Error::value(format!("'{param}' changes by a rate rule: it is a state of the model, not a parameter.")));
     }
     rr.set_conservation_laws(true)?;
-    if !rr.global_parameter_ids().contains(&param) {
+    if !rr.global_parameter_ids().contains(&param) && !rr.boundary_ids().contains(&param) {
         return Err(Error::value(format!("The model has no parameter '{param}' (names are case-sensitive).")));
     }
     let start = rr.get_value(&param)?;

@@ -157,3 +157,16 @@ fn setup_lists_parameters_and_block() {
     assert_eq!(r["species"], json!(["x"]));
     assert_eq!(r["block"], json!({"parameter": "k", "range": [-1.0, 1.0]}));
 }
+
+/// A boundary species is a parameter to continuation: offered by setup and varied by run.
+#[test]
+fn boundary_species_as_parameter() {
+    let src = "J1: $Xo -> x; Xo + x - x^3\nXo = 0; x = 1.5\n";
+    let ctx = Ctx::for_source(src).unwrap();
+    let (_, h) = hwacha_bifurcation::handlers()[1];
+    assert_eq!(h(&ctx, &json!({})).unwrap()["parameters"], json!([{"id": "Xo", "value": 0.0}]));
+    let r = call(src, json!({"parameter": "Xo", "min": -1, "max": 1})).unwrap();
+    let folds = specials(&r, "fold");
+    assert_eq!(folds.len(), 2, "{:#}", r["special"]);
+    for f in folds { close(f["p"].as_f64().unwrap().abs(), 2.0 / (3.0 * 3f64.sqrt()), 1e-8, "fold |Xo|"); }
+}
