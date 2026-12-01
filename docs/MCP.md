@@ -58,7 +58,7 @@ The server holds one model session. Call `load_model` first. The other tools the
 | `get_model`, `inspect_model` | Current source with its ids and values. `inspect_model` also returns compartments and the stoichiometry matrix. |
 | `simulate` | Time course with `start`, `end`, `points`, `selections`, `values` and `reset`. `stochastic: true` runs Gillespie with `replicates` and `seed`; more than one replicate returns mean and mean ± sd columns. More than 2000 rows are downsampled to 2000 evenly spaced rows, and `note` says so. |
 | `steady_state`, `mca` | Steady state, eigenvalues, Jacobian, and scaled control coefficients and elasticities. |
-| `parameter_scan` | Vary one id over `values`, or over `start`/`stop`/`steps` (`log` is optional). Runs in steady-state or time-course mode. It reports progress and can be cancelled; a cancelled scan returns the points done. |
+| `parameter_scan` | Vary one id over `values`, or over `start`/`stop`/`steps` (`log` is optional). Runs in steady-state or time-course mode. It reports progress and can be cancelled; a cancelled scan returns the points done. A scan whose result would pass the 4 MB reply limit stops there and returns the points done with `truncated: true` and a note. |
 | `import_dataset` | Parse a CSV/TSV/JSON file under the root (or `text`). Adds suggested column mappings. |
 | `validate_calibration_problem` | Errors and warnings for a calibration problem. |
 | `run_local_fit`, `run_multistart_fit`, `run_global_fit`, `run_hybrid_fit` | `calib.fit` with the matching default method. |

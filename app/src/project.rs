@@ -66,6 +66,8 @@ impl Store {
         Store { root }
     }
     fn dir(&self) -> PathBuf { self.root.join("projects") }
+    /// Where saved assistant chats live.
+    pub fn chats_dir(&self) -> PathBuf { self.root.join("chats") }
     fn path(&self, id: &str) -> PathBuf { self.dir().join(format!("{id}.json")) }
 
     pub fn settings(&self) -> Settings {
@@ -106,7 +108,7 @@ impl Store {
     }
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::create_dir_all(path.parent().unwrap())?;
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, bytes)?;

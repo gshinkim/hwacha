@@ -66,6 +66,8 @@ fn fit(light: bool) {
     h.run_steps(3);
     h.get_by_label("Quick").click();
     h.run_steps(3);
+    // the Run step re-validates on a worker thread: snapshot its result, not the spinner
+    steps_until(&mut h, "validation", |h| h.query_by_label_contains("Checking the problem").is_none());
     h.snapshot_options(&format!("calibration_run_{t}"), &SnapshotOptions::new().max_failed_pixels(400));
     // Run fit stays disabled until the engine has validated the problem: click until it starts
     for _ in 0..1000 {

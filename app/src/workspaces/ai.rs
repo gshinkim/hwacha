@@ -1,13 +1,14 @@
-//! Assistant tab: chat with the `ai.*` engine handlers (crate `hwacha-ai`, docs/SPEC.md section 15).
+//! Assistant: chat with the `ai.*` engine handlers (crate `hwacha-ai`, docs/SPEC.md section 15).
 //!
-//! Layout: conversation on the left (messages, then the composer pinned at the bottom), a settings
-//! rail on the right (provider, keys, context, Skill router, Max Effort, Skills). Replies stream in as
+//! Layout: no tab. A pill composer floats at the bottom of the window ([`Assistant::bar`]), so the plot
+//! stays in view. The conversation, and the options behind "+", float in one card above the pill and
+//! fold away with the chevron. Replies stream in as
 //! `ai.chat` progress frames. A proposed model is a card with a line diff against the current model;
 //! "Apply to model" goes through [`AppCtx::propose_model`], so nothing ever applies itself.
 //! API keys live only in this struct (memory), as in the React app; they are never written anywhere.
-use super::{AppCtx, Job, Workspace};
+use super::{AppCtx, Job};
 use elegance::{glyphs, Accent, BadgeTone, Badge, Button, Callout, CalloutTone, Card, Checkbox,
-               CollapsingSection, ProgressBar, Select, Spinner, Switch, TextArea, TextInput};
+               CollapsingSection, ProgressBar, Select, Spinner, Switch, TextInput};
 use hwacha_engine::serde_json::{json, Value};
 
 pub struct Assistant {
@@ -39,6 +40,30 @@ pub struct Assistant {
     chat: Option<Job>,
     session: Option<(String, String, Vec<String>)>,
     conversation: String,
+    /// The card above the pill: options (provider, keys, settings) or the conversation.
+    options_open: bool,
+    transcript_open: bool,
+    /// Markdown layout cache for the replies.
+    md: egui_commonmark::CommonMarkCache,
+    /// Saved chats, one JSON file each (`<data dir>/chats/<conversation id>.json`); None = not saved.
+    pub(crate) chats_dir: Option<std::path::PathBuf>,
+    /// Past chats for the list (id, title, updated), newest first; None = read the folder again.
+    past: Option<Vec<(String, String, u64)>>,
+    /// The chat whose delete button was pressed once; a second press deletes it.
+    arm_delete: Option<String>,
+}
+
+/// A chat on disk: what the conversation shows, and what the AI reads again when the chat is reopened.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct SavedChat { id: String, title: String, updated: u64, messages: Vec<SavedMsg> }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedMsg {
+    user: bool,
+    text: String,
+    #[serde(default)] proposals: Vec<(String, Option<String>)>,
+    #[serde(default)] error: Option<String>,
+    #[serde(default)] stopped: bool,
 }
 
 impl Default for Assistant {
@@ -50,6 +75,7 @@ impl Default for Assistant {
             max_effort: false, runtime: None, runtime_job: None, test: None, test_job: None, install_job: None,
             install_progress: (0, 0), install_error: None, consented: vec![], asking_consent: false, messages: vec![],
             input: String::new(), chat: None, session: None, conversation: new_conversation_id(),
+            options_open: false, transcript_open: true, md: Default::default(), chats_dir: None, past: None, arm_delete: None,
         }
     }
 }
@@ -85,29 +111,6 @@ fn new_conversation_id() -> String {
 fn call(ctx: &AppCtx, name: &'static str, payload: Value) -> Job {
     let reg = ctx.runner.registry.clone();
     ctx.runner.spawn(move |c| reg.call(name, c, &payload))
-}
-
-impl Workspace for Assistant {
-    fn name(&self) -> &'static str { "assistant" }
-    fn tab_label(&self) -> &str { "Assistant" }
-
-    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
-        self.poll(ctx);
-        let p = ctx.theme().palette.clone();
-        let max_head = ui.available_height() * 0.5;
-        egui::Panel::top("ai_head").resizable(false).frame(egui::Frame::NONE.fill(p.card).inner_margin(egui::Margin::symmetric(16, 12)))
-            .show(ui, |ui| self.settings(ui, ctx, max_head));
-        egui::Panel::bottom("ai_composer").resizable(false).frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(16, 12)))
-            .show(ui, |ui| self.composer(ui, ctx));
-        egui::CentralPanel::no_frame().show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
-                egui::Frame::NONE.inner_margin(egui::Margin::symmetric(16, 14)).show(ui, |ui| {
-                    ui.set_max_width(ui.available_width().min(760.0)); // readable measure
-                    self.conversation(ui, ctx);
-                });
-            });
-        });
-    }
 }
 
 impl Assistant {
@@ -172,6 +175,7 @@ impl Assistant {
             }
             Err(e) => msg.error = Some(e),
         }
+        self.save();
     }
 
     // ---------------------------------------------------------------- providers
@@ -224,8 +228,10 @@ impl Assistant {
         if text.is_empty() || self.chat.is_some() || self.blocked().is_some() { return; }
         if !self.consented.contains(&self.provider) { self.asking_consent = true; return; }
         self.asking_consent = false;
+        (self.options_open, self.transcript_open) = (false, true);
         self.input.clear();
         self.messages.push(Msg { user: true, text, ..Msg::default() });
+        self.save();
         let history: Vec<Value> = self.messages.iter().filter(|m| !m.text.is_empty())
             .map(|m| json!({"role": if m.user { "user" } else { "assistant" }, "content": m.text})).collect();
         let mut payload = json!({
@@ -255,6 +261,117 @@ impl Assistant {
         self.conversation = new_conversation_id();
     }
 
+    // ---------------------------------------------------------------- saved chats
+
+    /// Write the current chat (after each message and each reply). A chat with no messages is not saved.
+    fn save(&mut self) {
+        let Some(dir) = &self.chats_dir else { return };
+        let Some(first) = self.messages.iter().find(|m| m.user) else { return };
+        let line = first.text.lines().next().unwrap_or("").trim();
+        let title = if line.chars().count() > 60 { format!("{}...", line.chars().take(57).collect::<String>()) } else { line.to_string() };
+        let chat = SavedChat {
+            id: self.conversation.clone(), title, updated: crate::project::now(),
+            messages: self.messages.iter().filter(|m| m.user || !m.text.is_empty() || m.error.is_some()).map(|m| SavedMsg {
+                user: m.user, text: m.text.clone(), error: m.error.clone(), stopped: m.stopped,
+                proposals: m.proposals.iter().map(|c| (c.text.clone(), c.source.clone())).collect(),
+            }).collect(),
+        };
+        let ok = std::fs::create_dir_all(dir).is_ok() && serde_json::to_vec(&chat).ok()
+            .is_some_and(|b| crate::project::write_atomic(&dir.join(format!("{}.json", chat.id)), &b).is_ok());
+        if ok { self.past = None; }
+    }
+
+    fn past_chats(&mut self) -> &[(String, String, u64)] {
+        if self.past.is_none() {
+            let mut list: Vec<(String, String, u64)> = self.chats_dir.as_ref().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten()
+                .filter_map(|e| std::fs::read(e.ok()?.path()).ok())
+                .filter_map(|b| serde_json::from_slice::<SavedChat>(&b).ok())
+                .map(|c| (c.id, c.title, c.updated)).collect();
+            list.sort_by(|a, b| b.2.cmp(&a.2));
+            self.past = Some(list);
+        }
+        self.past.as_deref().unwrap_or_default()
+    }
+
+    /// Show a saved chat. Its whole history goes to the AI with the next message (no CLI session is resumed).
+    fn open_chat(&mut self, id: &str) -> Result<(), String> {
+        let dir = self.chats_dir.as_ref().ok_or("Chats are not saved in this window.")?;
+        let b = std::fs::read(dir.join(format!("{id}.json"))).map_err(|e| e.to_string())?;
+        let chat: SavedChat = serde_json::from_slice(&b).map_err(|e| e.to_string())?;
+        self.reset();
+        self.conversation = chat.id;
+        self.messages = chat.messages.into_iter().map(|m| Msg {
+            user: m.user, text: m.text, error: m.error, stopped: m.stopped,
+            proposals: m.proposals.into_iter().map(|(text, source)| ProposalCard { text, source, show_diff: false, state: None, diff: None }).collect(),
+            ..Msg::default()
+        }).collect();
+        (self.options_open, self.transcript_open) = (false, true);
+        Ok(())
+    }
+
+    /// The chat list in the options card: New chat, then past chats, newest first.
+    fn chats_list(&mut self, ui: &mut egui::Ui, ctx: &AppCtx, p: &elegance::Palette) {
+        let current = self.conversation.clone();
+        let (mut open, mut delete) = (None, None);
+        let list = self.past_chats().to_vec();
+        if list.is_empty() {
+            ui.label(egui::RichText::new("Past chats appear here.").color(p.text_muted));
+            return;
+        }
+        ui.label(egui::RichText::new("Past chats").small().color(p.text_faint));
+        ui.add_space(2.0);
+        egui::ScrollArea::vertical().id_salt("ai_chats").max_height(176.0).auto_shrink([false, true]).show(ui, |ui| {
+            for (id, title, updated) in &list {
+                let (rect, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title.as_str()));
+                let here = *id == current;
+                if here || r.hovered() || r.has_focus() {
+                    ui.painter().rect_filled(rect, 8, if here { p.input_bg } else { p.input_bg.gamma_multiply(0.6) });
+                }
+                if r.has_focus() { ui.painter().rect_stroke(rect, 8, egui::Stroke::new(1.5, p.blue), egui::StrokeKind::Inside); }
+                // delete: one press arms it (the button turns red), a second press removes the file
+                let armed = self.arm_delete.as_deref() == Some(id.as_str());
+                let bin = egui::Rect::from_center_size(egui::pos2(rect.right() - 20.0, rect.center().y), egui::vec2(38.0, 32.0));
+                let del = ui.scope_builder(egui::UiBuilder::new().max_rect(bin), |ui| {
+                    let name = if armed { format!("Confirm delete chat {title}") } else { format!("Delete chat {title}") };
+                    icon_button(ui, glyphs::TRASH, &name, if armed { p.danger } else { p.text_faint }, true)
+                }).inner;
+                if del.clicked() {
+                    if armed { delete = Some(id.clone()); } else { self.arm_delete = Some(id.clone()); }
+                }
+                if armed {
+                    ui.painter().text(egui::pos2(bin.left() - 4.0, rect.center().y), egui::Align2::RIGHT_CENTER,
+                        "Delete? Press again", egui::FontId::proportional(12.0), p.danger);
+                }
+                let rect = rect.with_max_x(bin.left() - if armed { 120.0 } else { 0.0 });
+                let time = crate::app::ago(*updated);
+                let tg = ui.painter().layout_no_wrap(time, egui::FontId::proportional(12.0), p.text_faint);
+                ui.painter().galley(egui::pos2(rect.right() - 10.0 - tg.size().x, rect.center().y - tg.size().y / 2.0), tg.clone(), p.text_faint);
+                let max_w = rect.width() - tg.size().x - 34.0;
+                let job = egui::text::LayoutJob { wrap: egui::text::TextWrapping::truncate_at_width(max_w), ..egui::text::LayoutJob::simple_singleline(
+                    title.clone(), egui::FontId::proportional(14.0), if here { p.text } else { p.text_muted }) };
+                let g = ui.painter().layout_job(job);
+                ui.painter().galley(egui::pos2(rect.left() + 10.0, rect.center().y - g.size().y / 2.0), g, p.text);
+                if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !here { open = Some(id.clone()); }
+            }
+        });
+        if let Some(id) = open {
+            if let Err(e) = self.open_chat(&id) { ctx.error(format!("The chat could not be opened: {e}")); }
+        }
+        if let Some(id) = delete {
+            self.arm_delete = None;
+            let path = self.chats_dir.as_ref().map(|d| d.join(format!("{id}.json")));
+            match path.map(std::fs::remove_file) {
+                Some(Ok(())) => {
+                    if id == current { self.reset(); }
+                    self.past = None;
+                }
+                Some(Err(e)) => ctx.error(format!("The chat could not be deleted: {e}")),
+                None => {}
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- conversation
 
     fn conversation(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
@@ -281,7 +398,7 @@ impl Assistant {
             }
             ui.label(egui::RichText::new("Assistant").small().color(p.text_faint));
             if let Some(s) = &m.skills { skills_line(ui, s, &p); }
-            rich_text(ui, &m.text, &p);
+            ui.push_id(i, |ui| rich_text(ui, &m.text, &p, &mut self.md));
             if let (Some(ph), Some(secs), true) = (&m.phase, running, i + 1 == n) {
                 ui.horizontal(|ui| {
                     ui.add(Spinner::new().size(14.0));
@@ -299,46 +416,142 @@ impl Assistant {
         }
     }
 
-    fn composer(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
+    // ---------------------------------------------------------------- floating composer
+
+    /// The pill composer, centred in `ui` (a strip above the status bar). Returns the pill's rect.
+    pub fn bar(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) -> egui::Rect {
+        self.poll(ctx);
         let p = ctx.theme().palette.clone();
-        if self.asking_consent {
-            let name = self.provider_name();
-            let body = if self.include_model {
-                format!("Your message, the earlier messages and the current model text will be sent to {name}.")
-            } else {
-                format!("Your message and the earlier messages will be sent to {name}.")
-            };
-            let mut allow = false;
-            Callout::new(CalloutTone::Warning).title("Send to this provider?").body(body).multiline().tinted().show(ui, |ui| {
-                if ui.add(Button::new("Allow for this session").accent(Accent::Blue)).clicked() { allow = true; }
-                if ui.add(Button::new("Cancel").outline()).clicked() { self.asking_consent = false; }
-            });
-            if allow { self.consented.push(self.provider.clone()); self.send(ctx); }
-            ui.add_space(8.0);
-        }
+        let full = ui.available_rect_before_wrap();
+        let w = (full.width() - 32.0).clamp(280.0, MEASURE);
+        let lane = egui::Rect::from_min_size(egui::pos2(full.center().x - w / 2.0, full.top()), egui::vec2(w, full.height()));
+        let pill = ui.scope_builder(egui::UiBuilder::new().max_rect(lane), |ui| self.pill(ui, ctx, &p)).inner;
+        ui.advance_cursor_after_rect(pill);
+        pill
+    }
+
+    /// The card above `pill`, floating over `over` (the docked tabs): options, consent, or the
+    /// conversation. Folded away, the plot behind it is fully visible.
+    pub fn card_over(&mut self, egui: &egui::Context, ctx: &mut AppCtx, pill: egui::Rect, over: egui::Rect) {
+        let open = self.options_open || self.asking_consent || (self.transcript_open && !self.messages.is_empty());
+        if !open { return; }
+        let p = ctx.theme().palette.clone();
+        let bottom = pill.top() - 10.0;
+        let height = (bottom - over.top() - 8.0).min(over.height() * if self.options_open { 0.85 } else { 0.55 }).max(120.0);
+        let rect = egui::Rect::from_min_max(egui::pos2(pill.left(), bottom - height), egui::pos2(pill.right(), bottom));
+        self.card(egui, ctx, &p, rect);
+    }
+
+    fn pill(&mut self, ui: &mut egui::Ui, ctx: &AppCtx, p: &elegance::Palette) -> egui::Rect {
         let blocked = self.blocked();
-        if let Some(b) = &blocked {
-            ui.label(egui::RichText::new(b).color(p.text_muted));
-            ui.add_space(4.0);
+        let id = egui::Id::unique("ai_input");
+        // Enter sends, Shift+Enter starts a new line (consumed before the text box sees it)
+        let send_key = ui.memory(|m| m.has_focus(id)) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        // a steady hint; why sending is blocked shows on Send's tooltip and in the options card
+        let hint = if self.chat.is_some() { "Working on it..." } else { "Ask about the model or request a change" };
+        let resp = egui::Frame::NONE.fill(p.card).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(PILL_R)
+            .inner_margin(egui::Margin { left: 24, right: 10, top: 9, bottom: 9 })
+            .shadow(egui::Shadow { offset: [0, 8], blur: 28, spread: 0, color: egui::Color32::from_black_alpha(70) })
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let chevron = !self.messages.is_empty() && !self.options_open;
+                let buttons = if chevron { 3.0 } else { 2.0 };
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    let text_w = ui.available_width() - buttons * 40.0 - 8.0;
+                    ui.vertical(|ui| {
+                        ui.set_width(text_w);
+                        ui.add_space(6.0);
+                        egui::ScrollArea::vertical().max_height(140.0).id_salt("ai_input_scroll").show(ui, |ui| {
+                            ui.add(egui::TextEdit::multiline(&mut self.input).id(id).frame(egui::Frame::NONE)
+                                .hint_text(egui::RichText::new(hint).color(p.text_faint)).desired_rows(1)
+                                .desired_width(text_w).margin(egui::Margin::symmetric(0, 6))
+                                .font(egui::TextStyle::Body).text_color(p.text))
+                                .accessible_name("Message to the assistant");
+                        });
+                    });
+                    ui.add_space(8.0);
+                    if chevron {
+                        let (g, name) = if self.transcript_open { (glyphs::CHEVRON_DOWN, "Hide conversation") } else { (glyphs::CHEVRON_RIGHT, "Show conversation") };
+                        if icon_button(ui, g, name, p.text_muted, true).clicked() { self.transcript_open = !self.transcript_open; }
+                    }
+                    let opt = icon_button(ui, if self.options_open { glyphs::X } else { glyphs::PLUS }, "Assistant options", p.text_muted, true);
+                    if opt.clicked() { self.options_open = !self.options_open; }
+                    if let Some(job) = &self.chat {
+                        if icon_button(ui, glyphs::STOP, "Stop", p.danger, true).clicked() { job.cancel(); }
+                    } else {
+                        let ready = blocked.is_none() && !self.input.trim().is_empty();
+                        let r = icon_button(ui, glyphs::ARROW_UP, "Send", p.text, ready);
+                        let r = match &blocked { Some(b) => r.on_hover_text(b), None => r };
+                        if r.clicked() { self.send(ctx); }
+                    }
+                });
+            }).response;
+        if send_key {
+            if blocked.is_some() && !self.input.trim().is_empty() { self.options_open = true; } else { self.send(ctx); }
         }
-        let send_keys = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
-        ui.add(TextArea::new(&mut self.input).hint("Ask about the model or request a change (Cmd/Ctrl+Enter sends)")
-            .rows(3).desired_width(ui.available_width()).id_salt("ai_input")).accessible_name("Message to the assistant");
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.add(Checkbox::new(&mut self.include_model, "Include current model"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(job) = &self.chat {
-                    if crate::jobs::stop_clicked(&ui.add(Button::icon_text(glyphs::STOP, "Stop").outline().accent(Accent::Red))) { job.cancel(); }
-                } else {
-                    let ready = blocked.is_none() && !self.input.trim().is_empty();
-                    let r = ui.add(Button::icon_text(glyphs::ARROW_UP, "Send").accent(Accent::Blue).enabled(ready));
-                    if r.clicked() { self.send(ctx); }
-                }
-                if !self.messages.is_empty() && ui.add(Button::new("New chat").outline()).clicked() { self.reset(); }
-            });
+        resp.rect
+    }
+
+    /// The card above the pill: options, the send-consent question, or the conversation.
+    fn card(&mut self, egui: &egui::Context, ctx: &mut AppCtx, p: &elegance::Palette, rect: egui::Rect) {
+        egui::Area::new(egui::Id::unique("ai_card")).order(egui::Order::Middle).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(rect.left_bottom()).show(egui, |ui| {
+            egui::Frame::NONE.fill(p.card).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(CARD_R)
+                .shadow(egui::Shadow { offset: [0, 10], blur: 32, spread: 0, color: egui::Color32::from_black_alpha(80) })
+                .inner_margin(egui::Margin::symmetric(18, 14))
+                .show(ui, |ui| {
+                    ui.set_width(rect.width() - 36.0);
+                    ui.set_max_height(rect.height() - 28.0);
+                    if self.options_open {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Assistant").strong().color(p.text));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let r = ui.add(Button::icon_text(glyphs::PLUS, "New chat").outline().enabled(!self.messages.is_empty())
+                                    .disabled_reason(self.messages.is_empty().then_some("This chat is still empty")));
+                                if r.clicked() {
+                                    self.reset();
+                                    self.options_open = false;
+                                }
+                            });
+                        });
+                        if let Some(b) = self.blocked() {
+                            ui.add_space(4.0);
+                            ui.label(egui::RichText::new(b).color(p.text_muted));
+                        }
+                        ui.add_space(8.0);
+                        self.chats_list(ui, ctx, p);
+                        ui.add_space(10.0);
+                        ui.separator();
+                        ui.add_space(6.0);
+                        ui.add(Checkbox::new(&mut self.include_model, "Include current model"));
+                        ui.add_space(8.0);
+                        let h = ui.available_height();
+                        egui::ScrollArea::vertical().id_salt("ai_options").auto_shrink([false, true]).max_height(h)
+                            .show(ui, |ui| self.settings(ui, ctx, h * 0.6));
+                        return;
+                    }
+                    if self.asking_consent { self.consent(ui, ctx); }
+                    if self.messages.is_empty() { return; }
+                    egui::ScrollArea::vertical().id_salt("ai_transcript").auto_shrink([false, true]).stick_to_bottom(true)
+                        .show(ui, |ui| self.conversation(ui, ctx));
+                });
         });
-        if send_keys { self.send(ctx); }
+    }
+
+    fn consent(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
+        let name = self.provider_name();
+        let body = if self.include_model {
+            format!("Your message, the earlier messages and the current model text will be sent to {name}.")
+        } else {
+            format!("Your message and the earlier messages will be sent to {name}.")
+        };
+        let mut allow = false;
+        Callout::new(CalloutTone::Warning).title("Send to this provider?").body(body).multiline().tinted().show(ui, |ui| {
+            if ui.add(Button::new("Allow for this session").accent(Accent::Blue)).clicked() { allow = true; }
+            if ui.add(Button::new("Cancel").outline()).clicked() { self.asking_consent = false; }
+        });
+        if allow { self.consented.push(self.provider.clone()); self.send(ctx); }
+        ui.add_space(8.0);
     }
 
     // ---------------------------------------------------------------- settings
@@ -488,6 +701,26 @@ impl Assistant {
     }
 }
 
+/// Composer width cap: a readable line, like the old conversation column.
+const MEASURE: f32 = 760.0;
+const PILL_R: u8 = 28;
+const CARD_R: u8 = 18;
+
+/// A bare glyph button (the pill's +, chevron, send and stop): a soft circle on hover, faint when disabled.
+fn icon_button(ui: &mut egui::Ui, glyph: char, name: &str, color: egui::Color32, enabled: bool) -> egui::Response {
+    let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(38.0, 38.0), sense);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
+    let p = elegance::Theme::current(ui.ctx()).palette;
+    if enabled && (resp.hovered() || resp.has_focus()) {
+        ui.painter().circle_filled(rect.center(), 18.0, p.input_bg);
+    }
+    if resp.has_focus() { ui.painter().circle_stroke(rect.center(), 18.0, egui::Stroke::new(1.5, p.blue)); }
+    let c = if enabled { color } else { p.text_faint.gamma_multiply(0.7) };
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, glyph, egui::FontId::proportional(21.0), c);
+    if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name) } else { resp }
+}
+
 fn skills_line(ui: &mut egui::Ui, s: &Value, p: &elegance::Palette) {
     let pairs = |k: &str| s[k].as_array().into_iter().flatten()
         .map(|a| format!("{} {:.2}", a[0].as_str().unwrap_or(""), a[1].as_f64().unwrap_or(0.0))).collect::<Vec<_>>();
@@ -502,12 +735,21 @@ fn skills_line(ui: &mut egui::Ui, s: &Value, p: &elegance::Palette) {
     ui.label(egui::RichText::new(text).small().color(p.text_muted));
 }
 
-/// Plain text with fenced code blocks in monospace. Antimony blocks are shown once, as proposal cards.
-fn rich_text(ui: &mut egui::Ui, text: &str, p: &elegance::Palette) {
+/// Markdown (headings, lists, emphasis, tables, links, inline code), with fenced code blocks in a
+/// copyable box. Antimony blocks are shown once, as proposal cards.
+fn rich_text(ui: &mut egui::Ui, text: &str, p: &elegance::Palette, md: &mut egui_commonmark::CommonMarkCache) {
     for (k, part) in text.split("```").enumerate() {
         if k % 2 == 0 {
             let t = part.trim_matches('\n');
-            if !t.is_empty() { ui.label(egui::RichText::new(t).color(p.text)); }
+            if !t.is_empty() {
+                ui.push_id(k, |ui| {
+                    // headings and **bold** use egui's strong colour, dimmer than body text in these themes:
+                    // lift it past the body colour so emphasis reads as emphasis (the fonts have no bold face)
+                    let toward = if p.bg.intensity() < 0.5 { egui::Color32::WHITE } else { egui::Color32::BLACK };
+                    ui.visuals_mut().widgets.active.fg_stroke.color = p.text.lerp_to_gamma(toward, 0.7);
+                    egui_commonmark::CommonMarkViewer::new().show(ui, md, t)
+                });
+            }
             continue;
         }
         let (lang, code) = part.split_once('\n').unwrap_or(("", part));

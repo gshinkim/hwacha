@@ -1,4 +1,4 @@
-//! The Assistant tab end to end: the real window and engine, a fake Anthropic endpoint on 127.0.0.1
+//! The Assistant (floating composer, saved chats) end to end: the real window and engine, a fake Anthropic endpoint on 127.0.0.1
 //! (no network, no real key). Snapshots: `UPDATE_SNAPSHOTS=true cargo test --test ai`.
 use egui_kittest::kittest::Queryable as _;
 use egui_kittest::{Harness, SnapshotOptions};
@@ -8,23 +8,26 @@ use std::time::{Duration, Instant};
 
 const ANT: &str = "model decay\n  J1: S1 -> S2; k1*S1\n  S1 = 10; S2 = 0\n  k1 = 0.1\nend\n";
 
-/// Streams a reply with an Antimony proposal as server-sent events, in several chunks.
-fn fake_anthropic() -> String {
+/// Streams a reply with an Antimony proposal as server-sent events, in several chunks, to every
+/// request; each request body goes to the returned channel.
+fn fake_anthropic() -> (String, std::sync::mpsc::Receiver<String>) {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
-    std::thread::spawn(move || {
-        let (mut s, _) = l.accept().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || for s in l.incoming() {
+        let mut s = s.unwrap();
         let (mut buf, mut got) = (vec![0u8; 1 << 20], 0);
         loop {
             got += s.read(&mut buf[got..]).unwrap();
             let t = String::from_utf8_lossy(&buf[..got]);
             if let Some(h) = t.find("\r\n\r\n") {
                 let len: usize = t[..h].lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap())).unwrap_or(0);
-                if got >= h + 4 + len { break; }
+                if got >= h + 4 + len { let _ = tx.send(t[h + 4..].to_string()); break; }
             }
         }
         write!(s, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n").unwrap();
-        for r in ["Raising k1 doubles the first-order rate of J1, so S1 decays ", "twice as fast and S2 fills sooner.\n\n",
+        // Markdown, streamed in pieces that split mid-list: the reply must render it, not show the marks
+        for r in ["### Effect\n\nRaising **k1** doubles the first-order rate of `J1`, so:\n\n- S1 decays ", "twice as fast\n- S2 fills *sooner*\n\n",
                   "```antimony\nmodel decay\n  J1: S1 -> S2; k1*S1\n  S1 = 10; S2 = 0\n  k1 = 0.2\nend\n```\n\n",
                   "Changed: k1 from 0.1 to 0.2. I have not simulated this; run the time course to see it.\n\n",
                   "```text\nhalf-life = ln(2) / k1\n```"] {
@@ -34,7 +37,7 @@ fn fake_anthropic() -> String {
             std::thread::sleep(Duration::from_millis(20));
         }
     });
-    url
+    (url, rx)
 }
 
 fn wait(h: &mut Harness<'_, HwachaApp>, what: &str, done: impl Fn(&Harness<'_, HwachaApp>) -> bool) {
@@ -60,10 +63,9 @@ fn chat(light: bool, name: &str) {
     h.run_steps(4);
     h.state_mut().set_editor_text(ANT);
     h.run_steps(4);
-    // View lists every workspace; its tab may sit in the tab strip's overflow menu at this window width
-    h.get_by_label("View").click();
+    // no tab: the floating pill's "+" opens the assistant's options above it
+    h.get_by_label("Assistant options").click();
     h.run_steps(2);
-    h.query_all_by_label("Assistant").last().unwrap().click();
     wait(&mut h, "providers", |h| h.query_all_by_label_contains("Detecting").next().is_none()
         && h.query_all_by_label("AI provider").next().is_some());
     h.query_all_by_label("AI provider").last().unwrap().click();
@@ -72,17 +74,19 @@ fn chat(light: bool, name: &str) {
     h.run_steps(3);
     h.get_by_label("Anthropic API key").click();
     h.get_by_label("Anthropic API key").type_text("test-key-not-real");
+    h.run_steps(3); // the "Enter an API key" line goes away and the card settles
     h.get_by_label("Assistant settings").click();
     h.run_steps(3);
     h.run_steps(10); // the section animates open
     h.query_all_by_label("Base URL (optional)").last().unwrap().focus();
     h.run_steps(2);
-    h.query_all_by_label("Base URL (optional)").last().unwrap().type_text(&fake_anthropic());
+    let (fake, requests) = fake_anthropic();
+    h.query_all_by_label("Base URL (optional)").last().unwrap().type_text(&fake);
     h.run_steps(2);
     // Never let this test reach the real API.
     let url = h.query_all_by_label("Base URL (optional)").last().unwrap().value().unwrap_or_default();
     assert!(url.starts_with("http://127.0.0.1:"), "base URL not set: {url:?}");
-    h.get_by_label("Assistant settings").click(); // close again, the snapshot shows the conversation
+    h.get_by_label("Assistant options").click(); // fold the options, the snapshot shows the conversation over the plot
     h.run_steps(3);
     // the Model editor is on screen too: pick the composer by name
     h.get_by_label("Message to the assistant").click();
@@ -92,16 +96,61 @@ fn chat(light: bool, name: &str) {
     h.run_steps(2);
     h.get_by_label("Allow for this session").click_accesskit();
     wait(&mut h, "the reply", |h| h.query_by_label("Show diff").is_some());
+    // the reply is rendered Markdown: no raw marks on screen
+    for mark in ["###", "**", "- S1", "`J1`"] { assert!(h.query_by_label_contains(mark).is_none(), "raw Markdown {mark:?} shown"); }
     h.get_by_label("Show diff").click();
     h.run_steps(6);
     assert!(h.query_by_label_contains("k1 from 0.1 to 0.2").is_some());
     h.remove_cursor(); // a hovered transcript shows its scroll thumb
     h.run_steps(30); // and the thumb fades out over frames
     h.snapshot_options(name, &SnapshotOptions::new().max_failed_pixels(400));
+    let first = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(first.contains("Raise k1 to 0.2"), "first request: {first}");
+
+    // Chats: New chat starts empty; the past chat reopens with its messages, and the AI reads them again.
+    h.get_by_label("Assistant options").click();
+    h.run_steps(3);
+    h.get_by_label("New chat").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Show diff").is_none() && h.query_by_label("Hide diff").is_none(), "New chat kept the old messages");
+    h.get_by_label("Assistant options").click();
+    h.run_steps(3);
+    h.get_by_label("Raise k1 to 0.2 and explain the effect").click(); // the past chat, titled by its first message
+    h.run_steps(4);
+    assert!(h.query_by_label("Show diff").is_some(), "the reopened chat lost its reply");
+    h.get_by_label("Message to the assistant").click();
+    h.get_by_label("Message to the assistant").type_text("And with k1 = 0.3?");
+    h.run_steps(2);
+    h.get_by_label("Send").click();
+    let t0 = Instant::now();
+    let next = loop {
+        h.step();
+        if let Ok(b) = requests.try_recv() { break b; }
+        assert!(t0.elapsed() < Duration::from_secs(30), "the second message was not sent");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    for earlier in ["Raise k1 to 0.2 and explain the effect", "Raising **k1** doubles", "And with k1 = 0.3?"] {
+        assert!(next.contains(earlier), "the AI did not get {earlier:?}: {next}");
+    }
+    wait(&mut h, "the second reply", |h| h.query_all_by_label("Show diff").count() >= 2);
+
     // Apply goes through the shell's proposal review; nothing changes before that.
-    h.get_by_label("Apply to model").click();
+    h.query_all_by_label("Apply to model").last().unwrap().click();
     h.run_steps(4);
     assert_eq!(h.state().editor_text(), ANT);
+    h.query_all_by_label("Discard").last().unwrap().click_accesskit(); // the shell's proposal review (drawn last)
+    h.run_steps(3);
+
+    // Delete takes two presses; the open chat goes with its file.
+    h.get_by_label("Assistant options").click();
+    h.run_steps(3);
+    let title = "Raise k1 to 0.2 and explain the effect";
+    h.get_by_label(&format!("Delete chat {title}")).click();
+    h.run_steps(3);
+    assert!(h.query_by_label(title).is_some(), "one press deleted the chat");
+    h.get_by_label(&format!("Confirm delete chat {title}")).click();
+    h.run_steps(3);
+    assert!(h.query_by_label(title).is_none() && h.query_by_label("Past chats appear here.").is_some(), "the chat is still listed");
 }
 
 #[test]

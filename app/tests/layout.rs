@@ -112,7 +112,10 @@ fn screens(light: bool) {
         open(&mut h, "Pathway");
         h.run_steps(10);
         check(&mut h, &format!("ws_pathway_{s}"), Some("Pathway"));
-        open(&mut h, "Assistant");
+        h.query_all_by_label("Plotting").last().unwrap().click();
+        h.run_steps(4); // the task panel returns and the pill moves with it
+        h.get_by_label("Assistant options").click();
+        h.run_steps(2);
         until(&mut h, "providers", |h| h.query_all_by_label_contains("Detecting").next().is_none() && h.query_all_by_label("AI provider").next().is_some());
         h.query_all_by_label("AI provider").last().unwrap().click();
         h.run_steps(3);
@@ -120,7 +123,9 @@ fn screens(light: bool) {
         h.run_steps(3);
         h.get_by_label("Assistant settings").click();
         h.run_steps(12);
-        check(&mut h, &format!("ws_assistant_{s}"), Some("Assistant"));
+        check(&mut h, &format!("ws_assistant_{s}"), None);
+        h.get_by_label("Assistant options").click();
+        h.run_steps(4);
         h.query_all_by_label("Model").find(|n| (40.0..100.0).contains(&n.rect().min.y)).unwrap().click();
         h.state_mut().propose("Raise k to 0.2", "J1: S -> P; Km*S/(Vmax + S)\nJ2: P -> ; k*P\nS = 10; P = 0; Vmax = 2; Km = 0.5; k = 0.2; kunused = 1\n");
         h.run_steps(6);

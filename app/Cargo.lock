@@ -3088,12 +3088,13 @@ checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
 name = "hwacha"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "directories",
  "eframe",
  "egui",
  "egui-elegance",
+ "egui_commonmark",
  "egui_kittest",
  "egui_plot",
  "hwacha-ai",

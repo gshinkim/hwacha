@@ -106,15 +106,21 @@ fn mcp_over_stdio() {
     m.ok(16, "propose_parameter_update", json!({"parameters": {"k1": 0.75}, "write": true}));
     assert!(root.join("model_proposed.ant").exists());
 
-    // cancel: a long time-course scan stops early and returns the points done
-    m.send(json!({"jsonrpc": "2.0", "id": 17, "method": "tools/call", "params": {"name": "parameter_scan",
-        "arguments": {"parameter": "k2", "start": 0.1, "stop": 1, "steps": 1000, "mode": "time_course", "points": 20000, "end": 1000}}}));
-    std::thread::sleep(Duration::from_millis(300));
-    m.send(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 17}}));
+    // cancel: a long time-course scan stops early and returns the points done. No sleep before the cancel:
+    // how many points fit in a fixed wait depends on the machine, and a fast one fills the reply size cap first.
+    let scan = json!({"parameter": "k2", "start": 0.1, "stop": 1, "steps": 1000, "mode": "time_course", "points": 20000, "end": 1000});
+    m.send(json!({"jsonrpc": "2.0", "id": 17, "method": "tools/call", "params": {"name": "parameter_scan", "arguments": scan}}));
     assert_eq!(m.rpc(18, "ping", json!({}))["result"], json!({})); // answered while the scan runs
+    m.send(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 17}}));
     let r = m.reply(17)["result"]["structuredContent"].clone();
-    assert_eq!(r["cancelled"], true);
+    assert_eq!(r["cancelled"], true, "{}", r["note"]);
     assert!(r["results"].as_array().unwrap().len() < 1000);
+
+    // the same scan left to run stops at the reply size cap with the points done, not an error
+    let r = m.ok(22, "parameter_scan", scan);
+    assert_eq!(r["truncated"], true, "{}", r["note"]);
+    let n = r["results"].as_array().unwrap().len();
+    assert!(n > 0 && n < 1000 && r["note"].as_str().unwrap().contains(&format!("after {n} of 1000")), "{}", r["note"]);
 
     // bifurcation: folds of the cubic at |k| = 2/(3√3)
     m.ok(19, "load_model", json!({"antimony": CUBIC}));

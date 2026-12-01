@@ -1,5 +1,20 @@
 # Hwacha <img width="150" height="100" alt="Crimson Triangle Sunburst Emblem" src="https://github.com/user-attachments/assets/315b9fe7-a5f5-4c71-9ff5-b3f74c57bc84" />
 
+## Tutorial video
+
+[![Hwacha tutorial: a silent walk through every feature](docs/media/hwacha-tutorial-poster.png)](docs/media/hwacha-tutorial.mp4)
+
+A silent video of about 2.5 minutes, with captions: projects and examples, the editor, the time course and plot, sliders, steady state, parameter scan, history, Text View and 3D, Bifurcation, Calibrate, Validate, Pathway, export, BioModels, themes and the assistant. Click the picture to watch it, or open [`hwacha-tutorial.mp4`](docs/media/hwacha-tutorial.mp4).
+
+The app draws every frame itself, headless, in a test that drives the real window with a moving pointer. The assistant scene talks to a fake endpoint on your own computer, so nothing goes over the network. To make the video again:
+
+```sh
+brew install ffmpeg   # once; it only encodes the frames and is not part of the app
+cargo test --release --manifest-path app/Cargo.toml --test tutorial -- --ignored --nocapture
+```
+
+The test writes `docs/media/hwacha-tutorial.mp4` and its poster image. Without ffmpeg it keeps the frames and prints the ffmpeg command to run.
+
 Hwacha is a desktop app for building and testing mathematical models of biological systems, such as chemical reactions, gene circuits and metabolic pathways. You write a model, simulate it, fit it to lab data and check it.
 
 Hwacha is one program written in Rust. The simulation engine, [RoadRunner Nitro](https://github.com/gshinkimchi/libroadrunner_nitro), runs inside it. There is no server, no web page and no Python. Hwacha follows the layout of [Iridium](https://github.com/sys-bio/IridiumSimulator) from the Sauro Lab at the University of Washington.
@@ -16,7 +31,7 @@ Hwacha is one program written in Rust. The simulation engine, [RoadRunner Nitro]
 - **Bifurcation.** Equilibrium continuation with fold, branch point and Hopf detection, by [bifurcata-rs](https://github.com/sys-bio/bifurcata-rs).
 - **Pathway.** [PathwayDesigner](https://github.com/sys-bio/PathwayDesigner-rs) runs in its own tab. Diagram edits reach the model only after **Apply to model**, as a diff you review.
 - **Export.** Antimony, SBML (with the diagram as SBML Layout and Render), SED-ML, COMBINE archive (.omex), results as CSV, the plot as PNG, and a Python script. Calibrate also exports its result as JSON, trajectories as CSV and a reproduction script.
-- **Assistant.** A chat tab that uses Claude Code, Codex, an Anthropic or OpenAI-compatible API key, or a local model server. It has three skills (`tellurium`, `pathway-modeling`, `mca`) and an optional skill router, Layla, that runs on your computer. Layla's weights (about 840 MB) download only when you press **Download Layla**. Model changes from the assistant come back as a diff you apply.
+- **Assistant.** A chat bar that floats at the bottom of the window (there is no Assistant tab). It uses Claude Code, Codex, an Anthropic or OpenAI-compatible API key, or a local model server, chosen under its **+** button. Replies render as Markdown. Chats are saved in `<data dir>/chats/`, one file each. Reopen a past chat and the AI gets its whole saved history again, or delete it with the trash icon (press it twice). The chevron folds the conversation away so the plot stays in view. It has three skills (`tellurium`, `pathway-modeling`, `mca`) and an optional skill router, Layla, that runs on your computer. Layla's weights (about 840 MB) download only when you press **Download Layla**. Model changes from the assistant come back as a diff you apply.
 - **MCP.** `hwacha mcp` lets an outside AI client such as Claude Code or Codex load a model, simulate, fit, validate and export through Hwacha's engine. See [docs/MCP.md](docs/MCP.md).
 
 Hwacha never runs, finds or installs Python. The exported Python scripts are for you to run in your own Python with `tellurium_nitro`.
@@ -70,7 +85,7 @@ A turns into B at rate `k1*A`, and B turns into C at rate `k2*B`. A starts at 10
 3. Choose **Steady State** on the left and press **Compute**.
 4. Pick another model from **File > Examples**, or open one with **File > Open from BioModels**.
 
-Projects save themselves about once a second after a change. A project keeps the model, the simulation and scan settings, the plotted variables, the sliders and the run history. It is a JSON file in your user data folder (on macOS, `~/Library/Application Support/Hwacha/projects`). The Pathway, Calibrate, Validate, Bifurcation and Assistant tabs are not saved with the project.
+Projects save themselves about once a second after a change. A project keeps the model, the simulation and scan settings, the plotted variables, the sliders and the run history. It is a JSON file in your user data folder (on macOS, `~/Library/Application Support/Hwacha/projects`). The Pathway, Calibrate, Validate and Bifurcation tabs are not saved with the project. Assistant chats are saved on their own, in the `chats` folder of the same data folder.
 
 ## Build from source
 
@@ -83,7 +98,7 @@ scripts/dev.sh                                         # build and run (release 
 cargo build --release --manifest-path app/Cargo.toml   # binary at app/target/release/hwacha
 ```
 
-Build without the assistant (no Assistant tab, no `ai.*` handlers, no Layla):
+Build without the assistant (no assistant chat bar, no `ai.*` handlers, no Layla):
 
 ```sh
 cargo build --release --no-default-features --manifest-path app/Cargo.toml

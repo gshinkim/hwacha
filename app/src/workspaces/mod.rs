@@ -42,7 +42,7 @@
 //! }
 //! ```
 #[cfg(feature = "assistant")]
-mod ai;
+pub(crate) mod ai;
 mod bifurcation;
 mod calibration;
 mod pathway;
@@ -64,8 +64,6 @@ pub trait Workspace {
 /// Every workspace the app shows, in tab order. One line per workspace.
 pub fn registered() -> Vec<Box<dyn Workspace>> {
     vec![
-        #[cfg(feature = "assistant")]
-        Box::new(ai::Assistant::default()),
         Box::new(bifurcation::Bifurcation::default()),
         Box::new(calibration::Calibrate::default()),
         Box::new(validation::Validate::default()),

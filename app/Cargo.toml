@@ -1,6 +1,6 @@
 [package]
 name = "hwacha"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2024"
 rust-version = "1.95"
 description = "Hwacha: desktop systems-biology modelling (pure Rust, egui)"
@@ -16,6 +16,8 @@ path = "src/lib.rs"
 [dependencies]
 hwacha-engine = { path = "../engine" }
 hwacha-ai = { path = "../engine/features/ai", optional = true }
+# assistant replies are Markdown; pure Rust (pulldown-cmark), already built for pd-app with the same features
+egui_commonmark = { version = "0.26", default-features = false, features = ["pulldown_cmark"] }
 hwacha-bifurcation = { path = "../engine/features/bifurcation" }
 hwacha-calibration = { path = "../engine/features/calibration" }
 hwacha-export = { path = "../engine/features/export" }

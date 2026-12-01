@@ -63,6 +63,9 @@ pub struct State {
     pub(crate) decimals: usize,
     pub(crate) proposal: Option<Proposal>,
     pub(crate) workspaces: Vec<Box<dyn Workspace>>,
+    /// The floating chat composer (no tab: it sits under every view so the plot stays visible).
+    #[cfg(feature = "assistant")]
+    pub(crate) assistant: workspaces::ai::Assistant,
     pub(crate) plot_rect: egui::Rect,
     pub(crate) about: bool,
     pub(crate) biomodels: crate::biomodels::BioModels,
@@ -110,9 +113,14 @@ impl HwachaApp {
             editor: Editor::default(), examples: project::examples(), task: Task::TimeCourse, info: None, status: ModelStatus::Empty,
             load_job: None, load_due: None, run: None, rerun: false, run_ms: None, run_error: None, progress: None, outcome: None,
             steady: None, fields: HashMap::new(), var_filter: String::new(), var_group: 0, slider_filter: String::new(),
-            add_slider: String::new(), decimals: 4, proposal: None, workspaces, plot_rect: egui::Rect::NOTHING,
+            add_slider: String::new(), decimals: 4, proposal: None, workspaces,
+            #[cfg(feature = "assistant")]
+            assistant: Default::default(),
+            plot_rect: egui::Rect::NOTHING,
             about: false, biomodels: Default::default(), saved: vec![], last_save_check: 0.0, pending: vec![], exports: vec![], focus_tab: None,
         };
+        #[cfg(feature = "assistant")]
+        { st.assistant.chats_dir = Some(st.store.chats_dir()); }
         // Open the last project; on the very first launch create the starter project (§3).
         let last = st.settings.last_project.clone().and_then(|id| st.store.load(&id).ok());
         match last {
@@ -198,13 +206,22 @@ impl HwachaApp {
                 .frame(egui::Frame::NONE.fill(pal.card).inner_margin(egui::Margin::same(12)))
                 .show(ui, |ui| st.task_panel(ui));
         }
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(pal.bg).inner_margin(egui::Margin::same(8))).show(ui, |ui| {
+        // the chat pill gets its own strip above the status bar, so it never covers a plot axis
+        #[cfg(feature = "assistant")]
+        let pill = st.project.is_some().then(|| egui::Panel::bottom("chat").resizable(false)
+            .frame(egui::Frame::NONE.fill(pal.bg).inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 12 }))
+            .show(ui, |ui| { let c = ui.ctx().clone(); st.with_ai(&c, |ai, ctx| ai.bar(ui, ctx)) }).inner);
+        let dock = egui::CentralPanel::default().frame(egui::Frame::NONE.fill(pal.bg).inner_margin(egui::Margin::same(8))).show(ui, |ui| {
             if st.project.is_some() {
                 Dock::new("main").min_pane_size(320.0).show(ui, &mut self.layout, st);
             } else {
                 st.start_screen(ui);
             }
-        });
+        }).response.rect;
+        #[cfg(feature = "assistant")]
+        if let Some(pill) = pill { st.with_ai(ui.ctx(), |ai, ctx| ai.card_over(ui.ctx(), ctx, pill, dock.shrink(8.0))); }
+        #[cfg(not(feature = "assistant"))]
+        let _ = dock;
         st.overlays(ui.ctx());
         Toasts::new().render(ui.ctx());
 
@@ -219,6 +236,14 @@ impl HwachaApp {
 }
 
 impl State {
+    /// The assistant with the app as a workspace sees it.
+    #[cfg(feature = "assistant")]
+    fn with_ai<R>(&mut self, egui: &egui::Context, f: impl FnOnce(&mut workspaces::ai::Assistant, &mut AppCtx) -> R) -> R {
+        let theme = Theme::current(egui);
+        let State { assistant, editor, proposal, runner, .. } = self;
+        f(assistant, &mut AppCtx { antimony: &editor.text, theme: &theme, proposal, runner })
+    }
+
     pub(crate) fn push(&mut self, a: Action) { self.pending.push(a); }
 
     pub(crate) fn error(&self, title: &str, e: impl Into<String>) {

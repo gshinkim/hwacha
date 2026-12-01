@@ -209,9 +209,15 @@ impl Server {
             }
         };
         let tc = a["mode"] == "time_course";
-        let mut out = vec![];
+        let (mut out, mut bytes) = (vec![], 0);
         for (i, &x) in xs.iter().enumerate() {
             if ctx.cancelled() { return Ok(json!({"parameter": p, "results": out, "cancelled": true})); }
+            // the reply has a size cap: stop at it and return the points done, instead of failing the whole scan at the end
+            if bytes > MAX_RESULT * 9 / 10 {
+                return Ok(json!({"parameter": p, "results": out, "cancelled": false, "truncated": true,
+                    "note": format!("Stopped after {i} of {} values: more would exceed the {} MB reply limit. Ask for fewer points, selections or values.",
+                        xs.len(), MAX_RESULT / 1_000_000)}));
+            }
             let vals = json!({p: x});
             let r = if tc {
                 self.simulate(&json!({"end": a["end"].as_f64().unwrap_or(10.0), "points": a["points"].as_u64().unwrap_or(101), "selections": a["selections"], "values": vals}), ctx)
@@ -225,6 +231,7 @@ impl Server {
                 Ok(other) => row["result"] = other,
                 Err(e) => row["error"] = json!(e.to_string()),
             }
+            bytes += row.to_string().len();
             out.push(row);
             ctx.progress(json!({"done": i + 1, "total": xs.len()}));
         }
@@ -375,7 +382,7 @@ fn tools(reg: &Registry) -> Vec<Tool> {
                   "concentrationControl": ss["concentrationControl"], "elasticities": ss["elasticities"]}))
     }));
     add("parameter_scan", "Vary one parameter over values (or start/stop/steps); steady_state mode returns concentrations per value, \
-        time_course mode one trajectory per value. Reports progress; cancellable (returns the points done).", obj(json!({
+        time_course mode one trajectory per value. Reports progress; cancellable (returns the points done); stops at the reply size limit with truncated: true and the points done.", obj(json!({
         "parameter": {"type": "string", "description": "Id to vary, e.g. 'k1' or 'init([S1])'."},
         "values": {"type": "array", "items": {"type": "number"}}, "start": {"type": "number"}, "stop": {"type": "number"},
         "steps": {"type": "integer", "minimum": 2, "maximum": 1000}, "log": {"type": "boolean", "default": false},
