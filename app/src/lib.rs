@@ -4,6 +4,7 @@ pub mod biomodels;
 mod editor;
 pub mod jobs;
 mod panels;
+mod pdf;
 pub mod plot3d;
 pub mod project;
 pub mod registry;
