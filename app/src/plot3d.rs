@@ -10,12 +10,17 @@ use elegance::{Checkbox, SegmentedControl, SegmentedSize, Theme};
 use hwacha_engine::{NamedMatrix, SteadyState};
 use std::hash::{Hash, Hasher};
 
-/// Camera angles (radians), zoom factor and on-screen pan (points).
+/// Camera angles (radians), zoom factor and on-screen pan (points), and whether the box outline is drawn
+/// (a display choice: resetting the camera keeps it).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct View { pub yaw: f32, pub pitch: f32, pub zoom: f32, pub pan: egui::Vec2 }
+pub struct View { pub yaw: f32, pub pitch: f32, pub zoom: f32, pub pan: egui::Vec2, pub boxed: bool }
+impl View {
+    /// The starting camera, keeping the box choice.
+    fn reset(self) -> Self { View { boxed: self.boxed, ..View::default() } }
+}
 impl Default for View {
     // same start as the old echarts view: 40° around, 30° above
-    fn default() -> Self { View { yaw: 40f32.to_radians(), pitch: 30f32.to_radians(), zoom: 1.0, pan: egui::Vec2::ZERO } }
+    fn default() -> Self { View { yaw: 40f32.to_radians(), pitch: 30f32.to_radians(), zoom: 1.0, pan: egui::Vec2::ZERO, boxed: false } }
 }
 
 /// Rotate a box point (x right, y away, z up) by the view.
@@ -84,7 +89,8 @@ pub fn tab(ui: &mut egui::Ui, src: Source) -> Option<Shown> {
             st.on = i == 1;
         }
         if !st.on { return; }
-        if ui.add(egui::Button::new("Reset view").min_size(vec2(0.0, H))).on_hover_text("Back to the starting angle, zoom and position (or double-click the plot)").clicked() { st.view = View::default(); }
+        if ui.add(egui::Button::new("Reset view").min_size(vec2(0.0, H))).on_hover_text("Back to the starting angle, zoom and position (or double-click the plot)").clicked() { st.view = st.view.reset(); }
+        if ui.add(egui::Button::new("Box").selected(st.view.boxed).min_size(vec2(0.0, H))).on_hover_text("Show or hide the box outline around the plot").clicked() { st.view.boxed ^= true; }
         export = ui.add(egui::Button::new("Export PNG").min_size(vec2(0.0, H))).clicked();
         ui.add(egui::Label::new(egui::RichText::new("Drag to rotate. Scroll or pinch to zoom. Double-click-drag or right-drag to move.").color(pal.text_muted)).wrap());
     });
@@ -146,7 +152,7 @@ pub fn tab(ui: &mut egui::Ui, src: Source) -> Option<Shown> {
         // zoom about the view centre: the pan offset scales with the plot
         if f != 1.0 { st.view.zoom *= f; st.view.pan *= f; }
     }
-    if resp.double_clicked() { st.view = View::default(); }
+    if resp.double_clicked() { st.view = st.view.reset(); }
 
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 4.0, pal.card);
@@ -259,7 +265,7 @@ fn draw(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, st: &mut St, src: &S
 
     // cache: rebuild when data, view, canvas or z range change
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (v.yaw.to_bits(), v.pitch.to_bits(), v.zoom.to_bits(), v.pan.x.to_bits(), v.pan.y.to_bits(), st.matrix, st.viridis, dark).hash(&mut h);
+    (v.yaw.to_bits(), v.pitch.to_bits(), v.zoom.to_bits(), v.pan.x.to_bits(), v.pan.y.to_bits(), v.boxed, st.matrix, st.viridis, dark).hash(&mut h);
     [area.min.x, area.min.y, area.max.x, area.max.y].map(f32::to_bits).hash(&mut h);
     [az.lo, az.hi].map(f64::to_bits).hash(&mut h);
     match (src, m) {
@@ -312,9 +318,16 @@ fn draw(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, st: &mut St, src: &S
         st.key = key;
     }
 
-    // floor grid behind the data
+    // floor grid (and the box's 12 edges when Box is on) behind the data
     let grid = Stroke::new(1.0, pal.border);
     let c = |sx: f32, sy: f32, sz: f32| to_screen([sx * e[0], sy * e[1], sz * e[2]]);
+    if v.boxed {
+        for s in [-1.0, 1.0] { for t in [-1.0, 1.0] {
+            painter.line_segment([c(-1.0, s, t), c(1.0, s, t)], grid);
+            painter.line_segment([c(s, -1.0, t), c(s, 1.0, t)], grid);
+            painter.line_segment([c(s, t, -1.0), c(s, t, 1.0)], grid);
+        } }
+    }
     let fl = -1.0; // floor z
     for (val, _) in ax.ticks() { let x = ax.map(val, e[0]); painter.line_segment([to_screen([x, -e[1], fl * e[2]]), to_screen([x, e[1], fl * e[2]])], grid); }
     for (val, _) in ay.ticks() { let y = ay.map(val, e[1]); painter.line_segment([to_screen([-e[0], y, fl * e[2]]), to_screen([e[0], y, fl * e[2]])], grid); }

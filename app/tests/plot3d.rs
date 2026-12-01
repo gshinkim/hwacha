@@ -107,7 +107,7 @@ fn steady_bars_light() { bars(true, "plot3d_bars_light"); }
 #[test]
 fn projection_math() {
     let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6);
-    let flat = View { yaw: 0.0, pitch: 0.0, zoom: 1.0, pan: egui::Vec2::ZERO };
+    let flat = View { yaw: 0.0, pitch: 0.0, zoom: 1.0, pan: egui::Vec2::ZERO, boxed: false };
     assert!(close(project([1.0, 2.0, 3.0], &flat), [1.0, 3.0, 2.0]));
     // a quarter turn sends +x straight away from the viewer
     let q = View { yaw: std::f32::consts::FRAC_PI_2, ..flat };
@@ -187,4 +187,39 @@ fn zoom_pan_reset() {
     h.get_by_label("Reset view").click();
     h.run_steps(2);
     assert_eq!(view(&h.ctx, "lines"), View::default());
+}
+
+/// Box shows the 12 box edges; Reset view keeps that choice; a second click hides them.
+#[test]
+fn box_toggle() {
+    let mut h = harness("box", false);
+    settle(&mut h);
+    h.state_mut().load_example("Simple Three Step Pathway");
+    settle(&mut h);
+    h.state_mut().run_task(Task::Scan);
+    settle(&mut h);
+    h.state_mut().show_tab(Tab::Plot3d);
+    h.state_mut().hide_run_time();
+    h.run_steps(3);
+    still(&mut h, "lines");
+    assert!(!view(&h.ctx, "lines").boxed, "box shown by default");
+    h.get_by_label("Box").click();
+    h.run_steps(2);
+    assert!(view(&h.ctx, "lines").boxed, "Box did not turn the outline on");
+    // zoom in and move so Reset view has something to undo
+    let c = h.get_by_label("3D view").rect().center();
+    h.hover_at(c);
+    h.event(egui::Event::Zoom(1.4));
+    h.run_steps(2);
+    h.event(egui::Event::PointerButton { pos: c, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE });
+    h.step();
+    for i in 1..=6 { h.hover_at(c + egui::vec2(-8.0 * i as f32, -4.0 * i as f32)); h.step(); }
+    h.event(egui::Event::PointerButton { pos: c + egui::vec2(-48.0, -24.0), button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE });
+    h.run_steps(2);
+    h.get_by_label("Reset view").click();
+    h.run_steps(2);
+    assert_eq!(view(&h.ctx, "lines"), View { boxed: true, ..View::default() }, "Reset view changed the box or missed the camera");
+    h.get_by_label("Box").click();
+    h.run_steps(2);
+    assert!(!view(&h.ctx, "lines").boxed, "second click did not hide the outline");
 }
