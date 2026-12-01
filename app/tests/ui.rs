@@ -136,6 +136,7 @@ fn gillespie_replicates_and_stop() {
 fn model_error_shown_with_line() {
     let mut h = harness("err", false);
     settle(&mut h);
+    h.get_by_label("Show sliders").click();
     let good = h.state().editor_text().to_string();
     h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = = 10\n");
     settle(&mut h);
@@ -214,6 +215,41 @@ fn reset_button_restarts_from_initial_conditions() {
     settle(&mut h);
     assert_eq!(a0(&h), 10.0);
     assert!(!h.state_mut().project_mut().unwrap().time_course.reset, "Reset does not tick Always reset");
+}
+
+/// #10: the slider panel starts closed, and the user picks which parameters have a slider.
+#[test]
+fn sliders_closed_by_default_and_chosen() {
+    let mut h = harness("sliders", false);
+    settle(&mut h);
+    h.state_mut().set_editor_text("A -> B; k*A + j\nk = 0.5\nj = 0\nA = 10\nB = 0\n");
+    settle(&mut h);
+    let sliders = |h: &mut Harness<'_, HwachaApp>| h.state_mut().project_mut().unwrap().sliders.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+    assert_eq!(sliders(&mut h), ["k", "j"]);
+    assert!(h.query_by_label("Copy Slider Values to Model").is_none(), "closed by default");
+    h.get_by_label("Show sliders").click();
+    h.run_steps(2);
+    assert!(h.query_by_label("Copy Slider Values to Model").is_some());
+    h.get_by_label("Remove k slider").click();
+    h.run_steps(2);
+    assert_eq!(sliders(&mut h), ["j"]);
+    // a reload keeps it off; Add brings it back
+    h.state_mut().set_editor_text("A -> B; k*A + j\nk = 0.5\nj = 0\nA = 9\nB = 0\n");
+    settle(&mut h);
+    assert_eq!(sliders(&mut h), ["j"], "a removed slider stays removed");
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Value to add a slider for").click();
+    h.run_steps(2);
+    h.get_by_label("k").click();
+    h.run_steps(2);
+    h.get_by_label("Add slider").click();
+    settle(&mut h);
+    assert_eq!(sliders(&mut h), ["j", "k"]);
+    h.state_mut().set_editor_text("A -> B; k*A + j\nk = 0.5\nj = 0\nA = 10\nB = 0\n");
+    settle(&mut h);
+    assert_eq!(sliders(&mut h), ["k", "j"]);
+    h.get_by_label("Hide sliders").click();
+    h.run_steps(2);
+    assert!(h.query_by_label("Copy Slider Values to Model").is_none());
 }
 
 /// #27: line width and per-series colour, kept with the project; the default line is not hairline thin.

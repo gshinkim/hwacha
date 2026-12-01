@@ -226,10 +226,19 @@ impl State {
 
     pub(crate) fn model_tab(&mut self, ui: &mut egui::Ui) {
         let pal = Theme::current(ui.ctx()).palette;
-        if !self.settings.hide_sliders {
+        if self.settings.show_sliders {
             egui::Panel::bottom("sliders").resizable(true).default_size(190.0).min_size(80.0)
                 .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 4)))
                 .show(ui, |ui| self.sliders(ui));
+        } else {
+            // closed by default (#10): large models have too many sliders to show unasked
+            let n = self.project.as_ref().map_or(0, |p| p.sliders.len());
+            egui::Panel::bottom("sliders_closed").resizable(false).frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 4))).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.add(Button::icon_text(glyphs::CHEVRON_RIGHT, "Show sliders").outline()).clicked() { self.push(Action::ToggleSliders); }
+                    ui.label(RichText::new(format!("{n} slider{}", if n == 1 { "" } else { "s" })).small().color(pal.text_muted));
+                });
+            });
         }
         let err = if let ModelStatus::Error(e) = &self.status { Some(e.clone()) } else { None };
         if let Some(e) = &err {
@@ -245,7 +254,7 @@ impl State {
 
     fn sliders(&mut self, ui: &mut egui::Ui) {
         let pal = Theme::current(ui.ctx()).palette;
-        let (mut rerun, mut reload) = (false, false);
+        let (mut rerun, mut reload, mut hide) = (false, false, false);
         let scanned = match &self.outcome { Some(Outcome::Scan { .. }) => self.project.as_ref().map(|p| p.scan.parameter.clone()), _ => None };
         let addable: Vec<(String, String, f64)> = self.info.as_ref().map(sim::settable).unwrap_or_default().into_iter()
             .filter(|(n, _, _)| !self.project.as_ref().unwrap().sliders.iter().any(|s| &s.name == n)).collect();
@@ -254,6 +263,7 @@ impl State {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Sliders").strong().size(12.0).color(pal.text_muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add(Button::icon(glyphs::CHEVRON_DOWN, "Hide sliders").outline()).on_hover_text("Hide sliders").clicked() { hide = true; }
                 if ui.add(Button::icon(glyphs::REFRESH, "Reset every slider to its model value").outline())
                     .on_hover_text("Reset every slider to its model value").clicked() {
                     for s in &mut p.sliders { s.value = s.model_value; }
@@ -315,8 +325,8 @@ impl State {
                     num_field(ui, &mut self.fields, &format!("smax.{}", s.name), &format!("#{} maximum", s.label), 64.0, &mut s.max, false, |v| if v <= lo { Err(format!("Must be above min ({})", num(lo))) } else { Ok(()) });
                     if ui.add(Button::icon(glyphs::REFRESH, format!("Reset {} to model value", s.label)).outline())
                         .on_hover_text(format!("Reset {} to model value ({})", s.label, num(s.model_value))).clicked() { s.value = s.model_value; rerun = true; }
-                    // parameters and boundary species always have a slider; added ones can go
-                    if s.label.ends_with(" (initial)") && ui.add(Button::icon(glyphs::X, format!("Remove {} slider", s.label)).outline())
+                    // any slider can go (#10); a removed parameter slider stays off until added back
+                    if ui.add(Button::icon(glyphs::X, format!("Remove {} slider", s.label)).outline())
                         .on_hover_text(format!("Remove {} slider", s.label)).clicked() { remove = Some(i); }
                 }));
             }
@@ -330,13 +340,19 @@ impl State {
                         if let Some((n, l, v)) = addable.iter().find(|a| a.0 == self.add_slider) {
                             let (lo, hi) = range_for(*v);
                             p.sliders.push(crate::project::SliderState { name: n.clone(), label: l.clone(), value: *v, min: lo, max: hi, model_value: *v });
+                            p.no_slider.retain(|x| x != n);
                         }
                     }
                 });
             }
         });
-        if let Some(i) = remove { let s = p.sliders.remove(i); if s.value != s.model_value { rerun = true; } }
+        if let Some(i) = remove {
+            let s = p.sliders.remove(i);
+            if s.value != s.model_value { rerun = true; }
+            if !p.no_slider.contains(&s.name) { p.no_slider.push(s.name); }
+        }
         if reload { self.model_changed(0.0); }
+        if hide { self.push(Action::ToggleSliders); }
         if rerun { self.start(Task::TimeCourse); }
     }
 

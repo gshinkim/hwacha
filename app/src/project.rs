@@ -41,19 +41,21 @@ pub struct Project {
     pub sliders: Vec<SliderState>, pub history: Vec<HistoryEntry>,
     /// Plotting tab style: line width (points) and colours the user picked, by series name
     pub line_width: f32, pub colors: std::collections::BTreeMap<String, [u8; 3]>,
+    /// parameters whose slider the user removed: not given one again when the model reloads
+    pub no_slider: Vec<String>,
 }
 impl Default for Project {
     fn default() -> Self {
         Project { id: String::new(), name: String::new(), created: 0, updated: 0, model: STARTER.into(), time_course: Default::default(),
                   scan: Default::default(), selection: vec![], x_axis: "time".into(), sliders: vec![], history: vec![],
-                  line_width: 2.0, colors: Default::default() }
+                  line_width: 2.0, colors: Default::default(), no_slider: vec![] }
     }
 }
 
 /// App-wide settings (not per project).
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(default)]
-pub struct Settings { pub light: bool, pub last_project: Option<String>, pub hide_sliders: bool }
+pub struct Settings { pub light: bool, pub last_project: Option<String>, pub show_sliders: bool }
 
 /// Summary row for the start screen.
 #[derive(Clone, Debug)]
@@ -185,7 +187,7 @@ mod tests {
         assert_eq!(s.list().len(), 2);
         s.delete(&b.id).unwrap();
         assert_eq!(s.list().len(), 1);
-        s.save_settings(&Settings { light: true, last_project: Some(a.id.clone()), hide_sliders: false }).unwrap();
+        s.save_settings(&Settings { light: true, last_project: Some(a.id.clone()), show_sliders: false }).unwrap();
         assert!(s.settings().light);
         std::fs::remove_dir_all(dir).unwrap();
     }

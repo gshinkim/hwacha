@@ -342,9 +342,9 @@ impl State {
 
     fn model_loaded(&mut self, info: ModelInfo) {
         let Some(p) = &mut self.project else { return };
-        // sliders: parameters and boundary species always; others the user added (§9)
+        // sliders: parameters and boundary species unless the user removed theirs; others the user added (§9)
         let set = sim::settable(&info);
-        let auto: Vec<&(String, String, f64)> = set.iter().filter(|(n, _, _)| {
+        let auto: Vec<&(String, String, f64)> = set.iter().filter(|(n, _, _)| !p.no_slider.contains(n)).filter(|(n, _, _)| {
             info.parameters.iter().any(|(k, _)| k == n && !info.rate_rules.contains(k)) || info.boundary_species.iter().any(|(k, _)| format!("init([{k}])") == *n)
         }).collect();
         let mut sliders = vec![];
@@ -529,7 +529,7 @@ impl State {
                 }
             }
             Action::SetTask(t) => self.task = t,
-            Action::ToggleSliders => { self.settings.hide_sliders ^= true; let _ = self.store.save_settings(&self.settings); }
+            Action::ToggleSliders => { self.settings.show_sliders ^= true; let _ = self.store.save_settings(&self.settings); }
             Action::ToggleTheme => { self.settings.light ^= true; let _ = self.store.save_settings(&self.settings); }
             Action::LoadExample(i) => {
                 let ex = &self.examples[i];
@@ -640,7 +640,7 @@ impl State {
                     if ui.add(MenuItem::new(l).radio(self.task == t).enabled(has)).clicked() { out.push(Action::SetTask(t)); }
                 }
                 ui.separator();
-                if ui.add(MenuItem::new("Sliders").checked(!self.settings.hide_sliders).enabled(has)).clicked() { out.push(Action::ToggleSliders); }
+                if ui.add(MenuItem::new("Sliders").checked(self.settings.show_sliders).enabled(has)).clicked() { out.push(Action::ToggleSliders); }
                 if ui.add(MenuItem::new("Light Theme").checked(self.settings.light)).clicked() { out.push(Action::ToggleTheme); }
                 // every workspace by name, also when the tab strip has scrolled it into its overflow menu
                 ui.separator();
