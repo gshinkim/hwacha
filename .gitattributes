@@ -1,0 +1,2 @@
+# Python files here are export templates and test fixtures (text the app writes out for the user). The app never runs Python.
+*.py linguist-detectable=false
