@@ -1,7 +1,7 @@
 //! Project autosave and app settings: what opening, editing and closing write to disk.
 use eframe::App;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use hwacha::HwachaApp;
 use hwacha_engine::serde_json::{self, Value, json};
 use std::path::{Path, PathBuf};

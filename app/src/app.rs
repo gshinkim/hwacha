@@ -80,6 +80,8 @@ pub struct State {
     pub(crate) prefs: bool,
     pub(crate) biomodels: crate::biomodels::BioModels,
     saved: Vec<u8>,
+    /// Bit i: workspace i was drawn (could have changed) since the last save check.
+    drawn: u64,
     last_save_check: f64,
     pending: Vec<Action>,
     exports: Vec<(Job<Vec<u8>>, PathBuf)>,
@@ -143,7 +145,7 @@ impl HwachaApp {
             #[cfg(feature = "assistant")]
             assistant: Default::default(),
             plot_rect: egui::Rect::NOTHING,
-            about: false, prefs: false, biomodels: Default::default(), saved: vec![], last_save_check: 0.0, pending: vec![], exports: vec![], python: None, text_python: false, text_sel: Default::default(), text_anchor: 0, focus_tab: None, traj: None,
+            about: false, prefs: false, biomodels: Default::default(), saved: vec![], drawn: 0, last_save_check: 0.0, pending: vec![], exports: vec![], python: None, text_python: false, text_sel: Default::default(), text_anchor: 0, focus_tab: None, traj: None,
         };
         #[cfg(feature = "assistant")]
         { st.assistant.chats_dir = Some(st.store.chats_dir()); st.assistant.chat_height = st.settings.chat_height; }
@@ -288,6 +290,7 @@ impl State {
     /// Workspace `i`'s controls (left panel) or output (its tab), with the app as it sees it.
     fn workspace(&mut self, ui: &mut egui::Ui, i: usize, controls: bool) {
         let theme = Theme::current(ui.ctx());
+        self.drawn |= 1 << i;
         let (time_course, x_axis) = match &self.project { Some(p) => (self.request(), p.x_axis.clone()), None => Default::default() };
         let State { workspaces, editor, proposal, runner, project, fields, settings, .. } = self;
         let graph = project.as_mut().map(|project| crate::workspaces::Graph { project, fields, font: settings.text_font });
@@ -320,8 +323,8 @@ impl State {
         self.editor = Editor::new(p.model.clone());
         for w in &mut self.workspaces { w.restore(p.workspaces.get(w.name())); }
         // the blocks as the workspaces write them now: an old or missing one is no unsaved change
-        keep_states(&mut p, &self.workspaces);
-        self.saved = fingerprint(&p);
+        keep_states(&mut p, &self.workspaces, u64::MAX);
+        self.saved = fingerprint(&mut p);
         self.project = Some(p);
         self.outcome = None;
         self.steady = None;
@@ -334,13 +337,14 @@ impl State {
     pub(crate) fn save_now(&mut self) -> bool {
         let Some(p) = &mut self.project else { return true };
         p.model = self.editor.text.clone();
-        keep_states(p, &self.workspaces);
+        let changed = keep_states(p, &self.workspaces, std::mem::take(&mut self.drawn));
         let fp = fingerprint(p);
-        if fp == self.saved { return true; }
+        if fp == self.saved && !changed { return true; }
         p.updated = project::now();
         match self.store.save(p) {
             Ok(()) => { self.saved = fingerprint(p); true }
-            Err(e) => { self.error("Project could not be saved", e); false }
+            // cleared: the next check tries again, even when only a workspace block changed
+            Err(e) => { self.saved.clear(); self.error("Project could not be saved", e); false }
         }
     }
 
@@ -991,7 +995,6 @@ impl DockViewer for State {
     }
 }
 
-/// Project fingerprint for autosave: everything but bulky history results (count + newest stamp).
 /// Extensions Import File opens: Antimony text, or SBML (`xml`, `sbml`).
 const MODEL_EXT: [&str; 4] = ["ant", "txt", "xml", "sbml"];
 
@@ -1017,20 +1020,26 @@ pub(crate) fn png_texture(ctx: &egui::Context, key: &str, png: impl FnOnce() -> 
     t
 }
 
-/// Each workspace's `state()` into the project, under its name.
-fn keep_states(p: &mut Project, workspaces: &[Box<dyn Workspace>]) {
-    for w in workspaces {
-        match w.state() { Some(v) => p.workspaces.insert(w.name().into(), v), None => p.workspaces.remove(w.name()) };
+/// The `state()` of each workspace in the bit set `drawn` into the project, under its name; true if one changed.
+/// Only a drawn workspace can have changed: the others' blocks (Calibrate's fit trajectories) are not rebuilt.
+fn keep_states(p: &mut Project, workspaces: &[Box<dyn Workspace>], drawn: u64) -> bool {
+    let mut changed = false;
+    for (_, w) in workspaces.iter().enumerate().filter(|(i, _)| drawn >> i & 1 == 1) {
+        let s = w.state();
+        if p.workspaces.get(w.name()) == s.as_ref() { continue; }
+        changed = true;
+        match s { Some(v) => p.workspaces.insert(w.name().into(), v), None => p.workspaces.remove(w.name()) };
     }
+    changed
 }
 
-fn fingerprint(p: &Project) -> Vec<u8> {
-    let mut q = p.clone();
-    let stamp = q.history.first().map(|h| h.when);
-    let n = q.history.len();
-    q.history.clear();
-    let mut v = serde_json::to_vec(&q).unwrap_or_default();
-    v.extend(format!("{n}:{stamp:?}").bytes());
+/// Project fingerprint for autosave: everything but bulky history results (count + newest stamp) and the
+/// workspace blocks (`keep_states` compares those); neither is copied.
+fn fingerprint(p: &mut Project) -> Vec<u8> {
+    let (h, w) = (std::mem::take(&mut p.history), std::mem::take(&mut p.workspaces));
+    let mut v = serde_json::to_vec(&*p).unwrap_or_default();
+    v.extend(format!("{}:{:?}", h.len(), h.first().map(|e| e.when)).bytes());
+    (p.history, p.workspaces) = (h, w);
     v
 }
 
