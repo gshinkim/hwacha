@@ -265,7 +265,7 @@ fn plot_y_on(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: 
         for s in series { s.name.hash(&mut h); for q in &s.points { q[0].to_bits().hash(&mut h); q[1].to_bits().hash(&mut h); } } h.finish() };
     let new_data = ui.data_mut(|d| data != std::mem::replace(d.get_temp_mut_or(egui::Id::unique((id, "data")), data), data));
     let fit = refit(ui.ctx(), id) | new_data | (free && was_fixed);
-    egui_plot::Plot::new(id)
+    let r = egui_plot::Plot::new(id)
         .allow_drag([true, free]).allow_zoom([true, free])
         // ponytail: egui_plot 0.38 strokes grid lines at a fixed 1 px, so only opacity is adjustable
         .show_grid(grid.map_or([false, false], |g| [g.x, g.y]))
@@ -298,7 +298,14 @@ fn plot_y_on(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: 
                     p.add(egui_plot::Line::new(s.name.clone(), pts).color(c).width(s.width).style(style));
                 }
             }
-        })
+        });
+    // the x and y axis lines, along the bottom and left of the plot area: egui_plot draws none of its own (what
+    // looked like axes were the grid's lines at zero), so they stay when the grid is off
+    let f = *r.transform.frame();
+    let axis = egui::Stroke::new(1.0, ui.visuals().text_color().gamma_multiply(0.7));
+    ui.painter().line_segment([f.left_bottom(), f.right_bottom()], axis);
+    ui.painter().line_segment([f.left_top(), f.left_bottom()], axis);
+    r
 }
 
 /// Compact number text for readouts and tables: 6 significant digits.
