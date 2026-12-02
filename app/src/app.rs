@@ -291,6 +291,7 @@ impl State {
     fn workspace(&mut self, ui: &mut egui::Ui, i: usize, controls: bool) {
         let theme = Theme::current(ui.ctx());
         self.drawn |= 1 << i;
+        if !controls { self.splitters(ui, false); }
         let (time_course, x_axis) = match &self.project { Some(p) => (self.request(), p.x_axis.clone()), None => Default::default() };
         let State { workspaces, editor, proposal, runner, project, fields, settings, .. } = self;
         let graph = project.as_mut().map(|project| crate::workspaces::Graph { project, fields, font: settings.text_font });
@@ -300,8 +301,31 @@ impl State {
             self.push(Action::ShowTab(Tab::Model));
             ui.memory_mut(|m| m.request_focus(crate::editor::Editor::id()));
         }
+        if !controls { self.splitters(ui, true); }
         // Stochastic plots the Time Course panel's variables: its X Axis and Y Axis list, not a copy (#29)
         if controls && self.workspaces[i].name() == "stochastic" { self.y_axis(ui, true); }
+    }
+
+    /// Calibrate's splitters in the output tab `ui`: put into egui's memory from Settings before the tab draws
+    /// (`save` false), and back into Settings once a drag ends (`save` true).
+    fn splitters(&mut self, ui: &egui::Ui, save: bool) {
+        if save && ui.input(|i| i.pointer.any_down()) { return; }
+        // egui keys a panel's size by its parent's scope (egui 0.37 `Ui::new_child`: parent.with(IdSalt)): a panel's
+        // content is salted with the panel's id, then Frame's "child"; CentralPanel's content is two "child"s down
+        let sub = |id: egui::Id, s: egui::IdSalt| id.with(s);
+        let child = |id| sub(id, egui::IdSalt::new("child"));
+        let (tab, left) = (ui.scope_id(), ui.scope_id().with("cal_left"));
+        let panels = [("cal_left", left, 0), ("cal_params", child(sub(tab, egui::IdSalt::new(left))).with("cal_params"), 1),
+                      ("cal_lower", child(child(tab)).with("cal_lower"), 1)];
+        let mut changed = false;
+        for (name, id, axis) in panels {
+            match (egui::PanelState::load(ui.ctx(), id), self.settings.splitters.get(name)) {
+                (None, Some(&v)) if !save => ui.data_mut(|d| d.insert_persisted(id, egui::PanelState { outer_rect: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(v)) })),
+                (Some(p), old) if save && old != Some(&p.size()[axis]) => { self.settings.splitters.insert(name.into(), p.size()[axis]); changed = true; }
+                _ => {}
+            }
+        }
+        if changed { let _ =self.store.save_settings(&self.settings); }
     }
 
     pub(crate) fn push(&mut self, a: Action) { self.pending.push(a); }

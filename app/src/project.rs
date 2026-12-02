@@ -82,9 +82,11 @@ pub struct Settings {
     pub text_font: f32,
     /// Assistant conversation card height (points) the user dragged it to; 0 = automatic.
     pub chat_height: f32,
+    /// Splitter positions: each resizable panel's size (points) by panel id ("cal_left"); absent = the panel's default.
+    pub splitters: std::collections::BTreeMap<String, f32>,
 }
 impl Default for Settings {
-    fn default() -> Self { Settings { light: false, last_project: None, show_sliders: false, editor_font: 13.0, auto_simulate: false, text_font: 13.0, chat_height: 0.0 } }
+    fn default() -> Self { Settings { light: false, last_project: None, show_sliders: false, editor_font: 13.0, auto_simulate: false, text_font: 13.0, chat_height: 0.0, splitters: Default::default() } }
 }
 
 /// Summary row for the start screen.
