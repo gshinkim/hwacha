@@ -154,6 +154,16 @@ fn report_text(c: &Calibrate, r: &Value) -> String {
     let ids: Vec<String> = r["parameters"].as_array().into_iter().flatten().map(|p| s(&p["id"])).collect();
     let n = ids.len();
     out.push(String::new());
+    // covariance on the fit scales: each row says its parameter's scale
+    if let Some(m) = r["cov"].as_array().filter(|m| m.len() == n * n && n > 0) {
+        let scale = |id: &str| c.ran.as_ref().and_then(|p| p["parameters"].as_array()?.iter().find(|q| q["id"] == id).map(|q| s(&q["scale"]))).filter(|x| x == "log10").unwrap_or("linear".into());
+        out.push("covariance in fit space: log10 for log10 rows, model units for linear rows".into());
+        out.push(format!("{:<18}{}", "", ids.iter().map(|i| format!("{i:>12}")).collect::<String>()));
+        for (i, id) in ids.iter().enumerate() {
+            out.push(format!("{:<18}{}", format!("{id} ({})", scale(id)), (0..n).map(|j| m[i * n + j].as_f64().map_or(format!("{:>12}", "–"), |x| format!("{x:>12.3e}"))).collect::<String>()));
+        }
+        out.push(String::new());
+    }
     match r["corr"].as_array().filter(|m| m.len() == n * n && n > 0) {
         Some(m) => {
             out.push("correlation".into());

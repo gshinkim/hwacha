@@ -514,7 +514,7 @@ fn fitted(tag: &str) -> Harness<'static, HwachaApp> {
 fn report_has_fmx_stats() {
     let h = fitted("report");
     let r = h.query_all_by_label_contains("SSR").find_map(|n| n.accesskit_node().value().filter(|l| l.contains("AICc"))).expect("the report");
-    for k in ["SSR", "AICc", "R²", "converged", "chi-square", "RMSE", "iterations"] { assert!(r.contains(k), "{k} is missing from the report:\n{r}"); }
+    for k in ["SSR", "AICc", "R²", "converged", "chi-square", "RMSE", "iterations", "covariance in fit space", "k1 (log10)", "correlation"] { assert!(r.contains(k), "{k} is missing from the report:\n{r}"); }
 }
 
 /// A profile draws each parameter's curve with the threshold line, and says whether it is identifiable.
