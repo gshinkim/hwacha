@@ -64,9 +64,15 @@ fn run_fit(h: &mut Harness<'_, HwachaApp>) {
 
 /// A Hwacha window at the FMX layout's size, started.
 fn harness(light: bool, tag: &str) -> Harness<'static, HwachaApp> {
-    let t = if light { "light" } else { "dark" };
-    let dir = std::env::temp_dir().join(format!("hwacha-cal-{tag}-{t}-{}", std::process::id()));
+    let dir = data_dir(light, tag);
     let _ = std::fs::remove_dir_all(&dir);
+    start(light, dir)
+}
+fn data_dir(light: bool, tag: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("hwacha-cal-{tag}-{}-{}", if light { "light" } else { "dark" }, std::process::id()))
+}
+/// A Hwacha window on the projects in `dir` (the last one opens).
+fn start(light: bool, dir: std::path::PathBuf) -> Harness<'static, HwachaApp> {
     let mut app = HwachaApp::new(egui::Context::default(), Some(dir));
     app.set_light(light);
     let mut h = Harness::builder().with_size(egui::vec2(1360.0, 900.0)).with_pixels_per_point(1.0).wgpu()
@@ -616,4 +622,54 @@ fn fit_plot_uses_graph_options() {
     let res = h.ctx.data(|d| d.get_temp::<[f64; 2]>(egui::Id::unique("cal_res_view"))).expect("the residual plot");
     assert_ne!(res, [-5.0, 70.0], "residuals are not on the time course's y range");
     assert!(res[1] - res[0] < 1.0, "the residuals autoscale: {res:?}");
+}
+
+/// The report text on the Results tab.
+fn report(h: &Harness<'_, HwachaApp>) -> String {
+    h.query_all_by_label_contains("SSR").find_map(|n| n.accesskit_node().value().filter(|l| l.contains("AICc"))).expect("the report")
+}
+
+/// Typed data, the parameter grid with its scale column, and the fit come back with the project.
+#[test]
+fn calibration_survives_save_load() {
+    let mut h = fitted("persist");
+    choose_scale(&mut h, "k2", "log10");
+    let (before, rep) = (problem(&h), report(&h));
+    assert_eq!(param(&h, "k2")["scale"], "log10");
+    let id = h.state_mut().project_mut().unwrap().id.clone();
+    h.state_mut().close_project();
+    h.run_steps(3);
+    h.state_mut().settings_mut().last_project = Some(id);
+    h.state_mut().save_settings();
+    drop(h);
+
+    let mut h = start(false, data_dir(false, "persist"));
+    assert_eq!(problem(&h), before, "datasets, cells as typed, parameter rows and optimizer settings");
+    h.query_all_by_label("Calibrate").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
+    h.run_steps(4);
+    h.get_by_label("Results").click();
+    h.run_steps(4);
+    assert_eq!(report(&h), rep);
+    assert!(h.query_by_label("Model changed since this fit").is_none(), "same model: the saved fit is current");
+}
+
+/// A calibration block written before every field existed opens with the defaults (ticked, time course, relative weighting).
+#[test]
+fn old_calibration_block_loads() {
+    let dir = data_dir(false, "oldblock");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("projects")).unwrap();
+    let cal = hwacha_engine::serde_json::json!({"exps": [{"id": "e1", "file": "old.csv", "cells": [["0", "10"], ["1", "8"]],
+        "parsed": {"columns": ["time", "S1"], "timeColumn": "time", "columnInfo": [{"name": "time", "role": "time"}, {"name": "S1", "role": "measurement"}]},
+        "map": [{"column": "time", "role": "time"}, {"column": "S1", "role": "measurement", "target": "S1"}]}],
+        "params": [{"id": "k1", "value": "0.3", "lower": "0.01", "upper": "10"}]});
+    let p = hwacha_engine::serde_json::json!({"id": "old", "name": "Old", "model": ANT, "calibration": cal});
+    std::fs::write(dir.join("projects/old.json"), p.to_string()).unwrap();
+    std::fs::write(dir.join("settings.json"), r#"{"last_project": "old"}"#).unwrap();
+    let h = start(false, dir);
+    let p = problem(&h);
+    let e = &p["experiments"][0];
+    assert_eq!((&e["kind"], &e["weighting"], &e["multiplier"]), (&"time".into(), &"mean".into(), &1.0.into()), "{p}");
+    assert_eq!(e["observables"]["S1"]["values"], hwacha_engine::serde_json::json!([10.0, 8.0]), "{p}");
+    assert_eq!((&p["parameters"][0]["fit"], &p["parameters"][0]["scale"], &p["method"]), (&true.into(), &"lin".into(), &"lm".into()), "{p}");
 }

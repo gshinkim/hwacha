@@ -13,6 +13,7 @@ use egui::RichText;
 use elegance::{SegmentedControl, Theme};
 use hwacha_calibration::data::cell;
 use hwacha_engine::serde_json::{self, Value, json};
+use serde::{Deserialize, Serialize};
 
 /// Per-experiment weighting (FMX 13.6); imported `+/-` errors take precedence where present.
 const WEIGHTINGS: [(&str, &str); 4] = [("mean", "Relative (mean)"), ("meansq", "Relative (mean square)"), ("sd", "Relative (SD)"), ("uniform", "Uniform")];
@@ -20,14 +21,26 @@ const WEIGHTINGS: [(&str, &str); 4] = [("mean", "Relative (mean)"), ("meansq", "
 #[derive(Clone, Copy, PartialEq)]
 enum Tab { Data, Results }
 
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 struct ColMap { column: String, role: String, of: String, target: String, expr: String, conf: Option<f64>, reason: String, missing: u64 }
 /// One dataset. `cells` is the editable grid (the text of every body cell); `parsed` keeps the engine's reading of the file.
 /// `kind`: "time" or "dose" (the first column is then the swept quantity `dose`, one steady state per row).
 /// `on`: ticked in the dataset list, so in the fit. A `cond` value may be the id of a fitted parameter (FMX level 3, unknown).
-struct Experiment { on: bool, id: String, file: String, parsed: Value, cells: Vec<Vec<String>>, map: Vec<ColMap>, cond: Vec<(String, String)>, map_job: Option<Job>,
-                    kind: String, dose: String, weighting: String, multiplier: String }
+/// Saved with the project; a field missing from an older file takes its default.
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct Experiment { on: bool, id: String, file: String, parsed: Value, cells: Vec<Vec<String>>, map: Vec<ColMap>, cond: Vec<(String, String)>,
+                    #[serde(skip)] map_job: Option<Job>, kind: String, dose: String, weighting: String, multiplier: String }
+impl Default for Experiment {
+    fn default() -> Self {
+        Experiment { on: true, id: String::new(), file: String::new(), parsed: Value::Null, cells: vec![], map: vec![], cond: vec![], map_job: None,
+                     kind: "time".into(), dose: String::new(), weighting: "mean".into(), multiplier: "1".into() }
+    }
+}
 /// `by_hand`: the user chose the scale, so bound edits no longer pick it.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
 struct Param { id: String, fit: bool, value: String, lower: String, upper: String, log: bool, by_hand: bool, source: String }
 
 pub struct Calibrate {
@@ -129,6 +142,10 @@ fn model_name(ant: &str) -> String {
 /// The response with an accessible name of its own (a field whose label sits beside it, not in it).
 fn named(r: egui::Response, role: egui::Role, name: &str) -> egui::Response { r.widget_info(|| egui::WidgetInfo::labeled(role, r.enabled(), name)); r }
 fn muted(ui: &egui::Ui, t: impl Into<String>) -> RichText { RichText::new(t.into()).color(Theme::current(ui.ctx()).palette.text_muted) }
+
+impl Default for Param {
+    fn default() -> Self { Param { id: String::new(), fit: true, value: String::new(), lower: String::new(), upper: String::new(), log: false, by_hand: false, source: "user".into() } }
+}
 
 impl Param {
     fn from(v: &Value) -> Param {
@@ -254,7 +271,8 @@ impl Calibrate {
         if self.seen.as_deref() != Some(ctx.antimony()) && self.info.is_none() {
             self.seen = Some(ctx.antimony().to_string());
             self.info = Some(ctx.spawn("model.info", json!({})));
-            if self.params.is_empty() && self.suggest.is_none() { self.suggest = Some(ctx.spawn("calib.suggestParameters", json!({}))); }
+            // a reopened project has its rows but still wants fresh suggestions for Reset to suggested
+            if (self.params.is_empty() || self.suggested.is_empty()) && self.suggest.is_none() { self.suggest = Some(ctx.spawn("calib.suggestParameters", json!({}))); }
         }
         if let Some(Some(r)) = self.info.as_mut().map(Job::take) {
             self.info = None;
@@ -424,6 +442,20 @@ impl Workspace for Calibrate {
     /// FMX's layout needs the width: the Model pane narrows, as for Pathway.
     fn wide(&self) -> bool { true }
     fn request(&self) -> Option<Value> { Some(self.problem()) }
+    /// Everything set up here, by field name, and the last fit; `fit_src` keeps the result current only for the same model text.
+    /// ponytail: DefaultHasher may change between Rust releases, so a rebuilt app can show a saved fit as stale (safe side).
+    fn state(&self) -> Option<Value> {
+        macro_rules! keep { ($($f:ident),*) => { json!({$(stringify!($f): self.$f),*}) } }
+        Some(keep!(exps, sel, params, method, polish, estimate, starts, sampler, seed, maxiter, tol, population, boot_n, boot_kind, plot_exp, resid_show, ran, result, fit_src))
+    }
+    fn restore(&mut self, state: Option<&Value>) {
+        *self = Calibrate::default();
+        let Some(v) = state else { return };
+        // each field on its own: one that does not read keeps its default
+        macro_rules! load { ($($f:ident),*) => { $(if let Some(x) = v.get(stringify!($f)).and_then(|x| serde_json::from_value(x.clone()).ok()) { self.$f = x; })* } }
+        load!(exps, sel, params, method, polish, estimate, starts, sampler, seed, maxiter, tol, population, boot_n, boot_kind, plot_exp, resid_show, ran, result, fit_src);
+        self.sel = self.sel.min(self.exps.len().saturating_sub(1));
+    }
     /// Polls the jobs; the bar above the panels says what the problem is.
     fn controls(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         self.poll(ctx);

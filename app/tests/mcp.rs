@@ -276,3 +276,21 @@ fn mcp_safe_mode_and_png() {
     assert!(m.child.wait().unwrap().success());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Profile likelihood and bootstrap are tools with their own schemas, for the assistant too.
+#[test]
+fn mcp_lists_profile_and_bootstrap() {
+    let (mut m, root) = start("profboot");
+    m.rpc(1, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    let tools = m.rpc(2, "tools/list", json!({}))["result"]["tools"].as_array().unwrap().clone();
+    for n in ["calib_profile", "calib_bootstrap"] {
+        let t = tools.iter().find(|t| t["name"] == n).unwrap_or_else(|| panic!("{n} missing"));
+        assert_eq!(t["inputSchema"]["required"], json!(["problem", "estimate"]), "{t}");
+        assert!(!t["description"].as_str().unwrap().starts_with("Hwacha handler"), "{t}");
+        #[cfg(feature = "assistant")]
+        assert!(hwacha_ai::HWACHA_TOOLS.contains(&n), "{n} is safe");
+    }
+    drop(m.stdin);
+    assert!(m.child.wait().unwrap().success());
+    let _ = std::fs::remove_dir_all(&root);
+}

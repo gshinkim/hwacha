@@ -51,12 +51,14 @@ pub struct Project {
     pub data: Option<(String, serde_json::Value)>,
     /// parameters whose slider the user removed: not given one again when the model reloads
     pub no_slider: Vec<String>,
+    /// The Calibrate workspace as the user left it (`Workspace::state`); None = never opened
+    pub calibration: Option<serde_json::Value>,
 }
 impl Default for Project {
     fn default() -> Self {
         Project { id: String::new(), name: String::new(), created: 0, updated: 0, model: STARTER.into(), time_course: Default::default(),
                   scan: Default::default(), selection: vec![], x_axis: "time".into(), sliders: vec![], history: vec![],
-                  line_width: 2.0, colors: Default::default(), y_fixed: false, y_min: 0.0, y_max: 1.0, grid: true, grid_strength: 1.0, scan_colors: 0, data: None, no_slider: vec![] }
+                  line_width: 2.0, colors: Default::default(), y_fixed: false, y_min: 0.0, y_max: 1.0, grid: true, grid_strength: 1.0, scan_colors: 0, data: None, no_slider: vec![], calibration: None }
     }
 }
 impl Project {

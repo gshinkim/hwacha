@@ -319,6 +319,7 @@ impl State {
         let _ = self.store.save_settings(&self.settings);
         self.editor = Editor::new(p.model.clone());
         self.saved = fingerprint(&p);
+        for w in self.workspaces.iter_mut().filter(|w| w.name() == "calibration") { w.restore(p.calibration.as_ref()); }
         self.project = Some(p);
         self.outcome = None;
         self.steady = None;
@@ -331,6 +332,7 @@ impl State {
     pub(crate) fn save_now(&mut self) -> bool {
         let Some(p) = &mut self.project else { return true };
         p.model = self.editor.text.clone();
+        p.calibration = self.workspaces.iter().find(|w| w.name() == "calibration").and_then(|w| w.state());
         let fp = fingerprint(p);
         if fp == self.saved { return true; }
         p.updated = project::now();

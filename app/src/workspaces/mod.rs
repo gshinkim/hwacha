@@ -75,6 +75,10 @@ pub trait Workspace {
     fn wide(&self) -> bool { false }
     /// What the workspace would send to the engine now, as JSON (tests).
     fn request(&self) -> Option<Value> { None }
+    /// What the workspace keeps in the project file (Calibrate only, so far); None = nothing.
+    fn state(&self) -> Option<Value> { None }
+    /// Back to the state an opened project saved; None: the project has none (start fresh).
+    fn restore(&mut self, _state: Option<&Value>) {}
 }
 
 /// Every workspace the app shows, in toolbar and tab order. One line per workspace.

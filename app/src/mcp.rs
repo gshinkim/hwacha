@@ -433,6 +433,7 @@ fn tools(reg: &Registry) -> Vec<Tool> {
                        "objective": {"enum": ["sse", "wlsq", "gauss_nll"]}, "method": {"type": "string"}, "options": any},
         "required": ["experiments", "parameters"]});
     let sel = json!({"type": "array", "items": {"type": "string"}});
+    let est = json!({"type": "object", "additionalProperties": {"type": "number"}, "description": "The fit's estimates by parameter id, in model units."});
     let mut t: Vec<Tool> = vec![];
     let mut add = |name: &str, desc: &str, schema: Value, run: Run| t.push(Tool { name: name.into(), desc: desc.into(), schema, run });
 
@@ -626,6 +627,11 @@ fn tools(reg: &Registry) -> Vec<Tool> {
         ("calib.suggestParameters", obj(json!({}), &[])),
         ("calib.validate", obj(json!({"problem": problem}), &["problem"])),
         ("calib.fit", obj(json!({"problem": problem}), &["problem"])),
+        ("calib.profile", obj(json!({"problem": problem, "estimate": est, "params": sel.clone(),
+            "level": {"type": "number", "default": 0.95, "description": "Confidence level of the threshold."}}), &["problem", "estimate"])),
+        ("calib.bootstrap", obj(json!({"problem": problem, "estimate": est, "n": {"type": "integer", "default": 200, "minimum": 1},
+            "kind": {"enum": ["nonparametric", "parametric"], "default": "nonparametric"}, "seed": {"type": "integer", "default": 0},
+            "level": {"type": "number", "default": 0.95}}), &["problem", "estimate"])),
         ("val.tools", obj(json!({}), &[])),
         ("val.runAll", json!({"type": "object", "properties": {"tools": {"type": "array", "items": {"type": "string"}}, "data": any, "options": any}, "additionalProperties": true})),
         ("pathway.graph", obj(json!({}), &[])),
@@ -641,6 +647,9 @@ fn tools(reg: &Registry) -> Vec<Tool> {
     let descs: HashMap<&str, &str> = HashMap::from([
         ("calib.fit", "Fit model parameters to data (any method in the calibration contract). Long; reports progress."),
         ("calib.validate", "Check a calibration problem for errors and warnings before fitting."),
+        ("calib.profile", "Profile likelihood of a fit: each parameter's objective curve around the estimate, its confidence interval \
+            and whether it is identifiable. Long; reports progress."),
+        ("calib.bootstrap", "Bootstrap a fit: refit n resampled datasets; each parameter's median and confidence interval. Long; reports progress."),
         ("calib.parseData", "Parse CSV/TSV/JSON experimental data text into columns and rows."),
         ("calib.suggestMapping", "Suggest which model observable each data column maps to, with confidence."),
         ("calib.suggestParameters", "Suggest fit parameters and heuristic bounds for the loaded model."),
