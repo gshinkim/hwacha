@@ -243,6 +243,7 @@ File split: `calibration.rs` (state, polling, problem JSON, `Workspace` impl), `
   - egui keeps panel sizes in its memory, which covers "splitter positions stored".
   - `Calibrate.tab: Tab` with `enum Tab { Data, Results }`.
   - Remove `STEPS`, `PRESETS` and `step`.
+  - A model text change (compare the `AppCtx` source hash each frame) marks the last result stale, with the report header `Model changed since this fit`. Test: `model_change_marks_stale`.
 
 - [ ] **Step 1: Write the failing test**
   - `calibrate_fmx_layout`: open Calibrate with the default model.
