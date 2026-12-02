@@ -73,7 +73,13 @@ fn header(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
 
 /// A text field with an accessible name (the grid has no label above its fields).
 fn field(ui: &mut egui::Ui, text: &mut String, name: &str, salt: impl std::hash::Hash + std::fmt::Debug, hint: &str) -> egui::Response {
-    named(ui.add_sized([58.0, 22.0], TextInput::new(text).hint(hint).compact(true).desired_width(58.0).id_salt(salt)), Role::TextInput, name)
+    let r = named(ui.add_sized([58.0, 22.0], TextInput::new(text).hint(hint).compact(true).desired_width(58.0).id_salt(salt)), Role::TextInput, name);
+    // a typed value that is not a number blocks Run; mark it where it was typed
+    if !text.trim().is_empty() && parse_num(text).is_none() {
+        ui.painter().rect_stroke(r.rect, 2.0, egui::Stroke::new(1.5, Theme::current(ui.ctx()).palette.red), egui::StrokeKind::Inside);
+        return r.on_hover_text(format!("{name} must be a number"));
+    }
+    r
 }
 
 fn table(c: &mut Calibrate, ui: &mut egui::Ui) {
@@ -197,8 +203,6 @@ fn run(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
             let p = c.problem();
             c.fit = Some(ctx.spawn("calib.fit", json!({"problem": p})));
             (c.trace, c.last, c.error, c.note, c.pending) = (vec![], None, None, None, Some((p, c.model)));
-            // a profile or bootstrap belongs to the fit it started from
-            (c.stats, c.lower_stats) = (None, false);
         }
         let stop = named(ui.add(Button::new("Cancel").outline().enabled(running)), Role::Button, "Cancel fit")
             .on_hover_text("Stops the fit and keeps the best parameters found so far");

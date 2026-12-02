@@ -225,6 +225,7 @@ pub(super) fn verdicts(st: &Value) -> Vec<String> {
     if st["kind"] == "bootstrap" && f(&st["nFailed"]) > 0.0 { out.push(format!("{} replicate(s) failed or ran out of evaluations", f(&st["nFailed"]))); }
     if !st["better"].is_null() { out.push("a profile point beats the estimate: the fit did not reach the optimum; fit again".into()); }
     if st["status"] == "cancelled" { out.push("cancelled: only the part that finished is shown".into()); }
+    if let Some(e) = st["error"].as_str() { out.push(format!("stopped with an error: {e}; only the part that finished is shown")); }
     out
 }
 
@@ -232,6 +233,12 @@ pub(super) fn verdicts(st: &Value) -> Vec<String> {
 mod tests {
     use egui_kittest::{Harness, kittest::Queryable};
     use hwacha_engine::serde_json::json;
+
+    #[test]
+    fn stats_error_says_so() {
+        let st = json!({"kind": "profile", "params": [], "error": "boom"});
+        assert!(super::verdicts(&st).iter().any(|l| l.contains("stopped with an error: boom")));
+    }
 
     /// Estimated noise (gauss_nll): the engine has no SSR AIC there, so the report gives the likelihood's AIC, AICc and BIC.
     #[test]

@@ -9,6 +9,8 @@ use hwacha_engine::serde_json::json;
 
 /// Width of one grid column: its header, mapping select and cells.
 const COL_W: f32 = 84.0;
+/// Width of the Kind label and its Time course / Dose response control.
+const KIND_W: f32 = 250.0;
 
 /// The model line, beside the Data / Results tabs: it names the model, with a link to the editor.
 pub(super) fn model_line(ui: &mut egui::Ui, ctx: &mut AppCtx) {
@@ -50,8 +52,7 @@ fn datasets(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
             if let Some(p) = share[&e.id].as_f64() {
                 ui.label(muted(ui, if p < 1.0 { "<1%".into() } else { format!("{p:.0}%") })).on_hover_text("Share of the total error in the last fit");
             }
-            let what = if e.cond.is_empty() { format!("{} mapped", mapped(e)) }
-                       else { e.cond.iter().map(|(k, v)| format!("{} {v}", base(k))).collect::<Vec<_>>().join(", ") };
+            let what = if e.cond.is_empty() { format!("{} mapped", mapped(e)) } else { conds(e, &c.params) };
             ui.add(egui::Label::new(muted(ui, what)).truncate());
         });
     }
@@ -63,6 +64,12 @@ fn datasets(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
             c.sel = c.sel.saturating_sub(1);
         }
     });
+}
+
+/// What a dataset sets, as "S1 10, k1 (fit)": an unknown condition (a fitted parameter) shows as "(fit)".
+fn conds(e: &Experiment, params: &[Param]) -> String {
+    e.cond.iter().map(|(k, v)| if params.iter().any(|p| p.id == *v && p.source == "condition") { format!("{} (fit)", base(k)) } else { format!("{} {v}", base(k)) })
+        .collect::<Vec<_>>().join(", ")
 }
 
 /// Removes the fitted parameter a condition value names (an unknown condition); returns its start value.
@@ -77,7 +84,8 @@ fn conditions(e: &mut Experiment, sel: usize, keys: &[String], params: &mut Vec<
     egui::Grid::new(("cal_cond", sel)).num_columns(4).spacing([8.0, 4.0]).show(ui, |ui| {
         for (i, (k, v)) in e.cond.iter_mut().enumerate() {
             let mut unknown = params.iter().any(|p| p.id == *v && p.source == "condition");
-            ui.add(Select::strings(("cal_ck", sel, i), k, keys.to_vec()).width(130.0));
+            // the parameter is named after the quantity: untick unknown to change it
+            named(ui.add_enabled(!unknown, Select::strings(("cal_ck", sel, i), k, keys.to_vec()).width(130.0)), Role::ComboBox, "Quantity");
             ui.add_enabled(!unknown, TextInput::new(v).desired_width(80.0).id_salt(("cal_cv", sel, i)));
             if ui.add(Checkbox::new(&mut unknown, "unknown, estimate it")).changed() {
                 if unknown {
@@ -120,6 +128,9 @@ fn sources(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
         let none = c.exps.is_empty();
         if ui.add(Button::new("Clear").outline().enabled(!none).disabled_reason(none.then_some("No data to clear"))).on_hover_text("Removes every experiment and its data").clicked() {
             (c.exps, c.sel) = (vec![], 0);
+            // tables still being read, and the unknown conditions' parameters, go too
+            c.parsing.clear();
+            c.params.retain(|p| p.source != "condition");
         }
         if ui.add(Button::new("Import PEtab…").outline().enabled(c.petab.is_none()))
             .on_hover_text("A PEtab problem YAML: its experiments, observables and parameters, and its SBML model (shown for review before it replaces yours)").clicked() {
@@ -138,9 +149,23 @@ fn sources(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
     }
 }
 
+/// The problem as it would be sent, in one line: "2 data sets · 32 measurements · 2 species · 1 condition · 3 parameters to fit".
+fn summary(c: &Calibrate) -> String {
+    let pr = c.problem();
+    let ex = pr["experiments"].as_array().cloned().unwrap_or_default();
+    let obs: Vec<_> = ex.iter().flat_map(|e| e["observables"].as_object().into_iter().flat_map(|o| o.values())).collect();
+    let meas = obs.iter().flat_map(|o| o["values"].as_array().into_iter().flatten()).filter(|v| !v.is_null()).count();
+    let species: std::collections::BTreeSet<String> = obs.iter().map(|o| s(&o["expr"])).collect();
+    let conds: std::collections::BTreeSet<&String> = ex.iter().flat_map(|e| e["conditions"].as_object().into_iter().flat_map(|c| c.keys())).collect();
+    let fit = pr["parameters"].as_array().into_iter().flatten().filter(|p| p["fit"] == true).count();
+    let n = |k: usize, w: &str| format!("{k} {w}{}", if k == 1 { "" } else { "s" });
+    format!("{} · {} · {} species · {} · {} to fit", n(ex.len(), "data set"), n(meas, "measurement"), species.len(), n(conds.len(), "condition"), n(fit, "parameter"))
+}
+
 fn experiment(c: &mut Calibrate, ui: &mut egui::Ui) {
     let sel = c.sel.min(c.exps.len().saturating_sub(1));
     let many = c.exps.len() > 1;
+    let summary = summary(c);
     let Some(e) = c.exps.get_mut(sel) else { return };
     let p = e.parsed.clone();
     let (layout, time) = (s(&p["layout"]), p["timeColumn"].as_str().map(String::from));
@@ -152,9 +177,13 @@ fn experiment(c: &mut Calibrate, ui: &mut egui::Ui) {
     }
     let dose_keys: Vec<String> = c.cond_keys.iter().filter(|k| !k.starts_with("init(")).cloned().collect();
     // labels beside the fields, not above: the grid keeps the height
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Experiment");
         named(ui.add(TextInput::new(&mut e.id).desired_width(80.0).id_salt(("cal_eid", sel))), Role::TextInput, "Experiment");
+        // a narrow pane puts Kind on a line of its own, label and control together
+        // ponytail: Kind's width at the default font; measure it if the text size setting makes this wrap wrong
+        if ui.available_size_before_wrap().x < KIND_W { ui.end_row(); }
+        ui.label("Kind");
         let mut k = (e.kind == "dose") as usize;
         ui.add(SegmentedControl::new(&mut k, ["Time course", "Dose response"]).id_salt(("cal_kind", sel)));
         e.kind = if k == 1 { "dose" } else { "time" }.into();
@@ -167,6 +196,10 @@ fn experiment(c: &mut Calibrate, ui: &mut egui::Ui) {
             named(ui.add(Select::strings(("cal_dose", sel), &mut e.dose, dose_keys.clone()).width(130.0)), Role::ComboBox, "Swept quantity")
                 .on_hover_text("The boundary species or parameter the first column sets: one steady state per row");
         });
+        // the data sets it per row, so the problem leaves its parameter row out
+        if e.on && c.params.iter().any(|p| p.fit && p.id == e.dose) {
+            ui.label(RichText::new(format!("{} is the swept quantity of {}; it is not fitted", e.dose, e.id)).color(Theme::current(ui.ctx()).palette.amber));
+        }
     }
     ui.horizontal_wrapped(|ui| {
         ui.label("Weighting");
@@ -179,15 +212,14 @@ fn experiment(c: &mut Calibrate, ui: &mut egui::Ui) {
             ui.painter().rect_stroke(m.rect, 2.0, egui::Stroke::new(1.5, Theme::current(ui.ctx()).palette.red), egui::StrokeKind::Inside);
             m.on_hover_text("The multiplier must be a positive number");
         }
-        ui.add(egui::Label::new(muted(ui, format!("{} rows, {} mapped", e.cells.len(), mapped(e)))).wrap_mode(egui::TextWrapMode::Extend))
-            .on_hover_text(format!("{}: {layout} layout, time column: {}", e.file, time.as_deref().unwrap_or("none")));
     });
+    ui.label(muted(ui, summary)).on_hover_text(format!("{}: {layout} layout, time column: {}", e.file, time.as_deref().unwrap_or("none")));
     // the grid takes the pane's height, leaving the conditions line under it in view
     grid(e, sel, &c.targets, ui, if many { 38.0 } else { 0.0 });
     if many {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let now = if e.cond.is_empty() { "same as the model".to_string() } else { e.cond.iter().map(|(k, v)| format!("{} {v}", base(k))).collect::<Vec<_>>().join(", ") };
+            let now = if e.cond.is_empty() { "same as the model".to_string() } else { conds(e, &c.params) };
             ui.label(muted(ui, format!("Conditions: {now}")));
             if ui.add(Button::new(if c.cond_open { "Done" } else { "Change…" }).outline()).clicked() { c.cond_open = !c.cond_open; }
         });
@@ -219,7 +251,7 @@ fn grid(e: &mut Experiment, sel: usize, targets: &[String], ui: &mut egui::Ui, b
         for (j, c) in cols.iter().enumerate() {
             let Some(m) = e.map.iter_mut().find(|m| &m.column == c) else { ui.label(""); continue };
             let numeric = (0..e.cells.len()).any(|i| matches!(cell(e.cells[i].get(j).map_or("", |t| t)), Ok(Some(_))));
-            if Some(j) == x { ui.label(muted(ui, if e.kind == "dose" { "dose" } else { "time" })); }
+            if Some(j) == x || m.role == "time" { ui.label(muted(ui, if Some(j) == x && e.kind == "dose" { "dose" } else { "time" })); }
             else if m.role == "sd" || m.role == "se" { ui.label(muted(ui, format!("{} of {}", m.role, m.of))).on_hover_text(if m.role == "sd" { "standard deviation" } else { "standard error" }); }
             else if ["condition", "replicate"].contains(&m.role.as_str()) || (m.role == "label" && !numeric) { ui.label(muted(ui, format!("{}, not fitted", m.role))); }
             else {
@@ -267,4 +299,32 @@ fn expressions(e: &mut Experiment, sel: usize, ui: &mut egui::Ui) {
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Calibrate, Experiment, Param, sources};
+    use crate::workspaces::AppCtx;
+    use egui_kittest::kittest::Queryable;
+    use hwacha_engine::serde_json::json;
+
+    /// Clear drops tables still being read (they would come back) and the unknown conditions' parameter rows.
+    #[test]
+    fn clear_drops_parsing_and_condition_rows() {
+        let runner = crate::jobs::Runner::new(egui::Context::default());
+        let mut c = Calibrate::default();
+        c.exps.push(Experiment::default());
+        c.params = vec![Param { id: "k1".into(), ..Default::default() }, Param { id: "e_S1".into(), source: "condition".into(), ..Default::default() }];
+        c.parsing.push(("late.csv".into(), runner.spawn(|_| Ok(json!({})))));
+        let mut h = egui_kittest::Harness::new_ui_state(move |ui, c: &mut Calibrate| {
+            let (theme, mut proposal) = (elegance::Theme::current(ui.ctx()), None);
+            let ctx = AppCtx { antimony: "", theme: &theme, proposal: &mut proposal, runner: &runner, time_course: Default::default(), x_axis: String::new(), graph: None, edit_model: false };
+            sources(c, ui, &ctx);
+        }, c);
+        h.get_by_label("Clear").click();
+        h.run_steps(3);
+        let c = h.state();
+        assert!(c.exps.is_empty() && c.parsing.is_empty(), "no table left to come back");
+        assert_eq!(c.params.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["k1"], "the condition's parameter goes, the model's stays");
+    }
 }

@@ -19,8 +19,8 @@ The mapping (`nitro::map`):
   residual RMS at the start values).
 - Fitted parameters are table rows with their bounds and scale. Fixed parameters are rows with their value.
 
-Not expressible, so refused with the reason: models with species that have only substance units (their engine
-observable is an amount, Hwacha's a concentration), delays, algebraic rules, events with a delay or assigning
+Species that have only substance units are fitted with `[S]` read as amount / compartment; a condition or dose
+on such a species is refused (it would set the amount). Not expressible, so refused with the reason: delays, algebraic rules, events with a delay or assigning
 parameters or compartments, and estimated compartment sizes that hold species. These problems cannot be fitted.
 
 Simulation accuracy: the engine integrates at rtol 1e-8 and atol 1e-12, where RoadRunner's default is rtol 1e-6.

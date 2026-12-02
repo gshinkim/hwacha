@@ -89,7 +89,7 @@ fn pasted(light: bool, tag: &str) -> Harness<'static, HwachaApp> {
     h.query_all_by_label("Calibrate").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
     h.run_steps(4);
     paste(&mut h);
-    steps_until(&mut h, "parse and mapping", |h| h.query_by_label("8 rows, 2 mapped").is_some());
+    steps_until(&mut h, "parse and mapping", |h| h.query_by_label_contains("16 measurements · 2 species").is_some());
     h
 }
 
@@ -245,7 +245,7 @@ fn bad_cell_blocks_run() {
     assert!(run.accesskit_node().is_disabled(), "Run is disabled while a cell is unreadable");
     run.hover();
     h.run_steps(30);
-    assert!(h.query_by_label_contains("row 0 column S1").is_some(), "Run's hover names the bad cell");
+    assert!(h.query_by_label_contains("row 1 column S1").is_some(), "Run's hover names the bad cell");
 }
 
 /// A Multiplier that does not read as a number ("0,5") goes to the engine as typed: validation names it and Run waits.
@@ -624,7 +624,7 @@ fn dose_fit_plots_vs_dose() {
     h.query_all_by_label("Table").last().unwrap().type_text("D,P\n1,2\n2,4\n4,8\n8,16\n");
     h.run_steps(2);
     h.get_by_label("Add as experiment").click();
-    steps_until(&mut h, "parse and mapping", |h| h.query_by_label_contains("4 rows, 1 mapped").is_some());
+    steps_until(&mut h, "parse and mapping", |h| h.query_by_label_contains("· 1 species").is_some());
     h.get_by_label("Dose response").click();
     h.run_steps(3);
     let e = &problem(&h)["experiments"][0];
@@ -865,4 +865,101 @@ fn error_bars_snapshot_dark() {
     run_fit(&mut h);
     away(&mut h);
     h.snapshot_options("calibration_errorbars_dark", &SnapshotOptions::new().max_failed_pixels(400));
+}
+
+// ---------------------------------------------------------------- fix-data: Data tab fixes
+
+/// The Calibrate tab open on the model, with `text` pasted as one dataset.
+fn pasted_text(tag: &str, text: &str) -> Harness<'static, HwachaApp> {
+    let mut h = harness(false, tag);
+    h.state_mut().set_editor_text(ANT);
+    h.query_all_by_label("Calibrate").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
+    h.run_steps(4);
+    h.get_by_label("Paste…").click();
+    h.run_steps(3);
+    h.query_all_by_label("Table").last().unwrap().click();
+    h.run_steps(2);
+    h.query_all_by_label("Table").last().unwrap().type_text(text);
+    h.run_steps(2);
+    h.get_by_label("Add as experiment").click();
+    h
+}
+
+/// Run's hover text contains `part`, read after hovering Run.
+fn run_why(h: &mut Harness<'_, HwachaApp>, part: &str) -> bool {
+    h.get_by_label("Run fit").hover();
+    h.run_steps(30);
+    h.query_by_label_contains(part).is_some()
+}
+
+/// A mapped column where no cell reads as a number still marks its cells and blocks Run.
+#[test]
+fn all_junk_mapped_column_blocks_run() {
+    let mut h = pasted(false, "alljunk");
+    steps_until(&mut h, "validation", |h| h.query_by_label("Problem is valid.").is_some());
+    for i in 0..8 { set_cell(&mut h, &format!("S1 (uM) row {i}"), "x"); }
+    assert!(h.get_by_label("Run fit").accesskit_node().is_disabled());
+    assert!(run_why(&mut h, "row 1 column S1 (uM)"), "Run's hover names the first bad cell");
+}
+
+/// A run option that is not a number blocks Run and says which field.
+#[test]
+fn bad_option_blocks_run() {
+    let mut h = with_params("badopt");
+    steps_until(&mut h, "validation", |h| h.query_by_label("Problem is valid.").is_some());
+    commit(&mut h, "Max iterations", "lots");
+    assert!(h.get_by_label("Run fit").accesskit_node().is_disabled(), "Run waits for a numeric Max iterations");
+    assert!(run_why(&mut h, "Max iterations must be a number"));
+}
+
+/// Dose response: a time column that is not the first column is labelled, not offered for mapping.
+#[test]
+fn dose_time_column_not_first_is_label() {
+    let mut h = pasted_text("dose-time", "k1,time,S1\n0.1,0,1\n0.2,1,2\n0.4,2,3\n");
+    steps_until(&mut h, "parse", |h| h.query_by_label("Dose response").is_some());
+    h.get_by_label("Dose response").click();
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_label("time").count(), 2, "the header and its muted label, no mapping select");
+}
+
+// Clear (still-reading tables, unknown-condition rows): unit test `clear_drops_parsing_and_condition_rows` in
+// src/workspaces/calibration/data_tab.rs, since a click cannot be timed to land while a paste is still being read.
+
+/// The Kind control has a label, like Experiment and Weighting.
+#[test]
+fn kind_has_label() {
+    let h = pasted(false, "kind");
+    assert!(h.query_by_label("Kind").is_some());
+}
+
+/// An unknown condition reads "S1 (fit)" in the dataset list and the conditions line; its quantity is locked.
+#[test]
+fn unknown_condition_reads_fit() {
+    let mut h = two(false, "unknown-fit");
+    for l in ["Change…", "+ add", "unknown, estimate it"] {
+        h.get_by_label(l).scroll_to_me();
+        h.run_steps(3);
+        h.get_by_label(l).click();
+        h.run_steps(3);
+    }
+    assert!(h.query_by_label("S1 (fit)").is_some(), "the dataset row");
+    assert!(h.query_by_label("Conditions: S1 (fit)").is_some(), "the conditions line");
+    assert!(h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Quantity").accesskit_node().is_disabled(), "the quantity is locked while unknown");
+}
+
+/// The problem summary line counts data sets, measurements, species, conditions and parameters to fit.
+#[test]
+fn problem_summary_line() {
+    let mut h = with_params("summary");
+    steps_until(&mut h, "summary", |h| h.query_by_label("1 data set · 16 measurements · 2 species · 0 conditions · 2 parameters to fit").is_some());
+}
+
+/// A fitted parameter that a dose response sweeps says it is not fitted.
+#[test]
+fn dose_swept_param_note() {
+    let mut h = with_params("dose-note");
+    h.get_by_label("Dose response").click();
+    h.run_steps(3);
+    let id = problem(&h)["experiments"][0]["id"].as_str().unwrap().to_string();
+    assert!(h.query_by_label(&format!("k1 is the swept quantity of {id}; it is not fitted")).is_some());
 }

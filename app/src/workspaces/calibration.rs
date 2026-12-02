@@ -209,10 +209,10 @@ impl Experiment {
         self.parsed["timeColumn"].as_str().and_then(|t| self.columns().iter().position(|c| c == t))
     }
     fn read(&self, i: usize, j: usize) -> Option<(f64, Option<f64>)> { cell(self.cells.get(i).and_then(|r| r.get(j)).map_or("", |t| t)).ok().flatten() }
-    /// Each unreadable cell in a column that also holds numbers, as calib.parseData reports them: (row, column index, message).
+    /// Each unreadable cell in a mapped column or one that also holds numbers, as calib.parseData reports them: (row, column index, message).
     fn cell_errors(&self) -> Vec<(usize, usize, String)> {
-        let n = self.columns().len();
-        (0..n).filter(|&j| (0..self.cells.len()).any(|i| self.read(i, j).is_some()))
+        let cols = self.columns();
+        (0..cols.len()).filter(|&j| self.map.iter().any(|m| m.column == cols[j] && !m.target.is_empty()) || (0..self.cells.len()).any(|i| self.read(i, j).is_some()))
             .flat_map(|j| self.cells.iter().enumerate().filter_map(move |(i, r)| cell(r.get(j).map_or("", |t| t)).err().map(|m| (i, j, m)))).collect()
     }
 
@@ -260,9 +260,13 @@ impl Calibrate {
                            "local": if hybrid { "lm" } else { "trf" }, "global": if hybrid { json!(self.method) } else { Value::Null }}})
     }
 
-    /// What blocks Run in the grid: the first unreadable cell, as "<dataset> row R column C: <message>".
+    /// What blocks Run before validation: the first unreadable cell, as "<dataset> row R column C: <message>" (R from 1),
+    /// or a shown run option that is not a number (empty is the default).
     fn cell_error(&self) -> Option<String> {
-        self.exps.iter().filter(|e| e.on).find_map(|e| e.cell_errors().into_iter().next().map(|(i, j, m)| format!("{} row {i} column {}: {m}", e.id, e.columns()[j])))
+        let (global, multi) = (params::global(&self.method), self.method == "multistart");
+        self.exps.iter().filter(|e| e.on).find_map(|e| e.cell_errors().into_iter().next().map(|(i, j, m)| format!("{} row {} column {}: {m}", e.id, i + 1, e.columns()[j])))
+            .or_else(|| [("Max iterations", &self.maxiter, true), ("Tolerance", &self.tol, true), ("Population size", &self.population, global), ("Starts", &self.starts, multi), ("Seed", &self.seed, global || multi)]
+                .into_iter().find(|(_, t, shown)| *shown && !t.trim().is_empty() && parse_num(t).is_none()).map(|(n, ..)| format!("{n} must be a number")))
     }
 
     /// The model text changed since the last fit (and is not the fitted model applied).
@@ -356,7 +360,8 @@ impl Calibrate {
                 self.stat = None;
                 match r {
                     Ok(mut v) => { v["kind"] = self.stats.as_ref().map_or(Value::Null, |st| st["kind"].clone()); self.stats = Some(v); }
-                    Err(e) => { self.stats = None; ctx.error(e); }
+                    // the parameters finished so far stay; the error says why the rest are missing
+                    Err(e) => { if let Some(st) = &mut self.stats { st["error"] = json!(e); } ctx.error(e) }
                 }
             }
         }
@@ -374,7 +379,9 @@ impl Calibrate {
                             if let Some(p) = self.params.iter_mut().find(|p| p.id == s(&q["id"])) { p.value = num(f(&q["estimate"])); }
                         }
                         if let Some((p, m)) = self.pending.take() { (self.ran, self.fit_src[0]) = (Some(p), m); }
-                        self.fit_src[1] = hash(&s(&v["antimony"])); self.result = Some(v); self.tab = Tab::Results; self.error = None;
+                        self.fit_src[1] = hash(&s(&v["antimony"])); self.result = Some(v);
+                        // a profile or bootstrap belongs to the fit it started from: a new fit replaces them
+                        (self.stats, self.lower_stats) = (None, false); self.tab = Tab::Results; self.error = None;
                     }
                     Err(e) => { self.pending = None; self.error = Some(e); }
                 }
@@ -501,5 +508,19 @@ mod tests {
         let mut sorted = keys.clone();
         sorted.sort();
         assert_eq!(keys, sorted);
+    }
+
+    /// A profile that ends in an error keeps the parameters it finished.
+    #[test]
+    fn stats_error_keeps_partials() {
+        use super::{AppCtx, json};
+        let runner = crate::jobs::Runner::new(egui::Context::default());
+        let mut c = Calibrate::default();
+        c.stats = Some(json!({"kind": "profile", "params": [{"id": "k1"}]}));
+        c.stat = Some(runner.spawn(|_| Err(hwacha_engine::Error::runtime("boom"))));
+        let (theme, mut proposal) = (elegance::Theme::current(&runner.egui), None);
+        let mut ctx = AppCtx { antimony: "", theme: &theme, proposal: &mut proposal, runner: &runner, time_course: Default::default(), x_axis: String::new(), graph: None, edit_model: false };
+        while c.stat.is_some() { c.poll(&mut ctx); std::thread::sleep(std::time::Duration::from_millis(5)); }
+        assert_eq!(c.stats.expect("stats kept")["params"][0]["id"], "k1");
     }
 }
