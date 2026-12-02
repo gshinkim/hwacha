@@ -6,6 +6,16 @@ use egui::{RichText, Role};
 use elegance::{Badge, BadgeTone, Button, Callout, CalloutTone, Select, TextInput, Theme};
 use hwacha_engine::serde_json::{self, Value, json};
 
+/// Why a stale result's actions are off.
+pub(super) const STALE: &str = "Model changed since this fit: fit it again first";
+
+/// The engine's refusal of the Python script for `ran` (calib.script checks the problem before it reads the model), if any.
+fn script_refusal(ran: &Value) -> Option<String> {
+    let (_, h) = hwacha_calibration::handlers().into_iter().find(|h| h.0 == "calib.script")?;
+    // ponytail: writes the whole script each frame the Results tab paints (a string copy); cache per fit if it shows
+    h(&hwacha_engine::Ctx::new(Default::default(), |_| {}, Default::default()), &json!({"problem": ran})).err().map(|e| e.message)
+}
+
 pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
     let Some(r) = c.result.clone() else { ui.label(muted(ui, "No fit yet. Run one below; the result appears here.")); return };
     egui::ScrollArea::both().id_salt("cal_results").auto_shrink([false, false]).show(ui, |ui| {
@@ -30,7 +40,8 @@ fn actions(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx, r: &Value) {
         if ui.add(Button::new("Export CSV").outline()).on_hover_text("Fitted trajectories and data, long format").clicked() {
             c.save(ctx, "CSV", "csv", "calibration.csv", c.csv(r));
         }
-        if ui.add(Button::new("Export Python script").outline().enabled(c.script.is_none()))
+        let why = c.ran.as_ref().and_then(script_refusal);
+        if ui.add(Button::new("Export Python script").outline().enabled(c.script.is_none()).disabled_reason(why))
             .on_hover_text("A standalone script that repeats this fit with tellurium_nitro and scipy, for your own Python. Hwacha does not run it.").clicked() {
             c.script = Some(ctx.spawn("calib.script", json!({"problem": c.ran})));
         }
@@ -40,8 +51,9 @@ fn actions(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx, r: &Value) {
 /// [Profile likelihood…] [Bootstrap…], and while one runs its progress and Cancel. Results go to the lower-right view.
 fn uncertainty(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
     ui.horizontal_wrapped(|ui| {
-        let why = if c.fit.is_some() { Some("A fit is running") } else if c.stale() { Some("Model changed since this fit: fit it again first") } else { None };
-        let can = c.stat.is_none() && why.is_none();
+        let why = if c.fit.is_some() { Some("A fit is running") } else if c.stat.is_some() { Some("Wait for the profile or bootstrap, or cancel it") }
+            else if c.stale() { Some(STALE) } else { None };
+        let can = why.is_none();
         if ui.add(Button::new("Profile likelihood…").outline().enabled(can).disabled_reason(why))
             .on_hover_text("Moves each fitted parameter away from its estimate, refitting the others, until the fit is significantly worse (95%)").clicked() {
             c.start_stats(ctx, "profile", json!({}));
@@ -52,16 +64,20 @@ fn uncertainty(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         ui.add_enabled_ui(can, |ui| menu.ui(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Replicates");
-                named(ui.add(TextInput::new(&mut c.boot_n).desired_width(70.0).id_salt("cal_boot_n")), Role::TextInput, "Replicates");
+                let n = named(ui.add(TextInput::new(&mut c.boot_n).desired_width(70.0).id_salt("cal_boot_n")), Role::TextInput, "Replicates");
+                if whole(&c.boot_n).is_none() {
+                    ui.painter().rect_stroke(n.rect, 2.0, egui::Stroke::new(1.5, Theme::current(ui.ctx()).palette.red), egui::StrokeKind::Inside);
+                    n.on_hover_text("Replicates must be a whole number, 1 or more");
+                }
             });
             ui.add(Select::strings("cal_boot_kind", &mut c.boot_kind, ["nonparametric", "parametric"]).label("Kind"))
                 .on_hover_text("nonparametric: resample the residuals; parametric: simulate new noise at the fitted sigma");
-            let n = parse_num(&c.boot_n).filter(|n| *n >= 1.0);
+            let n = whole(&c.boot_n);
             if ui.add(Button::new("Start bootstrap").enabled(n.is_some())).clicked() {
                 c.start_stats(ctx, "bootstrap", json!({"n": n.unwrap_or(200.0) as u64, "kind": c.boot_kind}));
                 ui.close();
             }
-        }).0.on_hover_text("Refits many resampled data sets: percentile intervals for every fitted parameter"));
+        }).0.on_hover_text(why.unwrap_or("Refits many resampled data sets: percentile intervals for every fitted parameter")).on_disabled_hover_text(why.unwrap_or_default()));
         if let Some(j) = &c.stat {
             ui.spinner();
             let l = c.stat_last.clone().unwrap_or(Value::Null);
@@ -73,6 +89,9 @@ fn uncertainty(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         }
     });
 }
+
+/// A replicate count: a whole number, 1 or more.
+fn whole(t: &str) -> Option<f64> { parse_num(t).filter(|n| *n >= 1.0 && n.fract() == 0.0) }
 
 fn report(c: &Calibrate, ui: &mut egui::Ui, ctx: &AppCtx, r: &Value) {
     let status = s(&r["status"]);
