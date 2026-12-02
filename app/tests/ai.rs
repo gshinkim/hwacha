@@ -158,3 +158,53 @@ fn assistant_dark() { chat(false, "assistant_dark"); }
 
 #[test]
 fn assistant_light() { chat(true, "assistant_light"); }
+
+/// Drag the conversation card's top edge: it follows the pointer 1:1 and holds still when the pointer does.
+#[test]
+fn chat_resize_follows_pointer() {
+    let dir = std::env::temp_dir().join(format!("hwacha-ai-ui-resize-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("chats")).unwrap();
+    let chat = r#"{"id":"c1","title":"Hello","updated":1,"messages":[{"user":true,"text":"Hello"},{"user":false,"text":"Hi there."}]}"#;
+    std::fs::write(dir.join("chats/c1.json"), chat).unwrap();
+    let mut h = Harness::builder().with_size(egui::vec2(1360.0, 860.0)).with_pixels_per_point(1.0)
+        .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), HwachaApp::new(egui::Context::default(), Some(dir)));
+    h.run_steps(4);
+    h.get_by_label("Assistant options").click();
+    h.run_steps(3);
+    h.get_by_label("Hello").click();
+    h.run_steps(4);
+    let top = |h: &Harness<'_, HwachaApp>| h.get_by_label("Resize conversation").rect().min.y as f32;
+    let x = h.get_by_label("Resize conversation").rect().center().x as f32;
+    let btn = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    // press on the edge, move by `dy` over 5 frames, hold still 20 frames, release; returns how far the edge moved
+    let drag = |h: &mut Harness<'_, HwachaApp>, dy: f32| {
+        let start = top(h);
+        let p0 = egui::pos2(x, start + 3.0);
+        h.event(egui::Event::PointerMoved(p0));
+        h.step();
+        h.event(btn(p0, true));
+        h.step();
+        let mut trace = vec![];
+        for k in 1..=5 {
+            h.event(egui::Event::PointerMoved(p0 + egui::vec2(0.0, dy * k as f32 / 5.0)));
+            h.step();
+            trace.push(top(h));
+        }
+        h.run_steps(2); // the card is laid out before its edge reads the pointer, and the tree trails a frame
+        let moved = top(h);
+        for _ in 0..20 { h.step(); trace.push(top(h)); }
+        eprintln!("drag {dy}: start {start}, edge per frame {trace:?}");
+        assert!((top(h) - moved).abs() <= 1.0, "the edge moved while the pointer held still: {moved} then {}", top(h));
+        h.event(btn(p0 + egui::vec2(0.0, dy), false));
+        h.run_steps(3);
+        top(h) - start
+    };
+    let grow = drag(&mut h, -150.0); // the short chat starts near the 120 px floor
+    assert!((grow + 150.0).abs() <= 1.0, "dragging up 150 moved the edge {grow}");
+    let down = drag(&mut h, 50.0);
+    assert!((down - 50.0).abs() <= 1.0, "dragging down 50 moved the edge {down}");
+    let up = drag(&mut h, -50.0);
+    assert!((up + 50.0).abs() <= 1.0, "dragging up 50 moved the edge {up}");
+    assert!(h.state_mut().settings_mut().chat_height > 0.0, "the dragged height was not kept in Settings");
+}

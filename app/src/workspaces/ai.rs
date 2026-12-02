@@ -476,7 +476,7 @@ impl Assistant {
         let want = if self.options_open { over.height() * 0.85 } else if self.chat_height > 0.0 { self.chat_height } else { over.height() * 0.55 };
         let height = (bottom - over.top() - 8.0).min(want).max(120.0);
         let rect = egui::Rect::from_min_max(egui::pos2(pill.left(), bottom - height), egui::pos2(pill.right(), bottom));
-        self.card(egui, ctx, &p, rect);
+        self.card(egui, ctx, &p, rect, bottom - over.top() - 8.0);
     }
 
     fn pill(&mut self, ui: &mut egui::Ui, ctx: &AppCtx, p: &elegance::Palette) -> egui::Rect {
@@ -531,16 +531,16 @@ impl Assistant {
     }
 
     /// The card above the pill: options, the send-consent question, or the conversation.
-    fn card(&mut self, egui: &egui::Context, ctx: &mut AppCtx, p: &elegance::Palette, rect: egui::Rect) {
+    fn card(&mut self, egui: &egui::Context, ctx: &mut AppCtx, p: &elegance::Palette, rect: egui::Rect, max: f32) {
         egui::Area::new(egui::Id::unique("ai_card")).order(egui::Order::Middle).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(rect.left_bottom()).show(egui, |ui| {
             let frame = egui::Frame::NONE.fill(p.card).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(CARD_R)
                 .shadow(egui::Shadow { offset: [0, 10], blur: 32, spread: 0, color: egui::Color32::from_black_alpha(80) })
                 .inner_margin(egui::Margin::symmetric(18, 14))
                 .show(ui, |ui| {
-                    ui.set_width(rect.width() - 36.0);
-                    ui.set_max_height(rect.height() - 28.0);
+                    ui.set_width(rect.width() - 38.0); // inner margin 18 + 1 px stroke a side
+                    ui.set_max_height(rect.height() - 30.0);
                     // a dragged size holds even while the conversation is shorter
-                    if !self.options_open && self.chat_height > 0.0 { ui.set_min_height(rect.height() - 28.0); }
+                    if !self.options_open && self.chat_height > 0.0 { ui.set_min_height(rect.height() - 30.0); }
                     if self.options_open {
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new("Assistant").strong().color(p.text));
@@ -586,7 +586,13 @@ impl Assistant {
                 let c = frame.center_top() + egui::vec2(0.0, 5.0);
                 ui.painter().line_segment([c - egui::vec2(18.0, 0.0), c + egui::vec2(18.0, 0.0)], egui::Stroke::new(3.0, p.text_faint));
             }
-            if r.dragged() { self.chat_height = (frame.height() - r.drag_delta().y).max(120.0); }
+            // the bottom is fixed: height comes from the pointer's travel since the press, never from this
+            // frame's size (its stroke made it 2 px taller each frame, so a held edge crept up)
+            if r.drag_started() { ui.data_mut(|d| d.insert_temp(r.id, frame.height())); }
+            if let (true, Some(press), Some(now)) = (r.dragged(), ui.input(|i| i.pointer.press_origin()), r.interact_pointer_pos()) {
+                let start = ui.data(|d| d.get_temp(r.id)).unwrap_or(frame.height());
+                self.chat_height = (start - (now.y - press.y)).clamp(120.0, max);
+            }
             if r.double_clicked() { self.chat_height = 0.0; }
         });
     }
