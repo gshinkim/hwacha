@@ -158,6 +158,7 @@ fn screens(light: bool) {
 /// Picking a workspace on the toolbar puts its controls on the left and its output tab in front on the right,
 /// with the Model editor between them; clicking an output tab switches the controls to match.
 /// Pathway is the exception the issue allows: a diagram editor, its three controls sit in a bar above its canvas.
+/// Calibrate is the second (its spec, approach A): ModelFittingFMX's panels take the output beside a narrow Model pane.
 #[test]
 fn every_workspace_keeps_three_columns() {
     let mut h = harness("columns", false, SIZES[1]);
@@ -180,8 +181,8 @@ fn every_workspace_keeps_three_columns() {
         let c = h.query_all_by_label_contains(control).next().unwrap_or_else(|| panic!("{ws}: no {control} in the control panel")).rect();
         let m = h.query_all_by_label("Model").find(|n| tab_y(n.rect())).expect("Model tab").rect();
         let o = h.query_all(by().role(Role::Button).label(ws)).find(|n| tab_y(n.rect())).unwrap_or_else(|| panic!("{ws}: no output tab")).rect();
-        if ws == "Pathway" {
-            // the documented exception, a diagram editor: no control panel, its controls in a bar above the canvas
+        if ws == "Pathway" || ws == "Calibrate" {
+            // the documented exceptions: no control panel, the controls inside the output, right of Model
             assert!(m.min.x < 40.0 && c.min.x > m.max.x && c.min.y > o.max.y, "{ws}: controls {c:?} are not in a bar on the output right of Model {m:?}");
             continue;
         }

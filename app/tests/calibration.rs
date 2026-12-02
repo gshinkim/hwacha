@@ -1,6 +1,6 @@
 //! The Calibrate workspace end to end: paste data, accept the suggested mapping and parameters,
-//! run a Quick fit on the real engine, read the results, apply them through the proposal review.
-//! wgpu snapshots of the Data and Results steps in both themes.
+//! run a fit on the real engine, read the results, apply them through the proposal review.
+//! wgpu snapshots of the FMX layout (Data tab, Results tab) in both themes.
 //! `UPDATE_SNAPSHOTS=true cargo test --test calibration` rewrites tests/snapshots/calibration_*.png.
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
@@ -40,17 +40,19 @@ fn in_output(h: &Harness<'_, HwachaApp>, header: &str) {
     assert!(r.min.x > m.min.x + 320.0 && r.max.x <= h.ctx.content_rect().max.x - 8.0, "{header} column at {r:?} is not in the output (Model tab {m:?})");
 }
 
-fn fit(light: bool) {
+/// Paste data, fit, apply. `snap`: take the Data and Results snapshots.
+fn fit(light: bool, snap: bool) -> Harness<'static, HwachaApp> {
     let t = if light { "light" } else { "dark" };
-    let dir = std::env::temp_dir().join(format!("hwacha-cal-{t}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("hwacha-cal-{t}-{snap}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut app = HwachaApp::new(egui::Context::default(), Some(dir));
     app.set_light(light);
     let mut h = Harness::builder().with_size(egui::vec2(1360.0, 900.0)).with_pixels_per_point(1.0).wgpu()
         .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app);
+    let shot = |h: &mut Harness<'_, HwachaApp>, name: &str| if snap { h.snapshot_options(&format!("calibration_{name}_{t}"), &SnapshotOptions::new().max_failed_pixels(400)) };
     steps_until(&mut h, "start", |h| h.query_by_label("View").is_some());
     h.state_mut().set_editor_text(ANT);
-    // the toolbar entry (topmost "Calibrate"): the steps on the left, the fit in its tab on the right
+    // the toolbar entry (topmost "Calibrate"): FMX's panels in its tab, beside a narrow Model pane
     h.query_all_by_label("Calibrate").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
     h.run_steps(4);
     h.get_by_label("Paste…").click();
@@ -63,30 +65,25 @@ fn fit(light: bool) {
     steps_until(&mut h, "parse and mapping", |h| h.query_by_label_contains("(2 mapped)").is_some());
     assert_eq!(h.query_all_by_label("high 95%").count(), 2, "both columns map with high confidence");
     in_output(&h, "Missing");
-    h.snapshot_options(&format!("calibration_data_{t}"), &SnapshotOptions::new().max_failed_pixels(400));
-
-    h.get_by_label("Parameters step").click();
-    steps_until(&mut h, "suggested parameters", |h| h.query_by_label("Problem is valid.").is_some());
+    // the parameter grid sits under the Data tab: validation runs without leaving it
+    steps_until(&mut h, "suggested parameters and validation", |h| h.query_by_label("Problem is valid.").is_some());
     in_output(&h, "Bounds");
-    h.snapshot_options(&format!("calibration_parameters_{t}"), &SnapshotOptions::new().max_failed_pixels(400));
-    h.get_by_label("Run step").click();
-    h.run_steps(3);
-    h.get_by_label("Quick").click();
-    h.run_steps(3);
-    // the Run step re-validates on a worker thread: snapshot its result, not the spinner
-    steps_until(&mut h, "validation", |h| h.query_by_label_contains("Checking the problem").is_none());
-    h.snapshot_options(&format!("calibration_run_{t}"), &SnapshotOptions::new().max_failed_pixels(400));
-    // Run fit stays disabled until the engine has validated the problem: click until it starts
+    shot(&mut h, "data");
+    // Run stays disabled until the engine has validated the problem: click until it starts
     for _ in 0..1000 {
         h.step();
-        if h.query_by_label("Export JSON").is_some() { break; }
-        if let Some(r) = h.query_by_label("Run fit") { r.click(); }
+        // once it runs, Stop takes Run's place: a second click there would cancel the fit
+        if h.query_by_label("Export JSON").is_some() || h.query_by_label("Stop").is_some() { break; }
+        // Calibrate's Run button, not the menu bar's Run menu (gone while the fit runs)
+        let run = h.query_all_by_label("Run").find(|n| n.rect().min.y > 200.0).map(|r| r.click()).is_some();
+        if run { h.run_steps(2); }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+    // a finished fit opens the Results tab
     steps_until(&mut h, "the fit", |h| h.query_by_label("Export JSON").is_some());
     assert!(h.query_by_label("0.5").is_some() && h.query_by_label("0.2").is_some(), "recovers k1 = 0.5 and k2 = 0.2");
     assert!(h.query_all_by_label("Converged").next().is_some());
-    h.snapshot_options(&format!("calibration_results_{t}"), &SnapshotOptions::new().max_failed_pixels(400));
+    shot(&mut h, "results");
 
     // Apply goes through the shell's proposal review; the editor changes only on Apply.
     h.get_by_label("Apply to model…").click();
@@ -97,10 +94,47 @@ fn fit(light: bool) {
     // the engine fit stops within its tolerances (~1e-8 relative), so compare values, not text
     let mut rr = hwacha_engine::load(h.state().editor_text()).unwrap();
     assert!((rr.get_value("k1").unwrap() - 0.5).abs() < 1e-6 && (rr.get_value("k2").unwrap() - 0.2).abs() < 1e-6, "{}", h.state().editor_text());
+    h
 }
 
 #[test]
-fn calibrate_dark() { fit(false) }
+fn calibrate_dark() { fit(false, true); }
 
 #[test]
-fn calibrate_light() { fit(true) }
+fn calibrate_light() { fit(true, true); }
+
+/// The applied fit is the fit's own model; any other edit marks the result stale.
+#[test]
+fn model_change_marks_stale() {
+    let mut h = fit(false, false);
+    assert!(h.query_by_label("Model changed since this fit").is_none(), "applying the fit's own values is not a change");
+    let text = format!("{}\n// edited\n", h.state().editor_text());
+    h.state_mut().set_editor_text(&text);
+    h.run_steps(3);
+    assert!(h.query_by_label("Model changed since this fit").is_some());
+}
+
+/// FMX's layout: Data/Results tabs over the parameter grid and Run on the left, the plots on the right.
+fn layout(light: bool) -> egui_kittest::SnapshotResults {
+    let t = if light { "light" } else { "dark" };
+    let dir = std::env::temp_dir().join(format!("hwacha-cal-layout-{t}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut app = HwachaApp::new(egui::Context::default(), Some(dir));
+    app.set_light(light);
+    let mut h = Harness::builder().with_size(egui::vec2(1360.0, 900.0)).with_pixels_per_point(1.0).wgpu()
+        .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app);
+    steps_until(&mut h, "start", |h| h.query_by_label("View").is_some());
+    h.query_all_by_label("Calibrate").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
+    steps_until(&mut h, "suggested parameters", |h| h.query_by_label("k1").is_some());
+    for l in ["Data", "Results", "Parameters", "Run"] { assert!(h.query_all_by_label(l).next().is_some(), "{l} is missing"); }
+    for l in ["Step 1", "Balanced"] { assert!(h.query_all_by_label_contains(l).next().is_none(), "{l} is still shown"); }
+    h.snapshot_options(&format!("calibrate_layout_{t}"), &SnapshotOptions::new().max_failed_pixels(400));
+    h.take_snapshot_results()
+}
+
+#[test]
+fn calibrate_fmx_layout() {
+    // two harnesses in one test: one set of snapshot results
+    let mut r = layout(false);
+    r.extend(layout(true));
+}
