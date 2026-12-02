@@ -1,8 +1,9 @@
-//! File > Open from BioModels: search the BioModels REST API, download the chosen model's SBML.
+//! BioModels: the toolbar search box and File > Open from BioModels. Both search the sys-bio index
+//! (downloaded once) and download the chosen model's SBML from BiomodelsStore.
 //! The State opens the returned SBML as a new project through the normal SBML import.
 use crate::jobs::{Job, Runner};
 use egui::{RichText, Ui};
-use elegance::{Accent, Button, Modal, Spinner, TextInput, Theme};
+use elegance::{Accent, BadgeTone, Button, Modal, Spinner, TextInput, Theme, Toast};
 use hwacha_engine::Error;
 use hwacha_sbml_import::biomodels::{self, Hit};
 
@@ -16,6 +17,9 @@ pub struct BioModels {
     selected: Option<usize>,
     search: Option<Job<Vec<Hit>>>,
     download: Option<(Job<String>, Hit)>,
+    /// The toolbar box's text, and the first index download.
+    bar: String,
+    index: Option<Job<()>>,
 }
 
 impl BioModels {
@@ -37,6 +41,39 @@ impl BioModels {
         self.download = Some((runner.spawn(move |_| biomodels::download(&id).map_err(Error::runtime)), hit));
     }
 
+    /// The toolbar search box: matches drop down as you type, a click (or Enter for the first)
+    /// opens that model as a new project once `show` sees the download finish.
+    pub fn search_box(&mut self, ui: &mut Ui, runner: &Runner) {
+        let pal = Theme::current(ui.ctx()).palette;
+        let busy = self.download.is_some();
+        let r = ui.add(TextInput::new(&mut self.bar).hint("Search BioModels").desired_width(220.0).id_salt("bm-bar"));
+        if busy { ui.add(Spinner::new().size(14.0)); }
+        if r.has_focus() && biomodels::cached().is_none() && self.index.is_none() {
+            self.error = None;
+            self.index = Some(runner.spawn(|_| biomodels::index().map(|_| ()).map_err(Error::runtime)));
+        }
+        if let Some(res) = self.index.as_mut().and_then(Job::take) { self.index = None; self.error = res.err(); }
+        let hits = biomodels::cached().map(|ix| biomodels::filter(ix, &self.bar, 50)).unwrap_or_default();
+        let mut pick = (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))).then(|| hits.first().cloned()).flatten();
+        egui::Popup::from_response(&r).open_memory((r.gained_focus() || r.changed()).then_some(true.into()))
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::BOTTOM_END).show(|ui| {
+                ui.set_width(460.0);
+                let muted = |ui: &mut Ui, t: &str| { ui.label(RichText::new(t).color(pal.text_muted)); };
+                if let Some(e) = &self.error { ui.label(RichText::new(e).color(pal.danger)); }
+                else if biomodels::cached().is_none() { ui.horizontal(|ui| { ui.add(Spinner::new().size(14.0)); muted(ui, "Downloading the BioModels index…"); }); }
+                else if self.bar.trim().is_empty() { muted(ui, "Type a model name, author, or number (e.g. 12)"); }
+                else if hits.is_empty() { muted(ui, "No models match"); }
+                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    for h in &hits {
+                        let text = RichText::new(format!("{}  {}", h.id, h.name));
+                        let b = egui::Button::new(text).frame(false).truncate().min_size(egui::vec2(ui.available_width(), 0.0));
+                        if ui.add_enabled(!busy, b).on_hover_text(&h.name).clicked() { pick = Some(h.clone()); ui.close(); }
+                    }
+                });
+            });
+        if let (Some(h), false) = (pick, busy) { self.start_download(runner, h); }
+    }
+
     /// One frame. Returns (project name, SBML) once a download finishes.
     pub fn show(&mut self, ctx: &egui::Context, runner: &Runner) -> Option<(String, String)> {
         if let Some(r) = self.search.as_mut().and_then(Job::take) {
@@ -46,7 +83,10 @@ impl BioModels {
         let mut done = None;
         if let Some((j, hit)) = &mut self.download {
             if let Some(r) = j.take() {
-                match r { Ok(sbml) => done = Some((hit.name.clone().chars().take(60).collect::<String>().trim().to_string(), sbml)), Err(e) => self.error = Some(e) }
+                match r { Ok(sbml) => done = Some((hit.name.clone().chars().take(60).collect::<String>().trim().to_string(), sbml)), Err(e) => {
+                    if !self.open { Toast::new(format!("{} not opened", hit.id)).tone(BadgeTone::Danger).description(&e).persistent().show(ctx); }
+                    self.error = Some(e)
+                } }
                 self.download = None;
             }
         }

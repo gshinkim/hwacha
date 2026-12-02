@@ -876,6 +876,7 @@ impl State {
             for i in (0..self.workspaces.len()).filter(|&i| Some(i) != ssa) { ws_button(self, ui, i); }
             ui.separator();
             if icon(ui, "tb-prefs", include_bytes!("../assets/toolbar/preferences.png"), "Preferences", "Editor font size and example loading", true) { self.push(Action::Prefs); }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.biomodels.search_box(ui, &self.runner));
         });
     }
 

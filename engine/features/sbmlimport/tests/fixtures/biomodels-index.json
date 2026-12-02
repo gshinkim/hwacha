@@ -1,0 +1,398 @@
+{
+ "BIOMD0000000003": {
+  "name": "Goldbeter1991 - Min Mit Oscil",
+  "authors": [
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/1833774",
+  "model_id": "BIOMD0000000003",
+  "title": "A minimal cascade model for the mitotic oscillator involving cyclin and cdc2 kinase.",
+  "citation": null,
+  "date": "1991-10",
+  "journal": "Proceedings of the National Academy of Sciences of the United States of America"
+ },
+ "BIOMD0000000004": {
+  "name": "Goldbeter1991 - Min Mit Oscil, Expl Inact",
+  "authors": [
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/1833774",
+  "model_id": "BIOMD0000000004",
+  "title": "A minimal cascade model for the mitotic oscillator involving cyclin and cdc2 kinase.",
+  "citation": null,
+  "date": "1991-10",
+  "journal": "Proceedings of the National Academy of Sciences of the United States of America"
+ },
+ "BIOMD0000000008": {
+  "name": "Gardner1998 - Cell Cycle Goldbeter",
+  "authors": [
+   "Gardner TS",
+   "Dolnik M",
+   "Collins JJ"
+  ],
+  "url": "http://identifiers.org/pubmed/9826676",
+  "model_id": "BIOMD0000000008",
+  "title": "A theory for controlling cell cycle dynamics using a reversibly binding inhibitor.",
+  "citation": null,
+  "date": "1998-11",
+  "journal": "Proceedings of the National Academy of Sciences of the United States of America"
+ },
+ "BIOMD0000000012": {
+  "name": "Elowitz2000 - Repressilator",
+  "authors": [
+   "Elowitz MB",
+   "Leibler S"
+  ],
+  "url": "http://identifiers.org/pubmed/10659856",
+  "model_id": "BIOMD0000000012",
+  "title": "A synthetic oscillatory network of transcriptional regulators.",
+  "citation": null,
+  "date": "2000-1",
+  "journal": "Nature"
+ },
+ "BIOMD0000000016": {
+  "name": "Goldbeter1995_CircClock",
+  "authors": [
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/8587874",
+  "model_id": "BIOMD0000000016",
+  "title": "A model for circadian oscillations in the Drosophila period protein (PER).",
+  "citation": null,
+  "date": "1995-9",
+  "journal": "Proceedings. Biological sciences"
+ },
+ "BIOMD0000000021": {
+  "name": "Leloup1999_CircClock",
+  "authors": [
+   "Leloup JC",
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/10366496",
+  "model_id": "BIOMD0000000021",
+  "title": "Chaos and birhythmicity in a model for circadian oscillations of the PER and TIM proteins in drosophila",
+  "citation": null,
+  "date": "1999-6",
+  "journal": "Journal of theoretical biology"
+ },
+ "BIOMD0000000043": {
+  "name": "Borghans1997 - Calcium Oscillation - Model 1",
+  "authors": [
+   "Borghans JM",
+   "Dupont G",
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/17029867",
+  "model_id": "BIOMD0000000043",
+  "title": "Complex intracellular calcium oscillations. A theoretical exploration of possible mechanisms.",
+  "citation": null,
+  "date": "1997-5",
+  "journal": "Biophysical chemistry"
+ },
+ "BIOMD0000000044": {
+  "name": "Borghans1997 - Calcium Oscillation - Model 2",
+  "authors": [
+   "Borghans JM",
+   "Dupont G",
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/17029867",
+  "model_id": "BIOMD0000000044",
+  "title": "Complex intracellular calcium oscillations. A theoretical exploration of possible mechanisms.",
+  "citation": null,
+  "date": "1997-5",
+  "journal": "Biophysical chemistry"
+ },
+ "BIOMD0000000045": {
+  "name": "Borghans1997 - Calcium Oscillation - Model 3",
+  "authors": [
+   "Borghans JM",
+   "Dupont G",
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/17029867",
+  "model_id": "BIOMD0000000045",
+  "title": "Complex intracellular calcium oscillations. A theoretical exploration of possible mechanisms.",
+  "citation": null,
+  "date": "1997-5",
+  "journal": "Biophysical chemistry"
+ },
+ "BIOMD0000000073": {
+  "name": "Leloup2003_CircClock_DD",
+  "authors": [
+   "Leloup JC",
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/12775757",
+  "model_id": "BIOMD0000000073",
+  "title": "Toward a detailed computational model for the mammalian circadian clock.",
+  "citation": null,
+  "date": "2003-6",
+  "journal": "Proceedings of the National Academy of Sciences of the United States of America"
+ },
+ "BIOMD0000000074": {
+  "name": "Leloup2003_CircClock_DD_REV-ERBalpha",
+  "authors": [
+   "Leloup JC",
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/12775757",
+  "model_id": "BIOMD0000000074",
+  "title": "Toward a detailed computational model for the mammalian circadian clock.",
+  "citation": null,
+  "date": "2003-6",
+  "journal": "Proceedings of the National Academy of Sciences of the United States of America"
+ },
+ "BIOMD0000000078": {
+  "name": "Leloup2003_CircClock_LD",
+  "authors": [
+   "Leloup JC",
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/12775757",
+  "model_id": "BIOMD0000000078",
+  "title": "Toward a detailed computational model for the mammalian circadian clock.",
+  "citation": null,
+  "date": "2003-6",
+  "journal": "Proceedings of the National Academy of Sciences of the United States of America"
+ },
+ "BIOMD0000000079": {
+  "name": "Goldbeter2006_weightCycling",
+  "authors": [
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/16595882",
+  "model_id": "BIOMD0000000079",
+  "title": "A model for the dynamics of human weight cycling.",
+  "citation": null,
+  "date": "2006-3",
+  "journal": "Journal of biosciences"
+ },
+ "BIOMD0000000083": {
+  "name": "Leloup2003_CircClock_LD_REV-ERBalpha",
+  "authors": [
+   "Leloup JC",
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/12775757",
+  "model_id": "BIOMD0000000083",
+  "title": "Toward a detailed computational model for the mammalian circadian clock.",
+  "citation": null,
+  "date": "2003-6",
+  "journal": "Proceedings of the National Academy of Sciences of the United States of America"
+ },
+ "BIOMD0000000098": {
+  "name": "Goldbeter1990_CalciumSpike_CICR",
+  "authors": [
+   "Goldbeter A",
+   "Dupont G",
+   "Berridge MJ"
+  ],
+  "url": "http://identifiers.org/pubmed/2304911",
+  "model_id": "BIOMD0000000098",
+  "title": "Minimal model for signal-induced Ca2+ oscillations and for their frequency encoding through protein phosphorylation.",
+  "citation": null,
+  "date": "1990-2",
+  "journal": "Proceedings of the National Academy of Sciences of the United States of America"
+ },
+ "BIOMD0000000113": {
+  "name": "Dupont1992_Ca_dpt_protein_phospho",
+  "authors": [
+   "Dupont G",
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/1316185",
+  "model_id": "BIOMD0000000113",
+  "title": "Protein phosphorylation driven by intracellular calcium oscillations: a kinetic analysis.",
+  "citation": null,
+  "date": "1992-4",
+  "journal": "Biophysical chemistry"
+ },
+ "BIOMD0000000117": {
+  "name": "Dupont1991_CaOscillation",
+  "authors": [
+   "Dupont G",
+   "Berridge MJ",
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/1647878",
+  "model_id": "BIOMD0000000117",
+  "title": "Signal-induced Ca2+ oscillations: properties of a model based on Ca(2+)-induced Ca2+ release.",
+  "citation": null,
+  "date": "1991-0",
+  "journal": "Cell calcium"
+ },
+ "BIOMD0000000171": {
+  "name": "Leloup1998_CircClock_LD",
+  "authors": [
+   "Leloup JC",
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/9486845",
+  "model_id": "BIOMD0000000171",
+  "title": "A model for circadian rhythms in Drosophila incorporating the formation of a complex between the PER and TIM proteins.",
+  "citation": null,
+  "date": "1998-2",
+  "journal": "Journal of biological rhythms"
+ },
+ "BIOMD0000000201": {
+  "name": "Goldbeter2008_Somite_Segmentation_Clock_Notch_Wnt_FGF",
+  "authors": [
+   "Goldbeter A",
+   "Pourqui\u00e9 O"
+  ],
+  "url": "http://identifiers.org/pubmed/18308339",
+  "model_id": "BIOMD0000000201",
+  "title": "Modeling the segmentation clock as a network of coupled oscillations in the Notch, Wnt and FGF signaling pathways.",
+  "citation": null,
+  "date": "2008-6",
+  "journal": "Journal of theoretical biology"
+ },
+ "BIOMD0000000207": {
+  "name": "Romond1999_CellCycle",
+  "authors": [
+   "Romond PC",
+   "Rustici M",
+   "Gonze D",
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/10415827",
+  "model_id": "BIOMD0000000207",
+  "title": "Alternating oscillations and chaos in a model of two coupled biochemical oscillators driving successive phases of the cell cycle.",
+  "citation": null,
+  "date": "1999-6",
+  "journal": "Annals of the New York Academy of Sciences"
+ },
+ "BIOMD0000000275": {
+  "name": "Goldbeter2007_Somitogenesis_Switch",
+  "authors": [
+   "Goldbeter A",
+   "Gonze D",
+   "Pourqui\u00e9 O"
+  ],
+  "url": "http://identifiers.org/pubmed/17497689",
+  "model_id": "BIOMD0000000275",
+  "title": "Sharp developmental thresholds defined through bistability by antagonistic gradients of retinoic acid and FGF signaling.",
+  "citation": null,
+  "date": "2007-6",
+  "journal": "Developmental dynamics : an official publication of the American Association of Anatomists"
+ },
+ "BIOMD0000000298": {
+  "name": "Leloup1999_CircadianRhythms_Drosophila",
+  "authors": [
+   "Leloup JC",
+   "Gonze D",
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/10643740",
+  "model_id": "BIOMD0000000298",
+  "title": "Limit cycle models for circadian rhythms based on transcriptional regulation in Drosophila and Neurospora.",
+  "citation": null,
+  "date": "1999-12",
+  "journal": "Journal of biological rhythms"
+ },
+ "BIOMD0000000299": {
+  "name": "Leloup1999_CircadianRhythms_Neurospora",
+  "authors": [
+   "Leloup JC",
+   "Gonze D",
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/10643740",
+  "model_id": "BIOMD0000000299",
+  "title": "Limit cycle models for circadian rhythms based on transcriptional regulation in Drosophila and Neurospora.",
+  "citation": null,
+  "date": "1999-12",
+  "journal": "Journal of biological rhythms"
+ },
+ "BIOMD0000000319": {
+  "name": "Decroly1982_Enzymatic_Oscillator",
+  "authors": [
+   "Decroly O",
+   "Goldbeter A."
+  ],
+  "url": "http://identifiers.org/pubmed/6960354",
+  "model_id": "BIOMD0000000319",
+  "title": "Birhythmicity, chaos, and other patterns of temporal self-organization in a multiply regulated biochemical system.",
+  "citation": null,
+  "date": "1982-11",
+  "journal": "Proc. Natl. Acad. Sci. U.S.A. 1982 Nov; 79(22): 6917-6921"
+ },
+ "BIOMD0000000729": {
+  "name": "Goldbeter1996 - Cyclin Cdc2 kinase Oscillations",
+  "authors": [
+   "Goldbeter A",
+   "Guilmot JM"
+  ],
+  "url": "http://identifiers.org/pubmed/8631387",
+  "model_id": "BIOMD0000000729",
+  "title": "Arresting the mitotic oscillator and the control of cell proliferation: insights from a cascade model for cdc2 kinase activation.",
+  "citation": null,
+  "date": "1996-3",
+  "journal": "Experientia"
+ },
+ "BIOMD0000000730": {
+  "name": "Gerard2009 - An Integrated Mammalian Cell Cycle Model",
+  "authors": [
+   "G\u00e9rard C",
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/20007375",
+  "model_id": "BIOMD0000000730",
+  "title": "Temporal self-organization of the cyclin/Cdk network driving the mammalian cell cycle.",
+  "citation": null,
+  "date": "2009-12",
+  "journal": "Proceedings of the National Academy of Sciences of the United States of America"
+ },
+ "BIOMD0000000933": {
+  "name": "Kosiuk2015-Geometric analysis of the Goldbeter minimal model for the embryonic cell cycle",
+  "authors": [
+   "Kosiuk I",
+   "Szmolyan P"
+  ],
+  "url": "http://identifiers.org/pubmed/26100376",
+  "model_id": "BIOMD0000000933",
+  "title": "Geometric analysis of the Goldbeter minimal model for the embryonic cell cycle.",
+  "citation": null,
+  "date": "2016-4",
+  "journal": "Journal of mathematical biology"
+ },
+ "BIOMD0000000941": {
+  "name": "Gerard2010 - Progression of mammalian cell cycle by successive activation of various cyclin cdk complexes",
+  "authors": [
+   "G\u00e9rard C",
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/22419972",
+  "model_id": "BIOMD0000000941",
+  "title": "A skeleton model for the network of cyclin-dependent kinases driving the mammalian cell cycle.",
+  "citation": null,
+  "date": "2011-2",
+  "journal": "Interface focus"
+ },
+ "BIOMD0000000944": {
+  "name": "Goldbeter2013-Oscillatory activity of cyclin-dependent kinases in the cell cycle",
+  "authors": [
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/23892075",
+  "model_id": "BIOMD0000000944",
+  "title": "Oscillatory enzyme reactions and Michaelis-Menten kinetics.",
+  "citation": null,
+  "date": "2013-9",
+  "journal": "FEBS letters"
+ },
+ "BIOMD0000000975": {
+  "name": "Leloup2004 - Mammalian Circadian Rhythm models for 23.8 and 24.2 hours timeperiod",
+  "authors": [
+   "Leloup JC",
+   "Goldbeter A"
+  ],
+  "url": "http://identifiers.org/pubmed/15363675",
+  "model_id": "BIOMD0000000975",
+  "title": "Modeling the mammalian circadian clock: sensitivity analysis and multiplicity of oscillatory mechanisms.",
+  "citation": null,
+  "date": "2004-10",
+  "journal": "Journal of theoretical biology"
+ }
+}
