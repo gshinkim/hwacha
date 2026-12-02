@@ -451,7 +451,7 @@ impl State {
             if ui.add(Button::icon_text(glyphs::FILE_IMAGE, "Export PDF").outline()).on_hover_text("Vector PDF, for publication").clicked() { self.push(Action::ExportPdf); }
             if ui.add(Button::icon_text(glyphs::COPY, "Copy PNG").outline()).on_hover_text("Copy the plot to the clipboard as an image").clicked() { self.push(Action::CopyPng); }
             if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Export CSV").outline()).clicked() { self.push(Action::ExportCsv); }
-            let b = ui.add(Button::new("Graph options").outline()).on_hover_text("Y axis limits, line width, colours and measured data");
+            let b = ui.add(Button::new("Graph options").outline()).on_hover_text("Y axis limits, grid, line width, colours and measured data");
             if b.clicked() { open = !open; }
             let pal = Theme::current(ui.ctx()).palette;
             ui.add(egui::Label::new(RichText::new("Click a legend entry to hide it. Drag to pan, scroll to zoom, double-click to fit.").small().color(pal.text_faint)).truncate());
@@ -480,6 +480,9 @@ impl State {
                     });
                     if ui.add(Button::new("Use current view").outline()).on_hover_text("Copy the plot's present y range into Min and Max").clicked()
                         && let Some([lo, hi]) = view { (p.y_min, p.y_max) = (lo, hi); }
+                    section(ui, "Grid");
+                    ui.add(Checkbox::new(&mut p.grid, "Show grid"));
+                    ui.add_enabled(p.grid, Slider::new(&mut p.grid_strength, 0.1..=1.0).label("Grid strength").desired_width(160.0));
                     section(ui, "Lines");
                     ui.add(Slider::new(&mut p.line_width, 0.5..=6.0).label("Line width").desired_width(160.0));
                     section(ui, "Colours");
@@ -531,7 +534,8 @@ impl State {
         let y = if kind.starts_with("Steady") { "steady-state value" } else { "value" };
         let top = ui.cursor().min;
         let fixed = self.project.as_ref().filter(|p| p.y_fixed && p.y_min < p.y_max).map(|p| [p.y_min, p.y_max]);
-        let r = workspaces::plot_y(ui, "results_plot", &x, y, &series, fixed);
+        let grid = self.project.as_ref().map_or(Some(1.0), |p| p.grid.then_some(p.grid_strength));
+        let r = workspaces::plot_y(ui, "results_plot", &x, y, &series, fixed, grid);
         let b = r.transform.bounds();
         ui.data_mut(|d| d.insert_temp(view_id, [b.min()[1], b.max()[1]]));
         // the whole widget, axes and their labels included (response.rect is only the data area)

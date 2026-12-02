@@ -147,17 +147,20 @@ pub fn series_color(i: usize, dark: bool) -> egui::Color32 {
 /// A line chart with legend (click an entry to hide it), drag to pan, scroll/pinch to zoom,
 /// double-click to reset, and a hover readout of the nearest point.
 pub fn plot(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series]) -> egui_plot::PlotResponse<()> {
-    plot_y(ui, id, x_label, y_label, series, None)
+    plot_y(ui, id, x_label, y_label, series, None, Some(1.0))
 }
 
 /// [`plot`] with the y axis held at `y_range` (no vertical pan or zoom); `None` autoscales it again.
-pub fn plot_y(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series], y_range: Option<[f64; 2]>) -> egui_plot::PlotResponse<()> {
+/// `grid`: the grid's opacity (1 = default), `None` hides it.
+pub fn plot_y(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series], y_range: Option<[f64; 2]>, grid: Option<f32>) -> egui_plot::PlotResponse<()> {
     let dark = ui.visuals().dark_mode;
     let key = egui::Id::unique((id, "y_fixed"));
     let was_fixed = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or(key, false), y_range.is_some()));
     let free = y_range.is_none();
     egui_plot::Plot::new(id)
         .allow_drag([true, free]).allow_zoom([true, free])
+        // ponytail: egui_plot 0.38 strokes grid lines at a fixed 1 px, so only opacity is adjustable
+        .show_grid(grid.is_some()).grid_color(ui.visuals().text_color().gamma_multiply(grid.unwrap_or(1.0)))
         .legend(egui_plot::Legend::default().position(egui_plot::Corner::RightTop).text_style(egui::TextStyle::Small))
         .x_axis_label(x_label)
         .y_axis_label(y_label)

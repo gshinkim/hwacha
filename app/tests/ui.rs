@@ -492,6 +492,27 @@ fn fixed_y_axis_holds_through_runs() {
     assert!(view(&h)[1] > 90.0, "unticked, the axis fits the data again: {:?}", view(&h));
 }
 
+/// Graph options: unticking Show grid is saved in the project and the plot still draws.
+#[test]
+fn show_grid_toggle() {
+    let mut h = harness("grid", false);
+    settle(&mut h);
+    h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = 10\nB = 0\n");
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    assert!(h.state_mut().project_mut().unwrap().grid, "on by default");
+    h.get_by_label("Graph options").click();
+    h.run_steps(3);
+    h.get_by_label("Show grid").click();
+    h.run_steps(3);
+    assert!(!h.state_mut().project_mut().unwrap().grid);
+    let key = egui::Id::unique("results_plot_view");
+    h.ctx.data_mut(|d| d.remove::<[f64; 2]>(key));
+    h.run_steps(2);
+    assert!(h.ctx.data(|d| d.get_temp::<[f64; 2]>(key)).is_some(), "plot drawn without grid");
+}
+
 /// The Graph options pane with many curves: the colour list scrolls inside the window, nothing is cut off.
 #[test]
 fn graph_options_many_series() {
