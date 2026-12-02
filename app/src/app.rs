@@ -754,7 +754,7 @@ impl State {
                 }
             }
             bar.trailing(|ui| {
-                if ui.add(Button::icon(glyphs::X, "Close project").outline()).on_hover_text("Close project").clicked() {
+                if ui.add(Button::icon(glyphs::X, "Close project").outline()).clicked() {
                     out.push(Action::CloseProject);
                 }
             });
@@ -866,7 +866,7 @@ impl State {
                             if ui.add(Button::new("Delete").accent(Accent::Red)).clicked() { self.push(Action::DeleteProject(p.id.clone())); }
                             if ui.add(Button::new("Cancel").outline()).clicked() { self.confirm_delete = None; }
                         });
-                    } else if ui.add(Button::icon(glyphs::TRASH, "Delete project").outline()).on_hover_text("Delete…").clicked() {
+                    } else if ui.add(Button::icon(glyphs::TRASH, "Delete project").outline()).clicked() {
                         self.confirm_delete = Some(p.id.clone());
                     }
                     ui.end_row();

@@ -248,9 +248,8 @@ impl State {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Sliders").strong().size(12.0).color(pal.text_muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(Button::icon(glyphs::CHEVRON_DOWN, "Hide sliders").outline()).on_hover_text("Hide sliders").clicked() { hide = true; }
-                if ui.add(Button::icon(glyphs::REFRESH, "Reset every slider to its model value").outline())
-                    .on_hover_text("Reset every slider to its model value").clicked() {
+                if ui.add(Button::icon(glyphs::CHEVRON_DOWN, "Hide sliders").outline()).clicked() { hide = true; }
+                if ui.add(Button::icon(glyphs::REFRESH, "Reset every slider to its model value").outline()).clicked() {
                     for s in &mut p.sliders { s.value = s.model_value; }
                     rerun = true;
                 }
@@ -271,6 +270,29 @@ impl State {
         });
         if p.sliders.is_empty() { ui.label(RichText::new("Parameters and boundary species get a slider when the model loads.").color(pal.text_muted)); }
         else if !ok { ui.label(RichText::new("Sliders of the last model that loaded; fix the model error to use them.").color(pal.text_muted)); }
+        // above the list (#37): below a long list it scrolled out of sight
+        if !addable.is_empty() || !p.sliders.is_empty() {
+            // wrapped, not right-aligned: in a narrow pane a right-aligned button overlapped Add
+            ui.horizontal_wrapped(|ui| {
+                if !addable.is_empty() {
+                    if !addable.iter().any(|a| a.0 == self.add_slider) { self.add_slider = addable[0].0.clone(); }
+                    ui.label(RichText::new("Add a slider for").color(pal.text_muted));
+                    ui.add(Select::new("addslider", &mut self.add_slider).options(addable.iter().map(|(n, l, _)| (n.clone(), l.clone()))).width(180.0))
+                        .accessible_name("Value to add a slider for");
+                    if ui.add(Button::icon(glyphs::PLUS, "Add slider").outline()).clicked() {
+                        if let Some((n, l, v)) = addable.iter().find(|a| a.0 == self.add_slider) {
+                            let (lo, hi) = range_for(*v);
+                            p.sliders.push(crate::project::SliderState { name: n.clone(), label: l.clone(), value: *v, min: lo, max: hi, model_value: *v });
+                            p.no_slider.retain(|x| x != n);
+                        }
+                    }
+                }
+                // #40: one click instead of an X per slider
+                if !p.sliders.is_empty() && ui.add(Button::icon_text(glyphs::TRASH, "Remove All").outline()).clicked() {
+                    while !p.sliders.is_empty() { rerun |= p.remove_slider(0); }
+                }
+            });
+        }
         let f = self.slider_filter.to_lowercase();
         let mut remove = None;
         // right of each slider: three 64 px number boxes and two 30 px icon buttons
@@ -308,34 +330,13 @@ impl State {
                     }
                     num_field(ui, &mut self.fields, &format!("smin.{}", s.name), &format!("#{} minimum", s.label), 64.0, &mut s.min, false, |v| if v >= hi { Err(format!("Must be below max ({})", num(hi))) } else { Ok(()) });
                     num_field(ui, &mut self.fields, &format!("smax.{}", s.name), &format!("#{} maximum", s.label), 64.0, &mut s.max, false, |v| if v <= lo { Err(format!("Must be above min ({})", num(lo))) } else { Ok(()) });
-                    if ui.add(Button::icon(glyphs::REFRESH, format!("Reset {} to model value", s.label)).outline())
-                        .on_hover_text(format!("Reset {} to model value ({})", s.label, num(s.model_value))).clicked() { s.value = s.model_value; rerun = true; }
+                    if ui.add(Button::icon(glyphs::REFRESH, format!("Reset {} to model value ({})", s.label, num(s.model_value))).outline()).clicked() { s.value = s.model_value; rerun = true; }
                     // any slider can go (#10); a removed parameter slider stays off until added back
-                    if ui.add(Button::icon(glyphs::X, format!("Remove {} slider", s.label)).outline())
-                        .on_hover_text(format!("Remove {} slider", s.label)).clicked() { remove = Some(i); }
+                    if ui.add(Button::icon(glyphs::X, format!("Remove {} slider", s.label)).outline()).clicked() { remove = Some(i); }
                 }));
             }
-            if !addable.is_empty() {
-                ui.horizontal(|ui| {
-                    if !addable.iter().any(|a| a.0 == self.add_slider) { self.add_slider = addable[0].0.clone(); }
-                    ui.label(RichText::new("Add a slider for").color(pal.text_muted));
-                    ui.add(Select::new("addslider", &mut self.add_slider).options(addable.iter().map(|(n, l, _)| (n.clone(), l.clone()))).width(180.0))
-                        .accessible_name("Value to add a slider for");
-                    if ui.add(Button::icon(glyphs::PLUS, "Add slider").outline()).on_hover_text("Add the slider").clicked() {
-                        if let Some((n, l, v)) = addable.iter().find(|a| a.0 == self.add_slider) {
-                            let (lo, hi) = range_for(*v);
-                            p.sliders.push(crate::project::SliderState { name: n.clone(), label: l.clone(), value: *v, min: lo, max: hi, model_value: *v });
-                            p.no_slider.retain(|x| x != n);
-                        }
-                    }
-                });
-            }
         });
-        if let Some(i) = remove {
-            let s = p.sliders.remove(i);
-            if s.value != s.model_value { rerun = true; }
-            if !p.no_slider.contains(&s.name) { p.no_slider.push(s.name); }
-        }
+        if let Some(i) = remove { rerun |= p.remove_slider(i); }
         if reload { self.model_changed(0.0); }
         if hide { self.push(Action::ToggleSliders); }
         if rerun { self.start(Task::TimeCourse); }
