@@ -125,7 +125,10 @@ pub(crate) fn style(series: &mut [Series], p: &crate::project::Project) -> Vec<S
         let c = p.colors.get(&name).map(|c| egui::Color32::from_rgb(c[0], c[1], c[2]));
         // a run is "[A]", faint as in `series`
         if let Some(c) = c { s.rgb = Some(if s.name.ends_with(']') { c.gamma_multiply(0.35) } else { c }); }
-        s.width *= p.line_width / 2.0;
+        // a species' own width and dash (Graph options, Lines) apply to its runs and mean; the sd band keeps its dash
+        let own = p.line_styles.get(&name).copied().unwrap_or_default();
+        s.width *= own.width.unwrap_or(p.line_width) / 2.0;
+        if let Some(d) = own.dash && !s.name.ends_with(" SD") { s.dash = d; }
         if !rows.iter().any(|r| r.name == name) { rows.push(Series { rgb: c, ..Series::line(name, vec![]).styled(s.color.unwrap_or(0), 0) }); }
     }
     rows

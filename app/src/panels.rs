@@ -126,7 +126,6 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project:
         let mut tab: usize = ui.data(|d| d.get_temp(tab_id).unwrap_or(0));
         // one height for every tab (the plot keeps most of the pane); a tab with more scrolls inside it
         let h = (ui.available_height() * 0.3).clamp(110.0, 220.0);
-        let wrap = egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true);
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.add(SegmentedControl::new(&mut tab, ["Axes", "Grid", "Lines", "Data"]).id_salt((id, "graph_options_tabs")));
@@ -162,25 +161,36 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project:
                     }
                     2 => {
                         ui.horizontal(|ui| {
-                            ui.add(Slider::new(&mut p.line_width, 0.5..=6.0).label("Line width").desired_width(160.0));
-                            if ui.add(Button::new("Default colours").outline()).clicked() { p.colors.clear(); }
+                            // every curve at once: a change here drops the curves' own widths
+                            if ui.add(Slider::new(&mut p.line_width, 0.5..=6.0).label("All lines").desired_width(140.0)).on_hover_text("Width of every line").changed() {
+                                for st in p.line_styles.values_mut() { st.width = None; }
+                            }
+                            if ui.add(Button::new("Reset styles").outline()).on_hover_text("Every curve back to its default colour, width and style").clicked() {
+                                p.colors.clear();
+                                p.line_styles.clear();
+                            }
                             if scan {
                                 ui.add(Select::new("scan_colors", &mut p.scan_colors).options(workspaces::SCAN_GRADIENTS.iter().enumerate().map(|(i, g)| (i, g.0)))
                                     .label("Scan colours")).on_hover_text("First scan value at the start, last at the end. Each variable has its own dash style.");
                             }
                         });
-                        // one swatch per curve, flowing across the pane's width; data markers take their curve's colour
-                        ui.with_layout(wrap, |ui| {
+                        // one row per curve: its colour, width and dash; data markers take their curve's colour
+                        egui::Grid::new((id, "line_styles")).num_columns(4).spacing([16.0, 4.0]).striped(true).show(ui, |ui| {
+                            for h in ["Curve", "Colour", "Width", "Style"] { ui.label(RichText::new(h).small().strong()); }
+                            ui.end_row();
                             for (i, s) in series.iter().enumerate().filter(|s| !s.1.markers) {
+                                let l = ui.add(egui::Label::new(s.name.as_str()).truncate());
                                 let mut c = workspaces::color_of(s, i, dark);
-                                ui.allocate_ui_with_layout(egui::vec2(230.0, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                    ui.set_width(230.0);
-                                    let r = ui.add(ColorPicker::new(("series_color", i), &mut c));
-                                    let l = ui.add(egui::Label::new(s.name.as_str()).truncate());
-                                    if r.labelled_by(l.id).changed() { p.colors.insert(s.name.clone(), [c.r(), c.g(), c.b()]); }
-                                });
+                                if ui.add(ColorPicker::new(("series_color", i), &mut c)).labelled_by(l.id).changed() { p.colors.insert(s.name.clone(), [c.r(), c.g(), c.b()]); }
+                                let st = p.line_styles.entry(s.name.clone()).or_default();
+                                let mut w = st.width.unwrap_or(p.line_width);
+                                if ui.add(egui::DragValue::new(&mut w).range(0.5..=6.0).speed(0.05).fixed_decimals(1)).on_hover_text(format!("Width of {}", s.name)).changed() { st.width = Some(w); }
+                                let mut d = st.dash.unwrap_or(s.dash % 3);
+                                if ui.add(Select::new(("line_dash", i), &mut d).options([(0u8, "Solid"), (1, "Dashed"), (2, "Dotted")]).width(96.0)).changed() { st.dash = Some(d); }
+                                ui.end_row();
                             }
                         });
+                        p.line_styles.retain(|_, st| *st != Default::default());
                     }
                     _ => {
                         let table_id = egui::Id::unique("graph_data_table");
@@ -548,6 +558,10 @@ impl State {
             if let Some(p) = &self.project {
                 s.width = p.line_width;
                 if let Some(c) = p.colors.get(&s.name) { s.rgb = Some(egui::Color32::from_rgb(c[0], c[1], c[2])); }
+                if let Some(st) = p.line_styles.get(&s.name) {
+                    if let Some(w) = st.width { s.width = w; }
+                    if let Some(d) = st.dash { s.dash = d; }
+                }
             }
             s
         }).collect();

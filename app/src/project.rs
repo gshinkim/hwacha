@@ -28,6 +28,11 @@ impl Default for ScanSettings {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct SliderState { pub name: String, pub label: String, pub value: f64, pub min: f64, pub max: f64, pub model_value: f64 }
 
+/// One curve's own style in Graph options: None keeps the shared line width / the curve's usual dash.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LineStyle { pub width: Option<f32>, /** 0 solid, 1 dashed, 2 dotted */ pub dash: Option<u8> }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HistoryEntry { pub kind: String, pub when: u64, pub model: String, pub result: crate::sim::Outcome }
 
@@ -41,6 +46,8 @@ pub struct Project {
     pub sliders: Vec<SliderState>, pub history: Vec<HistoryEntry>,
     /// Plotting tab style: line width (points) and colours the user picked, by series name
     pub line_width: f32, pub colors: std::collections::BTreeMap<String, [u8; 3]>,
+    /// Plotting tab style: one curve's own width and dash, by series name (else `line_width`, and its usual dash)
+    pub line_styles: std::collections::BTreeMap<String, LineStyle>,
     /// Graph options: hold the y axis at [y_min, y_max] instead of autoscaling (#31, #39)
     pub y_fixed: bool, pub y_min: f64, pub y_max: f64,
     /// Graph options: draw the grid, and its opacity (1 = egui_plot's own look)
@@ -61,7 +68,7 @@ impl Default for Project {
     fn default() -> Self {
         Project { id: String::new(), name: String::new(), created: 0, updated: 0, model: STARTER.into(), time_course: Default::default(),
                   scan: Default::default(), selection: vec![], x_axis: "time".into(), sliders: vec![], history: vec![],
-                  line_width: 2.0, colors: Default::default(), y_fixed: false, y_min: 0.0, y_max: 1.0, grid: true, grid_strength: 1.0, grid_x: true, grid_y: true, grid_minor_x: true, grid_minor_y: true, scan_colors: 0, data: None, no_slider: vec![], workspaces: Default::default() }
+                  line_width: 2.0, colors: Default::default(), line_styles: Default::default(), y_fixed: false, y_min: 0.0, y_max: 1.0, grid: true, grid_strength: 1.0, grid_x: true, grid_y: true, grid_minor_x: true, grid_minor_y: true, scan_colors: 0, data: None, no_slider: vec![], workspaces: Default::default() }
     }
 }
 impl Project {
