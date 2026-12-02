@@ -373,3 +373,60 @@ fn checkboxes_drive_the_plot() {
     settle(&mut h);
     assert!(names(&h).is_empty(), "nothing checked plots nothing, not every species: {:?}", names(&h));
 }
+
+/// #33: the editor font size steps with − / + buttons.
+#[test]
+fn font_size_spin_buttons() {
+    let mut h = harness("fontspin", false);
+    settle(&mut h);
+    h.get_by_label("Preferences").click();
+    h.run_steps(20);
+    h.get_by_label("+").click();
+    h.run_steps(2);
+    assert_eq!(h.state_mut().settings_mut().editor_font, 14.0);
+    h.get_by_label("−").click();
+    h.get_by_label("−").click();
+    h.run_steps(2);
+    assert_eq!(h.state_mut().settings_mut().editor_font, 12.0);
+}
+
+/// Text View: the table's text size steps with − / + and is kept in the settings.
+#[test]
+fn text_view_size_spin() {
+    let mut h = harness("textsize", false);
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    h.state_mut().show_tab(Tab::Text);
+    h.run_steps(4);
+    h.get_by_label("+").click();
+    h.run_steps(4);
+    assert_eq!(h.state_mut().settings_mut().text_font, 14.0);
+    h.get_by_label("+").click();
+    h.run_steps(4);
+    assert_eq!(h.state_mut().settings_mut().text_font, 15.0);
+    // a clicked row is what Copy puts on the clipboard, as TSV with the header
+    h.query_all_by_label("0").next().unwrap().click();
+    h.run_steps(2);
+    h.get_by_label("Copy").click();
+    let copied = (0..4).find_map(|_| {
+        h.step();
+        h.output().platform_output.commands.iter().find_map(|c| match c { egui::OutputCommand::CopyText(t) => Some(t.clone()), _ => None })
+    }).expect("Copy put text on the clipboard");
+    assert!(copied.starts_with("time\t") && copied.lines().count() == 2, "{copied:?}");
+}
+
+/// #35: a bad number in End Time is refused with a message that stays until the value is fixed.
+#[test]
+fn bad_number_message_stays() {
+    let mut h = harness("badnum", false);
+    settle(&mut h);
+    h.query_all_by_label("End Time").last().unwrap().focus();
+    h.run_steps(2);
+    h.query_all_by_label("End Time").last().unwrap().type_text("abc");
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(30);
+    assert!(h.query_by_label_contains("Not a number").is_some(), "the error is gone");
+    assert_eq!(h.state_mut().project_mut().unwrap().time_course.end, 20.0, "the bad value is refused");
+}

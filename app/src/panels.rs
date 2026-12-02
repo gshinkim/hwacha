@@ -11,7 +11,8 @@ use hwacha_engine::NamedMatrix;
 use std::collections::HashMap;
 
 /// A number box: on Enter / focus loss the text is checked; a bad value is refused with a reason
-/// and the previous value kept (§7.1). Returns true when `value` changed.
+/// and the previous value kept (§7.1); the bad text stays in the box with its reason until fixed (#35).
+/// Returns true when `value` changed.
 /// A `label` starting with `#` names the box for screen readers without drawing it.
 fn num_field(ui: &mut egui::Ui, fields: &mut HashMap<String, NumField>, key: &str, label: &str, width: f32, value: &mut f64, int: bool,
              check: impl Fn(f64) -> Result<(), String>) -> bool {
@@ -29,12 +30,14 @@ fn num_field(ui: &mut egui::Ui, fields: &mut HashMap<String, NumField>, key: &st
         if r.lost_focus() {
             let old = num(*value);
             let t = f.text.trim();
-            let parsed: Result<f64, String> = t.parse::<f64>().map_err(|_| "Not a number (digits only, e.g. 1000 or 1e3)".to_string())
+            let parsed: Result<f64, String> = t.parse::<f64>().map_err(|_| format!("Not a number (digits only, e.g. 1000 or 1e3); kept {old}"))
                 .and_then(|v| if int && v.fract() != 0.0 { Err(format!("Must be a whole number; kept {old}")) } else { Ok(v) })
                 .and_then(|v| check(v).map(|_| v).map_err(|e| format!("{e}; kept {old}")));
             match parsed {
                 Ok(v) => { f.msg = None; if v != *value { *value = v; changed = true; } f.synced = Some(*value); f.text = num(v); }
-                Err(e) => { f.msg = Some(e); f.text = old; }
+                // keep the bad text: egui can report lost_focus twice, and re-checking a reverted
+                // text would pass and wipe the message in the next frame (#35)
+                Err(e) => f.msg = Some(e),
             }
         }
         if let Some(m) = &f.msg { ui.label(RichText::new(m).small().color(Theme::current(ui.ctx()).palette.danger)); }
@@ -429,25 +432,50 @@ impl State {
         self.text_python = i == 1;
         if self.text_python { return self.python_view(ui); }
         let Some(t) = self.outcome.as_ref().and_then(Outcome::table).cloned() else { return Self::empty(ui, "No results yet. Press Simulate (⌘↵).") };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Download CSV").outline()).clicked() { self.push(Action::ExportCsv); }
             ui.label(RichText::new(format!("{} rows × {} columns", t.rows.len(), t.columns.len())).small().color(Theme::current(ui.ctx()).palette.text_muted));
+            ui.label("Text size");
+            let before = self.settings.text_font;
+            crate::app::font_spin(ui, &mut self.settings.text_font);
+            if self.settings.text_font != before { let _ = self.store.save_settings(&self.settings); }
+            self.text_sel.retain(|&i| i < t.rows.len()); // a new run may have fewer rows
+            if ui.add(Button::new("Select all").outline()).clicked() { self.text_sel = (0..t.rows.len()).collect(); }
+            let copy_key = ui.memory(|m| m.focused().is_none()) && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy)));
+            if ui.add(Button::icon_text(glyphs::COPY, "Copy").outline()).on_hover_text("Copy the selected rows, or all, as tab-separated text (⌘C)").clicked() || copy_key {
+                let sel = &self.text_sel;
+                ui.ctx().copy_text(sim::tsv(&t.columns, t.rows.iter().enumerate().filter(|(i, _)| sel.is_empty() || sel.contains(i)).map(|(_, r)| r)));
+                self.toast(if sel.is_empty() { "All rows copied" } else { "Selected rows copied" }, None);
+            }
         });
         let pal = Theme::current(ui.ctx()).palette;
-        let w = 104.0;
+        let fill = ui.visuals().selection.bg_fill;
+        let mut clicked = None;
+        // cells scale with the text size (13 pt: 104 px wide)
+        let s = self.settings.text_font;
+        let w = 8.0 * s;
+        let h = ui.fonts_mut(|f| f.row_height(&egui::FontId::monospace(s))) + 2.0;
         egui::ScrollArea::horizontal().id_salt("text_h").show(ui, |ui| {
             ui.vertical(|ui| {
-                ui.horizontal(|ui| for c in &t.columns { ui.add_sized([w, 18.0], egui::Label::new(RichText::new(c).strong().monospace()).truncate()); });
-                let h = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0;
+                ui.horizontal(|ui| for c in &t.columns { ui.add_sized([w, h + 4.0], egui::Label::new(RichText::new(c).strong().monospace().size(s)).truncate()); });
                 egui::ScrollArea::vertical().id_salt("text_v").auto_shrink([false, false]).show_rows(ui, h, t.rows.len(), |ui, range| {
-                    for r in &t.rows[range] {
-                        ui.horizontal(|ui| for v in r {
-                            ui.add_sized([w, h], egui::Label::new(RichText::new(num(*v)).monospace().color(pal.text)));
-                        });
+                    for i in range {
+                        // a row is one click target: click selects, shift-click a range, ⌘-click toggles
+                        let on = self.text_sel.contains(&i);
+                        let row = egui::Frame::new().fill(if on { fill } else { egui::Color32::TRANSPARENT }).show(ui, |ui| ui.horizontal(|ui| for v in &t.rows[i] {
+                            ui.add_sized([w, h], egui::Label::new(RichText::new(num(*v)).monospace().size(s).color(pal.text)).selectable(false));
+                        })).response.interact(egui::Sense::click());
+                        if row.clicked() { clicked = Some(i); }
                     }
                 });
             });
         });
+        if let Some(i) = clicked {
+            let m = ui.input(|x| x.modifiers);
+            if m.shift { self.text_sel = (self.text_anchor.min(i)..=self.text_anchor.max(i)).collect(); }
+            else if m.command { if !self.text_sel.remove(&i) { self.text_sel.insert(i); } self.text_anchor = i; }
+            else { self.text_sel = [i].into(); self.text_anchor = i; }
+        }
     }
 
     /// The script Export > Python script writes, for the current model and time-course settings (#25).

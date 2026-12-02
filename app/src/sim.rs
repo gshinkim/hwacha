@@ -71,12 +71,18 @@ pub fn parse_list(s: &str) -> Result<Vec<f64>, String> {
 }
 
 /// CSV with a header row; names with commas or quotes are quoted.
-pub fn csv(columns: &[String], rows: &[Vec<f64>]) -> String {
-    let q = |s: &str| if s.contains([',', '"', '\n']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() };
-    let mut out = columns.iter().map(|c| q(c)).collect::<Vec<_>>().join(",");
+pub fn csv(columns: &[String], rows: &[Vec<f64>]) -> String { delimited(columns, rows, ',') }
+
+/// Tab-separated with a header row, for the clipboard: pastes into Excel, Numbers or the editor.
+pub fn tsv<'a>(columns: &[String], rows: impl IntoIterator<Item = &'a Vec<f64>>) -> String { delimited(columns, rows, '\t') }
+
+fn delimited<'a>(columns: &[String], rows: impl IntoIterator<Item = &'a Vec<f64>>, sep: char) -> String {
+    let q = |s: &str| if s.contains([sep, '"', '\n']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() };
+    let sep = sep.to_string();
+    let mut out = columns.iter().map(|c| q(c)).collect::<Vec<_>>().join(&sep);
     out.push('\n');
     for r in rows {
-        out.push_str(&r.iter().map(|v| if v.is_finite() { v.to_string() } else { String::new() }).collect::<Vec<_>>().join(","));
+        out.push_str(&r.iter().map(|v| if v.is_finite() { v.to_string() } else { String::new() }).collect::<Vec<_>>().join(&sep));
         out.push('\n');
     }
     out
@@ -166,6 +172,8 @@ mod tests {
     fn csv_export() {
         let s = csv(&["time".into(), "S1 [k=1,2]".into()], &[vec![0.0, 1.5], vec![1.0, f64::NAN]]);
         assert_eq!(s, "time,\"S1 [k=1,2]\"\n0,1.5\n1,\n");
+        let rows = [vec![0.0, 1.5], vec![1.0, f64::NAN], vec![2.0, 1e-12]];
+        assert_eq!(tsv(&["time".into(), "S1, x".into()], [&rows[0], &rows[2]]), "time\tS1, x\n0\t1.5\n2\t0.000000000001\n");
     }
 
     #[test]

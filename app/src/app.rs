@@ -33,6 +33,13 @@ pub(crate) enum Action {
 #[derive(Default)]
 pub(crate) struct NumField { pub text: String, pub msg: Option<String>, pub synced: Option<f64> }
 
+/// A font size spin box, 8 to 32 pt: − / + step by 1, or drag / type the number (#33).
+pub(crate) fn font_spin(ui: &mut egui::Ui, f: &mut f32) {
+    if ui.add_enabled(*f > 8.0, egui::Button::new("−")).on_hover_text("Smaller").clicked() { *f = (*f - 1.0).round().max(8.0); }
+    ui.add(egui::DragValue::new(f).range(8.0..=32.0).speed(0.2).suffix(" pt"));
+    if ui.add_enabled(*f < 32.0, egui::Button::new("+")).on_hover_text("Larger").clicked() { *f = (*f + 1.0).round().min(32.0); }
+}
+
 pub struct State {
     pub(crate) runner: Runner,
     pub(crate) store: Store,
@@ -79,6 +86,8 @@ pub struct State {
     /// Text View's Python view: (model + settings it was made from, the export.python job).
     pub(crate) python: Option<(String, Job<Vec<u8>>)>,
     pub(crate) text_python: bool,
+    /// Text View: selected rows and the shift-click anchor.
+    pub(crate) text_sel: std::collections::BTreeSet<usize>, pub(crate) text_anchor: usize,
     focus_tab: Option<Tab>,
 }
 
@@ -132,7 +141,7 @@ impl HwachaApp {
             #[cfg(feature = "assistant")]
             assistant: Default::default(),
             plot_rect: egui::Rect::NOTHING,
-            about: false, prefs: false, biomodels: Default::default(), saved: vec![], last_save_check: 0.0, pending: vec![], exports: vec![], python: None, text_python: false, focus_tab: None,
+            about: false, prefs: false, biomodels: Default::default(), saved: vec![], last_save_check: 0.0, pending: vec![], exports: vec![], python: None, text_python: false, text_sel: Default::default(), text_anchor: 0, focus_tab: None,
         };
         #[cfg(feature = "assistant")]
         { st.assistant.chats_dir = Some(st.store.chats_dir()); }
@@ -901,7 +910,7 @@ impl State {
         Modal::new("prefs", &mut open).heading("Preferences").max_width(420.0).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Editor font size");
-                ui.add(egui::DragValue::new(&mut self.settings.editor_font).range(8.0..=32.0).speed(0.2).suffix(" pt"));
+                font_spin(ui, &mut self.settings.editor_font);
             });
             ui.add(elegance::Checkbox::new(&mut self.settings.auto_simulate, "Simulate an example as soon as it is selected"));
         });
