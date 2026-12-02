@@ -36,9 +36,12 @@ impl Editor {
     pub fn undo(&mut self) -> bool { step(&mut self.undo, &mut self.redo, &mut self.text) }
     pub fn redo(&mut self) -> bool { step(&mut self.redo, &mut self.undo, &mut self.text) }
 
+    /// The text field's id (focus requests).
+    pub fn id() -> egui::Id { egui::Id::unique("antimony_editor") }
+
     /// Returns true when the text changed. `error_line` (1-based) is tinted.
     pub fn ui(&mut self, ui: &mut egui::Ui, error_line: Option<usize>, font_size: f32) -> bool {
-        let id = egui::Id::unique("antimony_editor");
+        let id = Editor::id();
         let ours = ui.memory(|m| m.focused().is_none_or(|f| f == id));
         let mut changed = false;
         if ours {

@@ -1,5 +1,5 @@
 //! Calibrate's lower-left panel: the parameter grid, the optimizer settings and Run.
-use super::{Calibrate, METHODS, OBJECTIVES, f, muted, s};
+use super::{Calibrate, METHODS, f, muted, s};
 use crate::workspaces::{AppCtx, num};
 use egui::RichText;
 use elegance::{Accent, Badge, BadgeTone, Button, Callout, CalloutTone, Checkbox, CollapsingSection, SegmentedControl, Select, TextInput, Theme};
@@ -86,6 +86,7 @@ fn run(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
             let fitn = c.params.iter().filter(|p| p.fit).count();
             let why = if c.exps.is_empty() { Some("Import data on the Data tab first".to_string()) }
                 else if fitn == 0 { Some("Tick at least one parameter to fit".into()) }
+                else if let Some(e) = c.cell_error() { Some(e) }
                 else { match &c.validated.1 { None => Some("Checking the problem…".into()),
                     Some(v) if v["ok"] != true => Some(format!("Fix the problem first: {}", v["errors"][0].as_str().unwrap_or(""))), _ => None } };
             if ui.add(Button::new("Run").accent(Accent::Green).enabled(why.is_none()).disabled_reason(why)).clicked() {
@@ -100,8 +101,8 @@ fn run(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
     if let Some(e) = &c.error { Callout::new(CalloutTone::Danger).title("The fit did not run").body(e.clone()).tinted().show(ui, |_| {}); }
     ui.add_enabled_ui(!running, |ui| {
         CollapsingSection::new("cal_adv", "Advanced").show(ui, |ui| {
-            ui.add(Select::new("cal_obj", &mut c.objective).options(OBJECTIVES.map(|(v, l)| (v.to_string(), l))).label("Objective").width(320.0))
-                .on_hover_text("Sum of squares treats every point equally. Weighted least squares divides each error by its sd. Gaussian NLL is a true likelihood, so AIC and BIC compare likelihoods.");
+            ui.add(Checkbox::new(&mut c.estimate, "Estimate noise per observable"))
+                .on_hover_text("Fits one noise SD per observable instead of the Data tab's weighting: a true likelihood, so AIC and BIC compare likelihoods.");
             ui.horizontal(|ui| {
                 ui.add(TextInput::new(&mut c.starts).label("Starts").desired_width(60.0).id_salt("cal_starts"));
                 ui.add(Select::strings("cal_sampler", &mut c.sampler, ["lhs", "sobol", "random"]).label("Sampler").width(90.0));

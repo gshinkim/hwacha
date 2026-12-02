@@ -73,6 +73,8 @@ pub trait Workspace {
     /// A workspace that needs the width (Pathway, Calibrate): no control panel, `controls` draw as a bar
     /// on top of the output, and the output takes most of the window beside a narrow Model pane.
     fn wide(&self) -> bool { false }
+    /// What the workspace would send to the engine now, as JSON (tests).
+    fn request(&self) -> Option<Value> { None }
 }
 
 /// Every workspace the app shows, in toolbar and tab order. One line per workspace.
@@ -101,6 +103,8 @@ pub struct AppCtx<'a> {
     pub(crate) x_axis: String,
     /// The project's Graph options, for a plot that shares the Plotting tab's (Stochastic); None without a project
     pub(crate) graph: Option<Graph<'a>>,
+    /// Set by [`AppCtx::edit_model`]: bring the Model editor to the front after this frame.
+    pub(crate) edit_model: bool,
 }
 
 /// What the Graph options pane edits: the project's plot settings, its number boxes, the table font.
@@ -120,6 +124,8 @@ impl AppCtx<'_> {
     /// Run registry feature `name` on a worker thread with the current model loaded.
     pub fn spawn(&self, name: &str, payload: Value) -> Job<Value> { self.runner.call(self.antimony, name, payload) }
     pub fn theme(&self) -> &Theme { self.theme }
+    /// Bring the Model editor to the front, focused.
+    pub fn edit_model(&mut self) { self.edit_model = true; }
     pub fn toast(&self, text: impl Into<String>) { Toast::new(text).tone(BadgeTone::Ok).show(&self.runner.egui) }
     /// An error toast that stays until dismissed; pass engine errors unchanged.
     pub fn error(&self, text: impl Into<String>) {

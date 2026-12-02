@@ -11,6 +11,7 @@ mod results;
 use super::{AppCtx, Job, Workspace, num};
 use egui::RichText;
 use elegance::{SegmentedControl, Theme};
+use hwacha_calibration::data::cell;
 use hwacha_engine::serde_json::{self, Value, json};
 
 /// Engine fitting methods (nitro).
@@ -18,13 +19,17 @@ const METHODS: [(&str, &str); 10] = [("trf", "Trust-region reflective (local, le
     ("de", "Differential evolution (global)"), ("pso", "Particle swarm (global)"), ("shade", "SHADE (global, adaptive DE)"),
     ("multistart", "Multistart (many local fits)"), ("hybrid", "Hybrid (global, then local)"), ("ultra", "Ultra (every global method + 128 starts)"),
     ("lm", "Levenberg-Marquardt (local, unbounded)"), ("nelder", "Nelder-Mead (local, derivative-free)")];
-const OBJECTIVES: [(&str, &str); 3] = [("sse", "Sum of squared errors"), ("wlsq", "Weighted least squares (needs sd)"), ("gauss_nll", "Gaussian negative log-likelihood")];
+/// Per-experiment weighting (FMX 13.6); imported `+/-` errors take precedence where present.
+const WEIGHTINGS: [(&str, &str); 4] = [("mean", "Relative (mean)"), ("meansq", "Relative (mean square)"), ("sd", "Relative (SD)"), ("uniform", "Uniform")];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab { Data, Results }
 
 struct ColMap { column: String, role: String, of: String, target: String, expr: String, conf: Option<f64>, reason: String, missing: u64 }
-struct Experiment { id: String, file: String, parsed: Value, map: Vec<ColMap>, cond: Vec<(String, String)>, map_job: Option<Job> }
+/// One dataset. `cells` is the editable grid (the text of every body cell); `parsed` keeps the engine's reading of the file.
+/// `kind`: "time" or "dose" (the first column is then the swept quantity `dose`, one steady state per row).
+struct Experiment { id: String, file: String, parsed: Value, cells: Vec<Vec<String>>, map: Vec<ColMap>, cond: Vec<(String, String)>, map_job: Option<Job>,
+                    kind: String, dose: String, weighting: String, multiplier: String }
 #[derive(Clone)]
 struct Param { id: String, fit: bool, value: String, lower: String, upper: String, log: bool, source: String }
 
@@ -46,7 +51,8 @@ pub struct Calibrate {
     suggested: Vec<Param>,
     suggest: Option<Job>,
     method: String,
-    objective: String,
+    /// "Estimate noise per observable": every experiment's weighting becomes `estimate` (Task 10 moves it under More methods).
+    estimate: bool,
     starts: String,
     sampler: String,
     seed: String,
@@ -67,7 +73,7 @@ pub struct Calibrate {
 impl Default for Calibrate {
     fn default() -> Self {
         Calibrate { tab: Tab::Data, seen: None, model: 0, fit_src: [0; 2], info: None, targets: vec![], cond_keys: vec![], exps: vec![], sel: 0, parsing: vec![],
-            paste: String::new(), paste_open: false, params: vec![], suggested: vec![], suggest: None, method: "multistart".into(), objective: "sse".into(),
+            paste: String::new(), paste_open: false, params: vec![], suggested: vec![], suggest: None, method: "multistart".into(), estimate: false,
             starts: "20".into(), sampler: "lhs".into(), seed: "0".into(), maxiter: String::new(), validate: None, validated: (String::new(), None), fit: None,
             trace: vec![], last: None, ran: None, result: None, plot_exp: String::new(), script: None, petab: None, error: None }
     }
@@ -87,6 +93,19 @@ fn exp_id(file: &str, n: usize) -> String {
     let stem = file.rsplit(['/', '\\']).next().unwrap_or(file).split('.').next().unwrap_or("");
     let id = obs_id(stem);
     if id == "obs" || stem.is_empty() { format!("exp{n}") } else { id }
+}
+/// The grid's text from a parsed table: the file's own text, or the engine's number where the text does not read as one
+/// (decimal commas) or there is no text (PEtab).
+fn cells_of(p: &Value) -> Vec<Vec<String>> {
+    p["rows"].as_array().into_iter().flatten().enumerate().map(|(i, r)| r.as_array().into_iter().flatten().enumerate().map(|(j, v)| {
+        let t = s(&p["cells"][i][j]);
+        if v.is_number() && !matches!(cell(&t), Ok(Some(_))) { v.to_string() } else { t }
+    }).collect()).collect()
+}
+/// The name in the model's first `model` line (Antimony).
+fn model_name(ant: &str) -> String {
+    ant.lines().find_map(|l| l.trim().strip_prefix("model ")).map(|r| r.trim().trim_start_matches('*').split(['(', ' ']).next().unwrap_or("").to_string())
+        .filter(|n| !n.is_empty()).unwrap_or_else(|| "untitled".into())
 }
 fn muted(ui: &egui::Ui, t: impl Into<String>) -> RichText { RichText::new(t.into()).color(Theme::current(ui.ctx()).palette.text_muted) }
 
@@ -138,36 +157,64 @@ impl Experiment {
         }).collect();
         let cond = e["conditions"].as_object().map_or(vec![], |c| c.iter().map(|(k, v)| (k.clone(), num(f(v)))).collect());
         let parsed = json!({"columns": cols, "rows": rows, "layout": "wide", "timeColumn": "time", "columnInfo": info, "notes": notes});
-        Experiment { id: s(&e["id"]), file: "PEtab".into(), parsed, map, cond, map_job: None }
+        Experiment { id: s(&e["id"]), file: "PEtab".into(), cells: cells_of(&parsed), parsed, map, cond, map_job: None, kind: "time".into(), dose: String::new(),
+                     weighting: "mean".into(), multiplier: "1".into() }
     }
 
-    /// The contract experiment: wide tables only, rows without a time value left out.
-    fn json(&self) -> Value {
-        let p = &self.parsed;
-        let cols: Vec<String> = p["columns"].as_array().into_iter().flatten().map(s).collect();
-        let rows = p["rows"].as_array().cloned().unwrap_or_default();
-        let ti = p["timeColumn"].as_str().and_then(|t| cols.iter().position(|c| c == t));
-        let keep: Vec<&Value> = rows.iter().filter(|r| ti.is_some_and(|i| !r[i].is_null())).collect();
-        let col = |c: &str| cols.iter().position(|x| x == c).map(|i| keep.iter().map(|r| r[i].clone()).collect::<Vec<_>>());
+    fn columns(&self) -> Vec<String> { self.parsed["columns"].as_array().into_iter().flatten().map(s).collect() }
+    /// The independent column: time, or for dose response the first column.
+    fn indep(&self) -> Option<usize> {
+        if self.kind == "dose" { return (!self.columns().is_empty()).then_some(0) }
+        self.parsed["timeColumn"].as_str().and_then(|t| self.columns().iter().position(|c| c == t))
+    }
+    fn read(&self, i: usize, j: usize) -> Option<(f64, Option<f64>)> { cell(self.cells.get(i).and_then(|r| r.get(j)).map_or("", |t| t)).ok().flatten() }
+    /// Each unreadable cell in a column that also holds numbers, as calib.parseData reports them: (row, column index, message).
+    fn cell_errors(&self) -> Vec<(usize, usize, String)> {
+        let n = self.columns().len();
+        (0..n).filter(|&j| (0..self.cells.len()).any(|i| self.read(i, j).is_some()))
+            .flat_map(|j| self.cells.iter().enumerate().filter_map(move |(i, r)| cell(r.get(j).map_or("", |t| t)).err().map(|m| (i, j, m)))).collect()
+    }
+
+    /// The contract experiment: wide tables only, rows without an independent value left out. Values and inline `+/-` errors
+    /// come from the grid; a column with no inline error takes its sd from its sd column, if any.
+    fn json(&self, estimate: bool) -> Value {
+        let cols = self.columns();
+        let x = self.indep();
+        let keep: Vec<usize> = (0..self.cells.len()).filter(|&i| x.is_some_and(|j| self.read(i, j).is_some())).collect();
+        let num = |v: Option<f64>| v.map_or(Value::Null, |v| json!(v));
+        let col = |j: usize| keep.iter().map(|&i| num(self.read(i, j).map(|c| c.0))).collect::<Vec<_>>();
+        let at = |c: &str| cols.iter().position(|x| x == c);
         let mut obs = serde_json::Map::new();
         for m in self.map.iter().filter(|m| !m.target.is_empty() && !["time", "sd", "se"].contains(&m.role.as_str())) {
-            let base = p["columnInfo"].as_array().into_iter().flatten().find(|c| c["name"] == m.column.as_str()).map(|c| s(&c["base"])).unwrap_or_default();
-            let sd = self.map.iter().find(|x| (x.role == "sd" || x.role == "se") && x.of == base).and_then(|x| col(&x.column));
+            let Some(j) = at(&m.column).filter(|j| Some(*j) != x) else { continue };
+            let base = self.parsed["columnInfo"].as_array().into_iter().flatten().find(|c| c["name"] == m.column.as_str()).map(|c| s(&c["base"])).unwrap_or_default();
+            let sdc = self.map.iter().find(|x| (x.role == "sd" || x.role == "se") && x.of == base).and_then(|x| at(&x.column));
+            let inline = keep.iter().any(|&i| self.read(i, j).is_some_and(|c| c.1.is_some()));
+            let sd = if inline { Some(keep.iter().map(|&i| num(self.read(i, j).and_then(|c| c.1).or_else(|| sdc.and_then(|k| self.read(i, k)).map(|c| c.0)))).collect()) }
+                     else { sdc.map(col) };
             let expr = if m.expr.trim().is_empty() { m.target.clone() } else { m.expr.trim().to_string() };
-            obs.insert(obs_id(&m.column), json!({"expr": expr, "values": col(&m.column), "sd": sd}));
+            obs.insert(obs_id(&m.column), json!({"expr": expr, "values": col(j), "sd": sd}));
         }
         let cond: serde_json::Map<String, Value> = self.cond.iter().map(|(k, v)| (k.clone(), parse_num(v).map_or(json!(v), |x| json!(x)))).collect();
-        json!({"id": self.id, "conditions": cond, "time": ti.map(|i| keep.iter().map(|r| r[i].clone()).collect::<Vec<_>>()), "observables": obs})
+        let mut e = json!({"id": self.id, "conditions": cond, "time": x.map(col), "observables": obs, "kind": self.kind,
+                           "weighting": if estimate { "estimate" } else { self.weighting.as_str() }, "multiplier": parse_num(&self.multiplier).unwrap_or(1.0)});
+        if self.kind == "dose" { e["dose"] = json!(self.dose); }
+        e
     }
 }
 
 impl Calibrate {
     fn problem(&self) -> Value {
         let n = |t: &str| parse_num(t).map_or(Value::Null, |v| json!(v));
-        json!({"experiments": self.exps.iter().map(Experiment::json).collect::<Vec<_>>(), "parameters": self.params.iter().map(Param::json).collect::<Vec<_>>(),
-               "objective": self.objective, "method": self.method,
+        json!({"experiments": self.exps.iter().map(|e| e.json(self.estimate)).collect::<Vec<_>>(), "parameters": self.params.iter().map(Param::json).collect::<Vec<_>>(),
+               "method": self.method,
                "options": {"starts": parse_num(&self.starts).unwrap_or(20.0) as u64, "sampler": self.sampler, "seed": parse_num(&self.seed).unwrap_or(0.0) as u64,
                            "maxiter": n(&self.maxiter), "local": "trf"}})
+    }
+
+    /// What blocks Run in the grid: the first unreadable cell, as "<dataset> row R column C: <message>".
+    fn cell_error(&self) -> Option<String> {
+        self.exps.iter().find_map(|e| e.cell_errors().into_iter().next().map(|(i, j, m)| format!("{} row {i} column {}: {m}", e.id, e.columns()[j])))
     }
 
     /// The model text changed since the last fit (and is not the fitted model applied).
@@ -234,7 +281,7 @@ impl Calibrate {
                 Ok(v) => {
                     for e in v["problem"]["experiments"].as_array().into_iter().flatten() { self.exps.push(Experiment::from_problem(e, &v["notes"])); }
                     self.params = v["problem"]["parameters"].as_array().into_iter().flatten().map(Param::from).collect();
-                    self.objective = s(&v["problem"]["objective"]);
+                    self.estimate = v["problem"]["objective"] == "gauss_nll";
                     ctx.propose_model("PEtab model", s(&v["antimony"]));
                 }
                 Err(e) => ctx.error(format!("PEtab: {e}")),
@@ -269,7 +316,8 @@ impl Calibrate {
         let mut id = exp_id(&file, self.exps.len() + 1);
         while self.exps.iter().any(|e| e.id == id) { id.push('_'); }
         let map_job = Some(ctx.spawn("calib.suggestMapping", json!({"columns": info})));
-        self.exps.push(Experiment { id, file, parsed, map, cond: vec![], map_job });
+        self.exps.push(Experiment { id, file, cells: cells_of(&parsed), parsed, map, cond: vec![], map_job, kind: "time".into(), dose: String::new(),
+                                    weighting: "mean".into(), multiplier: "1".into() });
         self.sel = self.exps.len() - 1;
     }
 
@@ -314,6 +362,7 @@ impl Workspace for Calibrate {
     fn tab_label(&self) -> &str { "Calibrate" }
     /// FMX's layout needs the width: the Model pane narrows, as for Pathway.
     fn wide(&self) -> bool { true }
+    fn request(&self) -> Option<Value> { Some(self.problem()) }
     /// Polls the jobs; the bar above the panels says what the problem is.
     fn controls(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         self.poll(ctx);

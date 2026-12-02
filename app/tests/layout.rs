@@ -171,7 +171,7 @@ fn every_workspace_keeps_three_columns() {
     let x = |h: &Harness<'_, HwachaApp>, l: &str| h.query_all(by().role(Role::Button).label(l)).min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).expect("toolbar entry").rect().min.x;
     assert!(x(&h, "Steady") < x(&h, "Stochastic") && x(&h, "Stochastic") < x(&h, "Scan"), "Stochastic is not between Steady and Scan");
     // (toolbar entry, workspace index, a control that sits in its control panel)
-    for (ws, i, control) in [("Bifurcation", 0, "Run bifurcation"), ("Calibrate", 1, "Import files…"), ("Validate", 2, "Run all"),
+    for (ws, i, control) in [("Bifurcation", 0, "Run bifurcation"), ("Calibrate", 1, "Import CSV…"), ("Validate", 2, "Run all"),
                              ("Pathway", 3, "Apply to model"), ("Stochastic", 4, "Run stochastic")] {
         h.query_all(by().role(Role::Button).label(ws)).min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).expect("toolbar entry").click();
         for _ in 0..20 { h.step(); if h.query_all_by_label_contains(control).next().is_some() { break } std::thread::sleep(std::time::Duration::from_millis(20)); }

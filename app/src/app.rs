@@ -200,6 +200,8 @@ impl HwachaApp {
     pub fn save_settings(&mut self) { let _ = self.st.store.save_settings(&self.st.settings); }
     /// Whether tab `t` is the one in view in its pane (tests).
     pub fn shows(&self, t: Tab) -> bool { self.layout.active_tabs().contains(&&t) }
+    /// What workspace `name` would send to the engine now (tests).
+    pub fn workspace_request(&self, name: &str) -> Option<hwacha_engine::serde_json::Value> { self.st.workspaces.iter().find(|w| w.name() == name)?.request() }
     /// Offer a model change for review, as a workspace does (tests, snapshots).
     pub fn propose(&mut self, title: &str, text: &str) { self.st.proposal = Some(workspaces::Proposal { title: title.into(), text: text.into() }); }
 }
@@ -280,7 +282,7 @@ impl State {
     fn with_ai<R>(&mut self, egui: &egui::Context, f: impl FnOnce(&mut workspaces::ai::Assistant, &mut AppCtx) -> R) -> R {
         let theme = Theme::current(egui);
         let State { assistant, editor, proposal, runner, .. } = self;
-        f(assistant, &mut AppCtx { antimony: &editor.text, theme: &theme, proposal, runner, time_course: Default::default(), x_axis: "time".into(), graph: None })
+        f(assistant, &mut AppCtx { antimony: &editor.text, theme: &theme, proposal, runner, time_course: Default::default(), x_axis: "time".into(), graph: None, edit_model: false })
     }
 
     /// Workspace `i`'s controls (left panel) or output (its tab), with the app as it sees it.
@@ -289,8 +291,12 @@ impl State {
         let (time_course, x_axis) = match &self.project { Some(p) => (self.request(), p.x_axis.clone()), None => Default::default() };
         let State { workspaces, editor, proposal, runner, project, fields, settings, .. } = self;
         let graph = project.as_mut().map(|project| crate::workspaces::Graph { project, fields, font: settings.text_font });
-        let mut ctx = AppCtx { antimony: &editor.text, theme: &theme, proposal, runner, time_course, x_axis, graph };
+        let mut ctx = AppCtx { antimony: &editor.text, theme: &theme, proposal, runner, time_course, x_axis, graph, edit_model: false };
         if controls { workspaces[i].controls(ui, &mut ctx) } else { workspaces[i].output(ui, &mut ctx) }
+        if ctx.edit_model {
+            self.push(Action::ShowTab(Tab::Model));
+            ui.memory_mut(|m| m.request_focus(crate::editor::Editor::id()));
+        }
         // Stochastic plots the Time Course panel's variables: its X Axis and Y Axis list, not a copy (#29)
         if controls && self.workspaces[i].name() == "stochastic" { self.y_axis(ui, true); }
     }

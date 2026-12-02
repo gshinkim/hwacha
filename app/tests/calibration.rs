@@ -2,9 +2,10 @@
 //! run a fit on the real engine, read the results, apply them through the proposal review.
 //! wgpu snapshots of the FMX layout (Data tab, Results tab) in both themes.
 //! `UPDATE_SNAPSHOTS=true cargo test --test calibration` rewrites tests/snapshots/calibration_*.png.
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use hwacha::HwachaApp;
+use hwacha_engine::serde_json::Value;
 
 const ANT: &str = "model m()\n  J1: S1 -> S2; k1*S1;\n  J2: S2 -> ; k2*S2;\n  S1 = 10; S2 = 0;\n  k1 = 0.3;\n  k2 = 0.1;\nend\n";
 
@@ -43,17 +44,22 @@ fn in_output(h: &Harness<'_, HwachaApp>, header: &str) {
     assert!(r.min.x > m.min.x + 320.0 && r.max.x <= h.ctx.content_rect().max.x - 8.0, "{header} column at {r:?} is not in the output (Model tab {m:?})");
 }
 
-/// Paste data, fit, apply. `snap`: take the Data and Results snapshots.
-fn fit(light: bool, snap: bool) -> Harness<'static, HwachaApp> {
+/// A Hwacha window at the FMX layout's size, started.
+fn harness(light: bool, tag: &str) -> Harness<'static, HwachaApp> {
     let t = if light { "light" } else { "dark" };
-    let dir = std::env::temp_dir().join(format!("hwacha-cal-{t}-{snap}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("hwacha-cal-{tag}-{t}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut app = HwachaApp::new(egui::Context::default(), Some(dir));
     app.set_light(light);
     let mut h = Harness::builder().with_size(egui::vec2(1360.0, 900.0)).with_pixels_per_point(1.0).wgpu()
         .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app);
-    let shot = |h: &mut Harness<'_, HwachaApp>, name: &str| if snap { away(h); h.snapshot_options(&format!("calibration_{name}_{t}"), &SnapshotOptions::new().max_failed_pixels(400)) };
     steps_until(&mut h, "start", |h| h.query_by_label("View").is_some());
+    h
+}
+
+/// The model in the editor, Calibrate open, the data pasted and mapped.
+fn pasted(light: bool, tag: &str) -> Harness<'static, HwachaApp> {
+    let mut h = harness(light, tag);
     h.state_mut().set_editor_text(ANT);
     // the toolbar entry (topmost "Calibrate"): FMX's panels in its tab, beside a narrow Model pane
     h.query_all_by_label("Calibrate").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
@@ -65,9 +71,27 @@ fn fit(light: bool, snap: bool) -> Harness<'static, HwachaApp> {
     h.query_all_by_label("Table").last().unwrap().type_text(&data());
     h.run_steps(2);
     h.get_by_label("Add as experiment").click();
-    steps_until(&mut h, "parse and mapping", |h| h.query_by_label_contains("(2 mapped)").is_some());
+    steps_until(&mut h, "parse and mapping", |h| h.query_by_label("8 rows, 2 mapped").is_some());
+    h
+}
+
+/// Paste data, fit, apply. `snap`: take the Data and Results snapshots.
+fn fit(light: bool, snap: bool) -> Harness<'static, HwachaApp> {
+    let t = if light { "light" } else { "dark" };
+    let mut h = pasted(light, &format!("fit-{snap}"));
+    let shot = |h: &mut Harness<'_, HwachaApp>, name: &str| if snap { away(h); h.snapshot_options(&format!("calibration_{name}_{t}"), &SnapshotOptions::new().max_failed_pixels(400)) };
+    assert!(h.query_by_label_contains("Model: m").is_some(), "the model line names the model");
+    // the mapping guess's confidence sits with the observable expressions
+    h.get_by_label("Observable expressions").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Observable expressions").click();
+    h.run_steps(3);
     assert_eq!(h.query_all_by_label("high 95%").count(), 2, "both columns map with high confidence");
-    in_output(&h, "Missing");
+    h.get_by_label("Observable expressions").click();
+    h.run_steps(3);
+    h.get_by_label("Model: m  ·").scroll_to_me();
+    h.run_steps(3);
+    in_output(&h, "S2 (uM)");
     // the parameter grid sits under the Data tab: validation runs without leaving it
     steps_until(&mut h, "suggested parameters and validation", |h| h.query_by_label("Problem is valid.").is_some());
     in_output(&h, "Bounds");
@@ -120,13 +144,7 @@ fn model_change_marks_stale() {
 /// FMX's layout: Data/Results tabs over the parameter grid and Run on the left, the plots on the right.
 fn layout(light: bool) -> egui_kittest::SnapshotResults {
     let t = if light { "light" } else { "dark" };
-    let dir = std::env::temp_dir().join(format!("hwacha-cal-layout-{t}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let mut app = HwachaApp::new(egui::Context::default(), Some(dir));
-    app.set_light(light);
-    let mut h = Harness::builder().with_size(egui::vec2(1360.0, 900.0)).with_pixels_per_point(1.0).wgpu()
-        .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app);
-    steps_until(&mut h, "start", |h| h.query_by_label("View").is_some());
+    let mut h = harness(light, "layout");
     h.query_all_by_label("Calibrate").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
     steps_until(&mut h, "suggested parameters", |h| h.query_by_label("k1").is_some());
     for l in ["Data", "Results", "Parameters", "Run"] { assert!(h.query_all_by_label(l).next().is_some(), "{l} is missing"); }
@@ -141,4 +159,72 @@ fn calibrate_fmx_layout() {
     // two harnesses in one test: one set of snapshot results
     let mut r = layout(false);
     r.extend(layout(true));
+}
+
+/// The problem the Calibrate tab would send now.
+fn problem(h: &Harness<'_, HwachaApp>) -> Value { h.state().workspace_request("calibration").expect("Calibrate's problem") }
+
+/// The values and sd of the observable mapped to `id` in the first experiment.
+fn observable(h: &Harness<'_, HwachaApp>, id: &str) -> (Value, Value) {
+    let p = problem(h);
+    let o = p["experiments"][0]["observables"].as_object().unwrap().values().find(|o| o["expr"] == id).unwrap_or_else(|| panic!("no observable {id} in {p}")).clone();
+    (o["values"].clone(), o["sd"].clone())
+}
+
+/// Replace a grid cell's text the way a person does: click in, select all, type.
+fn set_cell(h: &mut Harness<'_, HwachaApp>, label: &str, text: &str) {
+    h.get_by_label(label).click();
+    h.run_steps(2);
+    h.key_combination_modifiers(egui::Modifiers::COMMAND, &[egui::Key::A]);
+    h.key_press(egui::Key::Backspace);
+    if !text.is_empty() { h.get_by_label(label).type_text(text); }
+    h.run_steps(3);
+}
+
+#[test]
+fn grid_cell_with_error_sets_sd() {
+    let mut h = pasted(false, "sd");
+    set_cell(&mut h, "S1 (uM) row 0", "1.2 +/- 0.1");
+    let (values, sd) = observable(&h, "S1");
+    assert_eq!((values[0].as_f64(), sd[0].as_f64()), (Some(1.2), Some(0.1)), "values {values} sd {sd}");
+    assert!(sd[1].is_null(), "rows without an error have no sd: {sd}");
+    let (_, sd2) = observable(&h, "S2");
+    assert!(sd2.is_null(), "a column without errors keeps sd null: {sd2}");
+    assert_eq!(problem(&h)["experiments"][0]["weighting"], "mean", "Relative (mean) is the default weighting");
+    assert!(problem(&h).get("objective").is_none(), "weighting is per experiment, not a top-level objective");
+}
+
+#[test]
+fn blank_cell_is_missing() {
+    let mut h = pasted(false, "blank");
+    set_cell(&mut h, "S1 (uM) row 1", "");
+    let (values, _) = observable(&h, "S1");
+    assert!(values[1].is_null() && values.as_array().unwrap().len() == 8, "{values}");
+}
+
+#[test]
+fn bad_cell_blocks_run() {
+    let mut h = pasted(false, "bad");
+    steps_until(&mut h, "suggested parameters and validation", |h| h.query_by_label("Problem is valid.").is_some());
+    set_cell(&mut h, "S1 (uM) row 0", "abc");
+    let run = h.query_all_by_label("Run").find(|n| n.rect().min.y > 200.0).expect("Calibrate's Run");
+    assert!(run.accesskit_node().is_disabled(), "Run is disabled while a cell is unreadable");
+    run.hover();
+    h.run_steps(30);
+    assert!(h.query_by_label_contains("row 0 column S1").is_some(), "Run's hover names the bad cell");
+}
+
+#[test]
+fn dose_kind_shows_quantity() {
+    let mut h = pasted(false, "dose");
+    assert!(h.query_all_by_label("Swept quantity").next().is_none());
+    h.get_by_label("Dose response").click();
+    h.run_steps(3);
+    assert!(h.query_all_by_label("Swept quantity").next().is_some(), "Dose response shows the swept-quantity select");
+    let e = &problem(&h)["experiments"][0];
+    assert_eq!((&e["kind"], &e["dose"]), (&Value::from("dose"), &Value::from("k1")), "the first boundary species or parameter by default: {e}");
+    // the model line's link opens the editor
+    h.get_by_label("Edit model").click();
+    h.run_steps(3);
+    assert!(h.get_by_label("Antimony model").is_focused(), "Edit model focuses the editor");
 }
