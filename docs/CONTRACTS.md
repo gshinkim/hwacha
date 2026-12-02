@@ -74,7 +74,7 @@ Problem (sent by UI, also the JSON export format):
 - `calib.suggestParameters` {} → {parameters:[...as above with boundSource]}
 - `calib.validate` {problem} → {ok, errors[], warnings[]}
 - `calib.fit` {problem} → progress {iter, best, evals, start?} → result:
-  `{status:"converged"|"maxiter"|"failed"|"cancelled", message, parameters:[{id,estimate,initial,se|null,ci95:[lo,hi]|null,atBound}],
+  `{status:"converged"|"maxiter"|"failed"|"cancelled", message, parameters:[{id,estimate,initial,se|null,ci95:[lo,hi]|null,identifiable|null,atBound}],
     cost, rmse, aic, aicc?, bic, nEvals, nFailures, runtimeSec, conditionNumber, starts:[{cost,status}],
     trajectories:{expId:{time:[...], obsId:[...]}} (dose experiments: {dose:[200 doses over the data's range, log-spaced when the lowest dose > 0 and the range spans ≥ 100x, else linear], obsId:[steady states]}), residuals:{expId:{obsId:[...]}}, antimony:"<model with estimates>",
     sigma?:{expId:{obsId:σ}} (estimated sigmas), noise?:"how sigma was obtained", derivatives?:"sensitivities",
@@ -87,7 +87,9 @@ Problem (sent by UI, also the JSON export format):
     bic there), ssr_aicc (ssr_aic + 2K(K+1)/(N-K-1); null when N ≤ K+1, SSR = 0 or for gauss_nll),
     iterations (of the run that returned the estimate; global: generations, hybrid: generations + local iterations), converged:bool,
     cov, corr (row-major over the fitted ids, on the fit scales (log10 for log parameters), from the engine's fisher with the
-    relative sigmas rescaled; null when the Jacobian or fisher fails), se (model units: sd, or value ln(10) sd_log10 for log10)}`
+    relative sigmas rescaled; null when the Jacobian or fisher fails; entries null in the row and column of a parameter fisher finds
+    not identifiable), se (model units: sd, or value ln(10) sd_log10 for log10; null where not identifiable), identifiable (false where
+    J^T J is numerically singular along the parameter, from fisher; null without fisher)}`
   (the optional fields come from engine methods; `aicc` comes from every method and is null when n ≤ k+1)
 - `calib.profile` {problem, estimate:{id:value}, params?:[id] (default every fitted parameter), level?:0.95} → progress
   {done, total, param, threshold, fOpt, partial?} → result `{status:"done"|"cancelled", threshold, fOpt, params:[{id, points:[[value, objective]],

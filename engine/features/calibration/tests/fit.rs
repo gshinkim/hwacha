@@ -123,6 +123,20 @@ fn non_identifiable_product_gets_no_ci() {
     assert!(r["conditionNumber"].is_null() || (r["conditionNumber"].as_f64().unwrap() > COND_MAX && r["message"].as_str().unwrap().contains("ill-conditioned")));
 }
 
+/// Fisher singular along k1 and k2 (only k1 k2 is seen): both identifiable false, se null, their cov rows and columns null.
+#[test]
+fn unidentifiable_fisher_nulls_se_and_cov() {
+    const NI: &str = "J1: S1 -> ; k1*k2*S1; S1 = 10; k1 = 1; k2 = 1;";
+    let mut e = exp("e1", &[], &["S1"], NI, &[("k1", 0.5), ("k2", 0.4)]);
+    let v: Vec<f64> = e["observables"]["S1"]["values"].as_array().unwrap().iter().enumerate().map(|(i, x)| x.as_f64().unwrap() + 0.05 * (1.3 * i as f64).sin()).collect();
+    e["observables"]["S1"]["values"] = json!(v);
+    let p = json!({"experiments": [e], "parameters": params(&[("k1", 1.0), ("k2", 1.0)]), "objective": "sse", "method": "trf"});
+    let r = fit_ctx(&p, &Ctx::for_source(NI).unwrap());
+    for q in r["parameters"].as_array().unwrap() { assert!(q["identifiable"] == false && q["se"].is_null(), "{q}"); }
+    assert!(r["cov"].as_array().unwrap().iter().all(Value::is_null), "{}", r["cov"]);
+    assert_eq!(fit(&noisy_base())["parameters"][0]["identifiable"], true);
+}
+
 #[test]
 fn failures_are_counted_and_rejected() {
     let mut p = base();

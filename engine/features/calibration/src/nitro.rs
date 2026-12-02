@@ -463,7 +463,7 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
         let span = old.hi[j] - old.lo[j];
         // standard error in model units: the delta method for log10 (value ln(10) sd_log10)
         let se = fi.as_ref().map_or(Value::Null, |f| num(if old.log[j] { xs[j] * std::f64::consts::LN_10 * f.sd[j] } else { f.sd[j] }));
-        json!({"id": id, "estimate": xs[j], "initial": x0[j], "se": se, "ci95": ci[j], "atBound": th[j] - old.lo[j] <= 1e-3 * span || old.hi[j] - th[j] <= 1e-3 * span})
+        json!({"id": id, "estimate": xs[j], "initial": x0[j], "se": se, "ci95": ci[j], "identifiable": fi.as_ref().map(|f| f.identifiable[j]), "atBound": th[j] - old.lo[j] <= 1e-3 * span || old.hi[j] - th[j] <= 1e-3 * span})
     }).collect();
     let nums = |v: &[f64]| json!(v.iter().map(|v| num(*v)).collect::<Vec<_>>());
 
@@ -564,7 +564,7 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
            "sigma": sig, "noise": noise, "derivatives": "sensitivities", "share": share, "noiseScale": num(scale),
            "ssr": wssr, "chi2": chi2.map(num), "r2": r2, "byObservable": by_obs,
            "ssr_aic": fmx.map(|c| num(c.0)), "ssr_aicc": fmx.map(|c| num(c.1)),
-           "cov": fi.as_ref().map(|f| nums(&f.cov)), "corr": fi.as_ref().map(|f| nums(&f.corr))})
+           "cov": fi.as_ref().map(|f| json!(f.cov.iter().enumerate().map(|(q, v)| if f.identifiable[q / np] && f.identifiable[q % np] { num(*v) } else { Value::Null }).collect::<Vec<_>>())), "corr": fi.as_ref().map(|f| nums(&f.corr))})
 }
 
 /// calib.importPetab: a PEtab problem (YAML; v1 or v2, read by the engine's `fit::petab::load`) as Hwacha's
