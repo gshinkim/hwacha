@@ -209,7 +209,9 @@ impl Experiment {
 impl Calibrate {
     fn problem(&self) -> Value {
         let n = |t: &str| parse_num(t).map_or(Value::Null, |v| json!(v));
-        json!({"experiments": self.exps.iter().filter(|e| e.on).map(|e| e.json(self.estimate)).collect::<Vec<_>>(), "parameters": self.params.iter().map(Param::json).collect::<Vec<_>>(),
+        json!({"experiments": self.exps.iter().filter(|e| e.on).map(|e| e.json(self.estimate)).collect::<Vec<_>>(), "parameters": self.params.iter()
+                   // an unknown condition's parameter goes with its dataset: none if that dataset is unticked
+                   .filter(|p| p.source != "condition" || self.exps.iter().any(|e| e.on && e.cond.iter().any(|(_, v)| *v == p.id))).map(Param::json).collect::<Vec<_>>(),
                "method": self.method,
                "options": {"starts": parse_num(&self.starts).unwrap_or(20.0) as u64, "sampler": self.sampler, "seed": parse_num(&self.seed).unwrap_or(0.0) as u64,
                            "maxiter": n(&self.maxiter), "local": "trf"}})

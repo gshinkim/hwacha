@@ -353,3 +353,29 @@ fn share_shown_after_fit() {
     let mut r = shares(false);
     r.extend(shares(true));
 }
+
+/// Unticking a dataset with an unknown condition only leaves it out: its condition parameter goes too, the problem stays valid.
+#[test]
+fn unticked_dataset_drops_its_unknown() {
+    let mut h = two(false, "untick-unknown");
+    h.get_by_label("Change…").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Change…").click();
+    h.run_steps(3);
+    h.get_by_label("+ add").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("+ add").click();
+    h.run_steps(3);
+    h.get_by_label("unknown, estimate it").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("unknown, estimate it").click();
+    h.run_steps(3);
+    let second = problem(&h)["experiments"][1]["id"].as_str().unwrap().to_string();
+    h.get_by_label(&format!("include {second}")).scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label(&format!("include {second}")).click();
+    h.run_steps(3);
+    let p = problem(&h);
+    assert!(p["parameters"].as_array().unwrap().iter().all(|x| x["boundSource"] != "condition"), "{p}");
+    steps_until(&mut h, "validation", |h| h.query_by_label("Problem is valid.").is_some());
+}
