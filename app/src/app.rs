@@ -26,7 +26,7 @@ pub enum ModelStatus { Empty, Loading, Loaded, Error(String) }
 pub(crate) enum Action {
     NewProject, Import, BioModels, ExportAnt, Export(&'static str), ExportCsv, ExportPng, ExportPdf, CopyPng, CloseProject, OpenProject(String),
     DeleteProject(String), Run, RunTask(Task), Stop, SetTask(Task), ToggleSliders, ToggleTheme, LoadExample(usize),
-    Restore(usize), About, Prefs, Url(&'static str), ShowTab(Tab), OpenExamples, AddExample,
+    Restore(usize), About, Prefs, Url(&'static str), ShowTab(Tab), OpenExamples, AddExample, Annotate,
 }
 
 /// A number box that rejects bad input with a reason and keeps the old value (§7.1).
@@ -79,6 +79,7 @@ pub struct State {
     pub(crate) about: bool,
     pub(crate) prefs: bool,
     pub(crate) biomodels: crate::biomodels::BioModels,
+    pub(crate) annotate: crate::annotate::Annotate,
     saved: Vec<u8>,
     /// Bit i: workspace i was drawn (could have changed) since the last save check.
     drawn: u64,
@@ -145,7 +146,7 @@ impl HwachaApp {
             #[cfg(feature = "assistant")]
             assistant: Default::default(),
             plot_rect: egui::Rect::NOTHING,
-            about: false, prefs: false, biomodels: Default::default(), saved: vec![], drawn: 0, last_save_check: 0.0, pending: vec![], exports: vec![], python: None, text_python: false, text_sel: Default::default(), text_anchor: 0, focus_tab: None, traj: None,
+            about: false, prefs: false, biomodels: Default::default(), annotate: Default::default(), saved: vec![], drawn: 0, last_save_check: 0.0, pending: vec![], exports: vec![], python: None, text_python: false, text_sel: Default::default(), text_anchor: 0, focus_tab: None, traj: None,
         };
         #[cfg(feature = "assistant")]
         { st.assistant.chats_dir = Some(st.store.chats_dir()); st.assistant.chat_height = st.settings.chat_height; }
@@ -554,6 +555,7 @@ impl State {
             },
             Action::Import => self.import(),
             Action::BioModels => self.biomodels.open = true,
+            Action::Annotate => self.annotate.start(&self.runner),
             Action::ExportAnt => {
                 let name = self.project.as_ref().map(|p| p.name.clone()).unwrap_or_default();
                 save_file(self, "Antimony", &["ant"], &format!("{name}.ant"), || Ok(self.editor.text.clone().into_bytes()));
@@ -855,6 +857,7 @@ impl State {
             if icon(ui, "tb-new", include_bytes!("../assets/toolbar/new.png"), "New", "New project (⌘N)", true) { self.push(Action::NewProject); }
             if icon(ui, "tb-open", include_bytes!("../assets/toolbar/open.png"), "Open", "Open an Antimony or SBML file (⌘O)", true) { self.push(Action::Import); }
             if icon(ui, "tb-save", include_bytes!("../assets/toolbar/save.png"), "Save", "Save the model as Antimony (⌘S)", has) { self.push(Action::ExportAnt); }
+            if ui.add(Button::new("Annotate").outline().enabled(has)).on_hover_text("Say what each species, reaction and compartment is (ChEBI, GO, UniProt)").clicked() { self.push(Action::Annotate); }
             ui.separator();
             // the workspaces too: each puts its controls on the left and brings its output tab to the front
             let ws_button = |app: &mut Self, ui: &mut egui::Ui, i: usize| {
@@ -1005,6 +1008,11 @@ impl State {
         self.prefs = open;
         if self.settings != before { let _ = self.store.save_settings(&self.settings); }
         if let Some((name, sbml)) = self.biomodels.show(ctx, &self.runner) { self.import_text(&name, sbml, true); }
+        if let Some((id, uri)) = self.annotate.show(ctx, &self.runner) {
+            self.editor.replace(crate::annotate::set_identity(&self.editor.text, &id, &uri));
+            self.model_changed(0.0);
+            self.toast("Annotated", Some(&format!("{id} identity {uri}")));
+        }
         let mut keep = self.proposal.is_some();
         if let Some(prop) = self.proposal.clone() {
             let pal = Theme::current(ctx).palette;
