@@ -360,6 +360,20 @@ fn relative_mean_weights() {
     assert_eq!(sigmas(&one_obs(json!([0, 0, null]), json!({"weighting": "mean"}))).unwrap(), vec![vec![1.0; 3]]);
 }
 
+/// A point without its own sd (null) takes the weighting's sigma; an explicit sd <= 0 is still an error.
+#[test]
+fn partial_sd_falls_back_to_weighting() {
+    let mut p = one_obs(json!([2, 4, 6]), json!({"weighting": "mean"}));
+    p["experiments"][0]["observables"]["S1"]["sd"] = json!([0.5, null, null]);
+    assert_eq!(sigmas(&p).unwrap(), vec![vec![0.5, 4.0, 4.0]]);
+    let ctx = Ctx::for_source(ANT).unwrap();
+    let r = call("calib.validate", &ctx, json!({"problem": p}));
+    assert!(r["ok"] == true, "{r}");
+    p["experiments"][0]["observables"]["S1"]["sd"] = json!([0, null, null]);
+    let r = call("calib.validate", &ctx, json!({"problem": p}));
+    assert!(r["errors"].as_array().unwrap().iter().any(|e| e.as_str().unwrap().contains("sd must be positive")), "{r}");
+}
+
 #[test]
 fn multiplier_scales_sigma() {
     assert_eq!(sigmas(&one_obs(json!([2, 4, 6]), json!({"multiplier": 4}))).unwrap(), vec![vec![2.0; 3]]);

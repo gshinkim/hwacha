@@ -111,7 +111,7 @@ pub fn map(old: &Old, source: &str) -> Result<Mapped, String> {
                 let (condition, time) = if e.dose.is_some() { (dose_cond(&e.id, "dose", i), f64::INFINITY) } else { (e.id.clone(), e.t[i]) };
                 measurements.push(Measurement { condition, observable: id.clone(), time, value: o.y[i], noise_parameters, ..Default::default() });
                 at.push((ei, oi, i));
-                rel.push(o.rel);
+                rel.push(o.rel[i]);
             }
         }
     }

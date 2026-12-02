@@ -44,6 +44,22 @@ fn in_output(h: &Harness<'_, HwachaApp>, header: &str) {
     assert!(r.min.x > m.min.x + 320.0 && r.max.x <= h.ctx.content_rect().max.x - 8.0, "{header} column at {r:?} is not in the output (Model tab {m:?})");
 }
 
+/// Click Calibrate's Run until the fit starts, then wait for it: a finished fit opens the Results tab.
+fn run_fit(h: &mut Harness<'_, HwachaApp>) {
+    // Run stays disabled until the engine has validated the problem: click until it starts
+    for _ in 0..1000 {
+        h.step();
+        // once it runs, Stop takes Run's place: a second click there would cancel the fit
+        if h.query_by_label("Export JSON").is_some() || h.query_by_label("Stop").is_some() { break; }
+        // Calibrate's Run button, not the menu bar's Run menu (gone while the fit runs)
+        let run = h.query_all_by_label("Run").find(|n| n.rect().min.y > 200.0).map(|r| r.click()).is_some();
+        if run { h.run_steps(2); }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // a finished fit opens the Results tab
+    steps_until(h, "the fit", |h| h.query_by_label("Export JSON").is_some());
+}
+
 /// A Hwacha window at the FMX layout's size, started.
 fn harness(light: bool, tag: &str) -> Harness<'static, HwachaApp> {
     let t = if light { "light" } else { "dark" };
@@ -96,18 +112,7 @@ fn fit(light: bool, snap: bool) -> Harness<'static, HwachaApp> {
     steps_until(&mut h, "suggested parameters and validation", |h| h.query_by_label("Problem is valid.").is_some());
     in_output(&h, "Bounds");
     shot(&mut h, "data");
-    // Run stays disabled until the engine has validated the problem: click until it starts
-    for _ in 0..1000 {
-        h.step();
-        // once it runs, Stop takes Run's place: a second click there would cancel the fit
-        if h.query_by_label("Export JSON").is_some() || h.query_by_label("Stop").is_some() { break; }
-        // Calibrate's Run button, not the menu bar's Run menu (gone while the fit runs)
-        let run = h.query_all_by_label("Run").find(|n| n.rect().min.y > 200.0).map(|r| r.click()).is_some();
-        if run { h.run_steps(2); }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    // a finished fit opens the Results tab
-    steps_until(&mut h, "the fit", |h| h.query_by_label("Export JSON").is_some());
+    run_fit(&mut h);
     assert!(h.query_by_label("0.5").is_some() && h.query_by_label("0.2").is_some(), "recovers k1 = 0.5 and k2 = 0.2");
     assert!(h.query_all_by_label("Converged").next().is_some());
     shot(&mut h, "results");
@@ -227,4 +232,19 @@ fn dose_kind_shows_quantity() {
     h.get_by_label("Edit model").click();
     h.run_steps(3);
     assert!(h.get_by_label("Antimony model").is_focused(), "Edit model focuses the editor");
+}
+
+/// Two cells with `+/-` errors, the rest plain: the plain points take the weighting's sigma and the fit runs.
+#[test]
+fn partial_inline_errors_run() {
+    let mut h = pasted(false, "partial");
+    for r in ["S1 (uM) row 1", "S1 (uM) row 2"] {
+        let v = h.get_by_label(r).value().unwrap();
+        set_cell(&mut h, r, &format!("{v} +/- 0.05"));
+    }
+    let (_, sd) = observable(&h, "S1");
+    assert!(sd[1].as_f64() == Some(0.05) && sd[0].is_null(), "{sd}");
+    steps_until(&mut h, "validation", |h| h.query_by_label("Problem is valid.").is_some());
+    run_fit(&mut h);
+    assert!(h.query_by_label("0.5").is_some() && h.query_by_label("0.2").is_some(), "recovers k1 = 0.5 and k2 = 0.2");
 }

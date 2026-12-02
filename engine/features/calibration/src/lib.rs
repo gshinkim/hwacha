@@ -124,21 +124,24 @@ fn ignores_sd(problem: &Value, e: &Value) -> bool { e["weighting"].as_str().is_n
 
 fn multiplier(e: &Value) -> f64 { e["multiplier"].as_f64().unwrap_or(1.0) }
 
-/// Per-point sigma of one observable: the imported sd if given, else from the weighting over the observed values
-/// (a zero or undefined mean or SD falls back to 1), divided by sqrt(multiplier). None: estimated in the fit.
+/// Per-point sigma of one observable: the imported sd where given, else from the weighting over the observed values
+/// (a zero or undefined mean or SD falls back to 1), divided by sqrt(multiplier). A point whose sd is null (NaN) takes
+/// the weighting's sigma. None: estimated in the fit.
 fn sigma_of(w: &str, mult: f64, y: &[f64], sd: Option<&Vec<f64>>) -> Option<Vec<f64>> {
-    if let Some(sd) = sd { return Some(sd.iter().map(|s| s / mult.sqrt()).collect()); }
     let v: Vec<f64> = y.iter().copied().filter(|v| v.is_finite()).collect();
     let n = v.len() as f64;
     let mean = v.iter().sum::<f64>() / n;
     let s = match w {
-        "estimate" => return None,
-        "mean" => v.iter().map(|x| x.abs()).sum::<f64>() / n,
-        "meansq" => (v.iter().map(|x| x * x).sum::<f64>() / n).sqrt(),
-        "sd" => (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt(),
-        _ => 1.0,
-    };
-    Some(vec![if s > 0.0 && s.is_finite() { s } else { 1.0 } / mult.sqrt(); y.len()])
+        "estimate" => None,
+        "mean" => Some(v.iter().map(|x| x.abs()).sum::<f64>() / n),
+        "meansq" => Some((v.iter().map(|x| x * x).sum::<f64>() / n).sqrt()),
+        "sd" => Some((v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt()),
+        _ => Some(1.0),
+    }.map(|s| if s > 0.0 && s.is_finite() { s } else { 1.0 } / mult.sqrt());
+    match sd {
+        Some(sd) => Some(sd.iter().map(|x| if x.is_nan() { s.unwrap_or(f64::NAN) } else { x / mult.sqrt() }).collect()),
+        None => s.map(|s| vec![s; y.len()]),
+    }
 }
 
 /// Each observable's per-point sigma, experiments in order (NaN where it is estimated).
@@ -243,7 +246,8 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
                 Some(sd) => {
                     let sd = arr(sd).unwrap_or_default();
                     if sd.len() != t.len() { errors.push(format!("{eid}/{oid}: sd length {} != {}", sd.len(), t.len())); }
-                    else if (0..sd.len()).any(|i| vals[i].is_finite() && !(sd[i] > 0.0 && sd[i].is_finite())) {
+                    // a null sd (NaN) takes the weighting's sigma; imported and estimated weighting have none to give
+                    else if (0..sd.len()).any(|i| vals[i].is_finite() && !(sd[i] > 0.0 && sd[i].is_finite()) && !(sd[i].is_nan() && !["imported", "estimate"].contains(&w))) {
                         errors.push(format!("{eid}/{oid}: sd must be positive wherever a value is given"));
                     }
                 }
@@ -312,7 +316,7 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
 // ---------------------------------------------------------------- compiled problem
 
 /// `sigma`: per point (None: estimated); `rel`: the sigma is a relative weight (rescaled by the noise scale), not an imported sd
-struct Obs { id: String, expr: expr::Expr, cols: Vec<usize>, y: Vec<f64>, sigma: Option<Vec<f64>>, rel: bool, mask: Vec<bool> }
+struct Obs { id: String, expr: expr::Expr, cols: Vec<usize>, y: Vec<f64>, sigma: Option<Vec<f64>>, rel: Vec<bool>, mask: Vec<bool> }
 /// `dose`: a dose-response experiment sweeps this boundary species or parameter over `t`, measured at steady state
 struct Exp { id: String, cond: Vec<(String, f64)>, t: Vec<f64>, obs: Vec<Obs>, sel: Vec<String>, dose: Option<String> }
 
@@ -370,7 +374,7 @@ impl Problem {
                 let (tree, names) = expr::parse(ex)?;
                 let y = arr(&o["values"])?;
                 let sd = match o.get("sd").filter(|s| !s.is_null() && !ignores_sd(problem, &e)) { Some(s) => Some(arr(s)?), None => None };
-                let rel = sd.is_none() && w != "estimate";
+                let rel: Vec<bool> = (0..y.len()).map(|i| w != "estimate" && sd.as_ref().is_none_or(|sd| sd[i].is_nan())).collect();
                 let sigma = sigma_of(w, mult, &y, sd.as_ref());
                 parsed.push((oid.clone(), tree, names, y, sigma, rel));
             }
@@ -385,7 +389,7 @@ impl Problem {
             exps.push(Exp { id: py_str(&e["id"]), cond, t: arr(&e["time"])?, obs, sel, dose });
         }
         // the objective the weights amount to: an estimated sigma, only true SDs, or relative weights
-        let objective = if estimate { "gauss_nll" } else if exps.iter().all(|e: &Exp| e.obs.iter().all(|o| !o.rel)) { "wlsq" } else { "sse" }.to_string();
+        let objective = if estimate { "gauss_nll" } else if exps.iter().all(|e: &Exp| e.obs.iter().all(|o| !o.rel.contains(&true))) { "wlsq" } else { "sse" }.to_string();
         Ok(Problem { source: source.into(), objective, fixed, ids: pids, log, lo, hi, theta0, exps, cond_defaults, pool: Mutex::new(vec![rr]) })
     }
 
