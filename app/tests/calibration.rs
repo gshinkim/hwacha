@@ -80,6 +80,13 @@ fn pasted(light: bool, tag: &str) -> Harness<'static, HwachaApp> {
     // the toolbar entry (topmost "Calibrate"): FMX's panels in its tab, beside a narrow Model pane
     h.query_all_by_label("Calibrate").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
     h.run_steps(4);
+    paste(&mut h);
+    steps_until(&mut h, "parse and mapping", |h| h.query_by_label("8 rows, 2 mapped").is_some());
+    h
+}
+
+/// Paste the data as one more dataset.
+fn paste(h: &mut Harness<'_, HwachaApp>) {
     h.get_by_label("Paste…").click();
     h.run_steps(3);
     h.query_all_by_label("Table").last().unwrap().click();
@@ -87,7 +94,13 @@ fn pasted(light: bool, tag: &str) -> Harness<'static, HwachaApp> {
     h.query_all_by_label("Table").last().unwrap().type_text(&data());
     h.run_steps(2);
     h.get_by_label("Add as experiment").click();
-    steps_until(&mut h, "parse and mapping", |h| h.query_by_label("8 rows, 2 mapped").is_some());
+}
+
+/// `pasted`, then the same data again as a second dataset, mapped.
+fn two(light: bool, tag: &str) -> Harness<'static, HwachaApp> {
+    let mut h = pasted(light, tag);
+    paste(&mut h);
+    steps_until(&mut h, "second dataset", |h| problem(h)["experiments"][1]["observables"].as_object().is_some_and(|o| o.len() == 2));
     h
 }
 
@@ -247,4 +260,86 @@ fn partial_inline_errors_run() {
     steps_until(&mut h, "validation", |h| h.query_by_label("Problem is valid.").is_some());
     run_fit(&mut h);
     assert!(h.query_by_label("0.5").is_some() && h.query_by_label("0.2").is_some(), "recovers k1 = 0.5 and k2 = 0.2");
+}
+
+/// FMX level 0: one dataset shows no dataset list and no conditions line.
+#[test]
+fn one_dataset_no_list() {
+    let h = pasted(false, "one");
+    assert!(h.query_by_label_contains("Conditions:").is_none() && h.query_by_label("Data sets").is_none());
+}
+
+/// FMX level 1: a second dataset brings the list (tick = in the fit) and the conditions line.
+#[test]
+fn two_datasets_show_list_and_conditions() {
+    let mut h = two(false, "two");
+    assert!(h.query_by_label("Data sets").is_some());
+    assert!(h.query_by_label("Conditions: same as the model").is_some());
+    let second = problem(&h)["experiments"][1]["id"].as_str().unwrap().to_string();
+    h.get_by_label(&format!("include {second}")).click();
+    h.run_steps(3);
+    assert_eq!(problem(&h)["experiments"].as_array().unwrap().len(), 1, "an unticked dataset is left out of the fit");
+    h.get_by_label(&format!("include {second}")).click();
+    h.get_by_label("Change…").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Change…").click();
+    h.run_steps(3);
+    h.get_by_label("+ add").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("+ add").click();
+    h.run_steps(3);
+    assert_eq!(problem(&h)["experiments"][1]["conditions"]["init([S1])"], 0.0, "{}", problem(&h));
+    assert!(h.query_by_label("S1 0").is_some(), "the dataset row shows its difference");
+}
+
+/// FMX level 3: an unknown condition value becomes a fitted parameter; unticking restores the value.
+#[test]
+fn unknown_condition_adds_param() {
+    let mut h = two(false, "unknown");
+    h.get_by_label("Change…").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Change…").click();
+    h.run_steps(3);
+    h.get_by_label("+ add").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("+ add").click();
+    h.run_steps(3);
+    h.get_by_label("unknown, estimate it").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("unknown, estimate it").click();
+    h.run_steps(3);
+    let p = problem(&h);
+    let pid = format!("{}_S1", p["experiments"][1]["id"].as_str().unwrap());
+    assert_eq!(p["experiments"][1]["conditions"]["init([S1])"], pid.as_str(), "{p}");
+    let par = p["parameters"].as_array().unwrap().iter().find(|x| x["id"] == pid.as_str()).unwrap_or_else(|| panic!("no {pid} in {p}"));
+    assert_eq!((&par["fit"], &par["boundSource"]), (&Value::from(true), &Value::from("condition")));
+    assert!(h.query_by_label(&pid).is_some(), "the parameter grid shows {pid}");
+    h.get_by_label("unknown, estimate it").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("unknown, estimate it").click();
+    h.run_steps(3);
+    let p = problem(&h);
+    assert!(p["parameters"].as_array().unwrap().iter().all(|x| x["id"] != pid.as_str()), "{p}");
+    assert_eq!(p["experiments"][1]["conditions"]["init([S1])"], 0.0, "{p}");
+}
+
+/// Error share: after a fit on two datasets, each row shows its percent of the total error.
+fn shares(light: bool) -> egui_kittest::SnapshotResults {
+    let t = if light { "light" } else { "dark" };
+    let mut h = two(light, "share");
+    steps_until(&mut h, "validation", |h| h.query_by_label("Problem is valid.").is_some());
+    run_fit(&mut h);
+    h.get_by_label("Data").click();
+    h.run_steps(3);
+    let pct = h.query_all_by_label_contains("%").filter(|n| n.accesskit_node().role() == egui::accesskit::Role::Label).count();
+    assert_eq!(pct, 2, "both dataset rows show their error share");
+    away(&mut h);
+    h.snapshot_options(&format!("calibration_datasets_{t}"), &SnapshotOptions::new().max_failed_pixels(400));
+    h.take_snapshot_results()
+}
+
+#[test]
+fn share_shown_after_fit() {
+    let mut r = shares(false);
+    r.extend(shares(true));
 }

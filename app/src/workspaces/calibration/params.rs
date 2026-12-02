@@ -12,7 +12,9 @@ pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
             ui.label(RichText::new("Parameters").strong());
             let can = !c.suggested.is_empty();
             if ui.add(Button::new("Reset to suggested").outline().enabled(can)).on_hover_text("Replaces the table with fresh suggestions; your edits are discarded").clicked() {
-                c.params = c.suggested.clone();
+                // unknown conditions stay: the Data tab's conditions name them
+                let cond: Vec<_> = c.params.iter().filter(|p| p.source == "condition").cloned().collect();
+                c.params = c.suggested.iter().cloned().chain(cond).collect();
             }
         });
         table(c, ui);
@@ -40,8 +42,10 @@ fn table(c: &mut Calibrate, ui: &mut egui::Ui) {
             let mut sc = p.log as usize;
             ui.add_enabled(p.fit, SegmentedControl::new(&mut sc, ["lin", "log10"]).id_salt(("cal_ps", i)));
             p.log = sc == 1;
-            if before != (p.lower.clone(), p.upper.clone()) { p.source = "user".into(); }
-            if p.source == "heuristic" {
+            if before != (p.lower.clone(), p.upper.clone()) && p.source != "condition" { p.source = "user".into(); }
+            if p.source == "condition" {
+                ui.add(Badge::new("condition", BadgeTone::Info)).on_hover_text("An unknown condition of one dataset (Data tab, Conditions), fitted like a parameter");
+            } else if p.source == "heuristic" {
                 ui.add(Badge::new("heuristic", BadgeTone::Warning)).on_hover_text("Suggested from the model value (value/100 to value*100), not from data. Check it is plausible.");
             } else { ui.add(Badge::new("user", BadgeTone::Neutral)); }
             ui.end_row();

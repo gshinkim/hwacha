@@ -28,7 +28,8 @@ enum Tab { Data, Results }
 struct ColMap { column: String, role: String, of: String, target: String, expr: String, conf: Option<f64>, reason: String, missing: u64 }
 /// One dataset. `cells` is the editable grid (the text of every body cell); `parsed` keeps the engine's reading of the file.
 /// `kind`: "time" or "dose" (the first column is then the swept quantity `dose`, one steady state per row).
-struct Experiment { id: String, file: String, parsed: Value, cells: Vec<Vec<String>>, map: Vec<ColMap>, cond: Vec<(String, String)>, map_job: Option<Job>,
+/// `on`: ticked in the dataset list, so in the fit. A `cond` value may be the id of a fitted parameter (FMX level 3, unknown).
+struct Experiment { on: bool, id: String, file: String, parsed: Value, cells: Vec<Vec<String>>, map: Vec<ColMap>, cond: Vec<(String, String)>, map_job: Option<Job>,
                     kind: String, dose: String, weighting: String, multiplier: String }
 #[derive(Clone)]
 struct Param { id: String, fit: bool, value: String, lower: String, upper: String, log: bool, source: String }
@@ -47,6 +48,8 @@ pub struct Calibrate {
     parsing: Vec<(String, Job)>,
     paste: String,
     paste_open: bool,
+    /// The selected dataset's conditions list is open (Change…).
+    cond_open: bool,
     params: Vec<Param>,
     suggested: Vec<Param>,
     suggest: Option<Job>,
@@ -73,7 +76,7 @@ pub struct Calibrate {
 impl Default for Calibrate {
     fn default() -> Self {
         Calibrate { tab: Tab::Data, seen: None, model: 0, fit_src: [0; 2], info: None, targets: vec![], cond_keys: vec![], exps: vec![], sel: 0, parsing: vec![],
-            paste: String::new(), paste_open: false, params: vec![], suggested: vec![], suggest: None, method: "multistart".into(), estimate: false,
+            paste: String::new(), paste_open: false, cond_open: false, params: vec![], suggested: vec![], suggest: None, method: "multistart".into(), estimate: false,
             starts: "20".into(), sampler: "lhs".into(), seed: "0".into(), maxiter: String::new(), validate: None, validated: (String::new(), None), fit: None,
             trace: vec![], last: None, ran: None, result: None, plot_exp: String::new(), script: None, petab: None, error: None }
     }
@@ -157,7 +160,7 @@ impl Experiment {
         }).collect();
         let cond = e["conditions"].as_object().map_or(vec![], |c| c.iter().map(|(k, v)| (k.clone(), num(f(v)))).collect());
         let parsed = json!({"columns": cols, "rows": rows, "layout": "wide", "timeColumn": "time", "columnInfo": info, "notes": notes});
-        Experiment { id: s(&e["id"]), file: "PEtab".into(), cells: cells_of(&parsed), parsed, map, cond, map_job: None, kind: "time".into(), dose: String::new(),
+        Experiment { on: true, id: s(&e["id"]), file: "PEtab".into(), cells: cells_of(&parsed), parsed, map, cond, map_job: None, kind: "time".into(), dose: String::new(),
                      weighting: "mean".into(), multiplier: "1".into() }
     }
 
@@ -206,7 +209,7 @@ impl Experiment {
 impl Calibrate {
     fn problem(&self) -> Value {
         let n = |t: &str| parse_num(t).map_or(Value::Null, |v| json!(v));
-        json!({"experiments": self.exps.iter().map(|e| e.json(self.estimate)).collect::<Vec<_>>(), "parameters": self.params.iter().map(Param::json).collect::<Vec<_>>(),
+        json!({"experiments": self.exps.iter().filter(|e| e.on).map(|e| e.json(self.estimate)).collect::<Vec<_>>(), "parameters": self.params.iter().map(Param::json).collect::<Vec<_>>(),
                "method": self.method,
                "options": {"starts": parse_num(&self.starts).unwrap_or(20.0) as u64, "sampler": self.sampler, "seed": parse_num(&self.seed).unwrap_or(0.0) as u64,
                            "maxiter": n(&self.maxiter), "local": "trf"}})
@@ -214,7 +217,7 @@ impl Calibrate {
 
     /// What blocks Run in the grid: the first unreadable cell, as "<dataset> row R column C: <message>".
     fn cell_error(&self) -> Option<String> {
-        self.exps.iter().find_map(|e| e.cell_errors().into_iter().next().map(|(i, j, m)| format!("{} row {i} column {}: {m}", e.id, e.columns()[j])))
+        self.exps.iter().filter(|e| e.on).find_map(|e| e.cell_errors().into_iter().next().map(|(i, j, m)| format!("{} row {i} column {}: {m}", e.id, e.columns()[j])))
     }
 
     /// The model text changed since the last fit (and is not the fitted model applied).
@@ -316,7 +319,7 @@ impl Calibrate {
         let mut id = exp_id(&file, self.exps.len() + 1);
         while self.exps.iter().any(|e| e.id == id) { id.push('_'); }
         let map_job = Some(ctx.spawn("calib.suggestMapping", json!({"columns": info})));
-        self.exps.push(Experiment { id, file, cells: cells_of(&parsed), parsed, map, cond: vec![], map_job, kind: "time".into(), dose: String::new(),
+        self.exps.push(Experiment { on: true, id, file, cells: cells_of(&parsed), parsed, map, cond: vec![], map_job, kind: "time".into(), dose: String::new(),
                                     weighting: "mean".into(), multiplier: "1".into() });
         self.sel = self.exps.len() - 1;
     }

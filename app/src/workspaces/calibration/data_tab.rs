@@ -1,9 +1,10 @@
-//! Calibrate's Data tab (FMX 6.2): import, paste or clear tables (one experiment each), then the picked experiment's
-//! kind, weighting, mapping row and editable grid, its observable expressions and conditions.
-use super::{Calibrate, Experiment, WEIGHTINGS, cell, model_name, muted, s};
-use crate::workspaces::AppCtx;
+//! Calibrate's Data tab (FMX 6.2, 13.4): import, paste or clear tables (one experiment each), then the picked experiment's
+//! kind, weighting, mapping row and editable grid and its observable expressions. From two datasets on (FMX level 1) a
+//! dataset list sits at the left and a conditions line under the grid; a condition can be unknown and fitted (level 3).
+use super::{Calibrate, Experiment, Param, WEIGHTINGS, cell, model_name, muted, obs_id, parse_num, s};
+use crate::workspaces::{AppCtx, num};
 use egui::RichText;
-use elegance::{Accent, Badge, BadgeTone, Button, Callout, CalloutTone, CollapsingSection, SegmentedControl, Select, TextArea, TextInput, Theme};
+use elegance::{Accent, Badge, BadgeTone, Button, Callout, CalloutTone, Checkbox, CollapsingSection, SegmentedControl, Select, TextArea, TextInput, Theme};
 use hwacha_engine::serde_json::json;
 
 /// Width of one grid column: its header, mapping select and cells.
@@ -15,9 +16,85 @@ pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
             ui.label(muted(ui, format!("Model: {}  ·", model_name(ctx.antimony()))));
             if ui.link("Edit model").on_hover_text("Opens the model in the editor").clicked() { ctx.edit_model(); }
         });
-        sources(c, ui, ctx);
-        if !c.exps.is_empty() { ui.add_space(4.0); experiment(c, ui); }
+        // FMX level 0: one dataset, nothing new; the list appears with a second one
+        if c.exps.len() < 2 {
+            sources(c, ui, ctx);
+            if !c.exps.is_empty() { ui.add_space(4.0); experiment(c, ui); }
+            return;
+        }
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| { ui.set_width(LIST_W); datasets(c, ui, ctx); });
+            ui.separator();
+            ui.vertical(|ui| { sources(c, ui, ctx); ui.add_space(4.0); experiment(c, ui); });
+        });
     });
+}
+
+/// Width of the dataset list.
+const LIST_W: f32 = 210.0;
+
+/// A condition's quantity without `init([...])`.
+fn base(k: &str) -> &str { k.strip_prefix("init([").and_then(|k| k.strip_suffix("])")).unwrap_or(k) }
+
+/// The dataset list: tick (in the fit), id, what differs (or how many columns are mapped), the last fit's error share; [+] [-].
+fn datasets(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
+    ui.label(RichText::new("Data sets").strong());
+    let share = c.result.as_ref().map(|r| r["share"].clone()).unwrap_or_default();
+    for (i, e) in c.exps.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            ui.add(Checkbox::new(&mut e.on, format!("include {}", e.id)).hide_label()).on_hover_text("Include this dataset in the fit");
+            if ui.selectable_label(c.sel == i, &e.id).on_hover_text(&e.file).clicked() { c.sel = i; }
+            if let Some(p) = share[&e.id].as_f64() {
+                ui.label(muted(ui, if p < 1.0 { "<1%".into() } else { format!("{p:.0}%") })).on_hover_text("Share of the total error in the last fit");
+            }
+            let what = if e.cond.is_empty() { format!("{} mapped", mapped(e)) }
+                       else { e.cond.iter().map(|(k, v)| format!("{} {v}", base(k))).collect::<Vec<_>>().join(", ") };
+            ui.add(egui::Label::new(muted(ui, what)).truncate());
+        });
+    }
+    ui.horizontal(|ui| {
+        if ui.add(Button::new("+").outline()).on_hover_text("Import another dataset").clicked() { c.import(ctx); }
+        if ui.add(Button::new("-").outline()).on_hover_text("Removes the selected dataset and its data").clicked() {
+            let e = c.exps.remove(c.sel.min(c.exps.len() - 1));
+            for (_, v) in &e.cond { drop_unknown(&mut c.params, v); }
+            c.sel = c.sel.saturating_sub(1);
+        }
+    });
+}
+
+/// Removes the fitted parameter a condition value names (an unknown condition); returns its start value.
+fn drop_unknown(params: &mut Vec<Param>, v: &str) -> Option<String> {
+    params.iter().position(|p| p.id == v && p.source == "condition").map(|j| params.remove(j).value)
+}
+
+/// FMX level 2 and 3: the selected dataset's quantity/value list; a value ticked unknown is a fitted parameter `<dataset>_<quantity>`.
+fn conditions(e: &mut Experiment, sel: usize, keys: &[String], params: &mut Vec<Param>, ui: &mut egui::Ui) {
+    ui.label(RichText::new(format!("Conditions for '{}'", e.id)).strong()).on_hover_text("Starting amounts or parameter values for this dataset only");
+    let mut remove = None;
+    egui::Grid::new(("cal_cond", sel)).num_columns(4).spacing([8.0, 4.0]).show(ui, |ui| {
+        for (i, (k, v)) in e.cond.iter_mut().enumerate() {
+            let mut unknown = params.iter().any(|p| p.id == *v && p.source == "condition");
+            ui.add(Select::strings(("cal_ck", sel, i), k, keys.to_vec()).width(130.0));
+            ui.add_enabled(!unknown, TextInput::new(v).desired_width(80.0).id_salt(("cal_cv", sel, i)));
+            if ui.add(Checkbox::new(&mut unknown, "unknown, estimate it")).changed() {
+                if unknown {
+                    let id = format!("{}_{}", e.id, obs_id(base(k)));
+                    drop_unknown(params, &id);
+                    let x = parse_num(v).unwrap_or(1.0);
+                    let (lower, upper, log) = if x > 0.0 { (num(x / 100.0), num(x * 100.0), true) } else { ("0".into(), "1".into(), false) };
+                    params.push(Param { id: id.clone(), fit: true, value: num(x), lower, upper, log, source: "condition".into() });
+                    *v = id;
+                } else if let Some(old) = drop_unknown(params, v) { *v = old; }
+            }
+            if ui.add(Button::new("Remove").outline()).clicked() { remove = Some(i); }
+            ui.end_row();
+        }
+    });
+    if let Some(i) = remove { let (_, v) = e.cond.remove(i); drop_unknown(params, &v); }
+    let can = !keys.is_empty();
+    if ui.add(Button::new("+ add").outline().enabled(can).disabled_reason((!can).then_some("The model has nothing to set"))).clicked() {
+        e.cond.push((keys[0].clone(), "0".into()));
+    }
 }
 
 /// Measured columns mapped to a model id (the independent column is not one).
@@ -56,20 +133,11 @@ fn sources(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
         ui.label(muted(ui, "No data yet. Import a table with a time column and one column per measured quantity, or paste one."));
         return;
     }
-    // FMX level 1: the dataset list appears with a second dataset
-    if c.exps.len() < 2 { return; }
-    ui.add_space(6.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("Experiments").strong());
-        for (i, e) in c.exps.iter().enumerate() {
-            if ui.selectable_label(c.sel == i, format!("{}  ({} mapped)", e.id, mapped(e))).on_hover_text(&e.file).clicked() { c.sel = i; }
-        }
-    });
 }
 
 fn experiment(c: &mut Calibrate, ui: &mut egui::Ui) {
     let sel = c.sel.min(c.exps.len().saturating_sub(1));
-    let mut drop_exp = false;
+    let many = c.exps.len() > 1;
     let Some(e) = c.exps.get_mut(sel) else { return };
     let p = e.parsed.clone();
     let (layout, time) = (s(&p["layout"]), p["timeColumn"].as_str().map(String::from));
@@ -104,29 +172,14 @@ fn experiment(c: &mut Calibrate, ui: &mut egui::Ui) {
     CollapsingSection::new(("cal_notes", c.sel), format!("Notes from reading the file ({})", notes.len())).show(ui, |ui| {
         for n in &notes { ui.label(muted(ui, n)); }
     });
-    ui.add_space(6.0);
-    ui.label(RichText::new("Conditions").strong()).on_hover_text("Starting amounts or parameter values for this experiment only");
-    let mut remove = None;
-    for (i, (k, v)) in e.cond.iter_mut().enumerate() {
-        ui.horizontal(|ui| {
-            ui.add(Select::strings(("cal_ck", sel, i), k, c.cond_keys.clone()).width(150.0));
-            ui.add(TextInput::new(v).desired_width(90.0).id_salt(("cal_cv", sel, i)));
-            if ui.add(Button::new("Remove").outline()).clicked() { remove = Some(i); }
-        });
-    }
-    if let Some(i) = remove { e.cond.remove(i); }
-    let can = !c.cond_keys.is_empty();
+    if !many { return; }
+    ui.add_space(4.0);
     ui.horizontal(|ui| {
-        if ui.add(Button::new("Add override").outline().enabled(can).disabled_reason((!can).then_some("The model has nothing to override"))).clicked() {
-            e.cond.push((c.cond_keys[0].clone(), "0".into()));
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.add(Button::new("Remove experiment").outline().accent(Accent::Red)).on_hover_text("Removes it and its imported data").clicked() {
-                drop_exp = true;
-            }
-        });
+        let now = if e.cond.is_empty() { "same as the model".to_string() } else { e.cond.iter().map(|(k, v)| format!("{} {v}", base(k))).collect::<Vec<_>>().join(", ") };
+        ui.label(muted(ui, format!("Conditions: {now}")));
+        if ui.add(Button::new(if c.cond_open { "Done" } else { "Change…" }).outline()).clicked() { c.cond_open = !c.cond_open; }
     });
-    if drop_exp { c.exps.remove(sel); c.sel = sel.saturating_sub(1); }
+    if c.cond_open { conditions(e, sel, &c.cond_keys, &mut c.params, ui); }
 }
 
 /// The mapping row over the columns, then every cell as a text field. A cell that does not read as a number,
