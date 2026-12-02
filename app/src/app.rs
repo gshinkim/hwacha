@@ -897,7 +897,11 @@ impl State {
         Modal::new("prefs", &mut open).heading("Preferences").max_width(420.0).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Editor font size");
-                ui.add(egui::DragValue::new(&mut self.settings.editor_font).range(8.0..=32.0).speed(0.2).suffix(" pt"));
+                // a spin box: step with − / + instead of typing (#33)
+                let f = &mut self.settings.editor_font;
+                if ui.add_enabled(*f > 8.0, egui::Button::new("−")).on_hover_text("Smaller").clicked() { *f = (*f - 1.0).round().max(8.0); }
+                ui.add(egui::DragValue::new(f).range(8.0..=32.0).speed(0.2).suffix(" pt"));
+                if ui.add_enabled(*f < 32.0, egui::Button::new("+")).on_hover_text("Larger").clicked() { *f = (*f + 1.0).round().min(32.0); }
             });
             ui.add(elegance::Checkbox::new(&mut self.settings.auto_simulate, "Simulate an example as soon as it is selected"));
         });
