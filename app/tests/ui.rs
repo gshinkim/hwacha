@@ -366,3 +366,18 @@ fn checkboxes_drive_the_plot() {
     settle(&mut h);
     assert!(names(&h).is_empty(), "nothing checked plots nothing, not every species: {:?}", names(&h));
 }
+
+/// #35: a bad number in End Time is refused with a message that stays until the value is fixed.
+#[test]
+fn bad_number_message_stays() {
+    let mut h = harness("badnum", false);
+    settle(&mut h);
+    h.query_all_by_label("End Time").last().unwrap().focus();
+    h.run_steps(2);
+    h.query_all_by_label("End Time").last().unwrap().type_text("abc");
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(30);
+    assert!(h.query_by_label_contains("Not a number").is_some(), "the error is gone");
+    assert_eq!(h.state_mut().project_mut().unwrap().time_course.end, 20.0, "the bad value is refused");
+}

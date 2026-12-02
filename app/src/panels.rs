@@ -11,7 +11,8 @@ use hwacha_engine::NamedMatrix;
 use std::collections::HashMap;
 
 /// A number box: on Enter / focus loss the text is checked; a bad value is refused with a reason
-/// and the previous value kept (§7.1). Returns true when `value` changed.
+/// and the previous value kept (§7.1); the bad text stays in the box with its reason until fixed (#35).
+/// Returns true when `value` changed.
 /// A `label` starting with `#` names the box for screen readers without drawing it.
 fn num_field(ui: &mut egui::Ui, fields: &mut HashMap<String, NumField>, key: &str, label: &str, width: f32, value: &mut f64, int: bool,
              check: impl Fn(f64) -> Result<(), String>) -> bool {
@@ -29,12 +30,14 @@ fn num_field(ui: &mut egui::Ui, fields: &mut HashMap<String, NumField>, key: &st
         if r.lost_focus() {
             let old = num(*value);
             let t = f.text.trim();
-            let parsed: Result<f64, String> = t.parse::<f64>().map_err(|_| "Not a number (digits only, e.g. 1000 or 1e3)".to_string())
+            let parsed: Result<f64, String> = t.parse::<f64>().map_err(|_| format!("Not a number (digits only, e.g. 1000 or 1e3); kept {old}"))
                 .and_then(|v| if int && v.fract() != 0.0 { Err(format!("Must be a whole number; kept {old}")) } else { Ok(v) })
                 .and_then(|v| check(v).map(|_| v).map_err(|e| format!("{e}; kept {old}")));
             match parsed {
                 Ok(v) => { f.msg = None; if v != *value { *value = v; changed = true; } f.synced = Some(*value); f.text = num(v); }
-                Err(e) => { f.msg = Some(e); f.text = old; }
+                // keep the bad text: egui can report lost_focus twice, and re-checking a reverted
+                // text would pass and wipe the message in the next frame (#35)
+                Err(e) => f.msg = Some(e),
             }
         }
         if let Some(m) = &f.msg { ui.label(RichText::new(m).small().color(Theme::current(ui.ctx()).palette.danger)); }
