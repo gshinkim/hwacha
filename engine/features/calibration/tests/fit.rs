@@ -573,6 +573,17 @@ fn dose_no_steady_state_names_dose() {
     assert!(e.message.contains("d: no steady state at X = 5"), "{}", e.message);
 }
 
+/// A dose row whose simulation fails (an event loop at t = 0) is not reported as "no steady state".
+#[test]
+fn dose_simulation_failure_not_steady_state() {
+    let src = "$X -> S; X; S -> ; Vm*S; Vm=2; X=1; S=0; Y=1; E1: at (Y > 0.5), t0=false: Y = 0; E2: at (Y < 0.5), t0=false: Y = 1";
+    let mut p = dose_problem(&[0.5, 1.0, 5.0], 1.0);
+    p["parameters"][0]["value"] = json!(2.0);
+    let f = handlers().into_iter().find(|h| h.0 == "calib.fit").unwrap().1;
+    let m = match f(&Ctx::for_source(src).unwrap(), &json!({"problem": p})) { Ok(r) => r["message"].to_string(), Err(e) => e.message };
+    assert!(!m.contains("no steady state"), "{m}");
+}
+
 #[test]
 fn script_refuses_dose() {
     let f = handlers().into_iter().find(|h| h.0 == "calib.script").unwrap().1;

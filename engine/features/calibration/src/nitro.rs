@@ -292,7 +292,7 @@ fn local(run: &Run, m: &str, x0: &[f64], lb: &[f64], ub: &[f64], maxiter: Option
 pub fn run(old: &Old, mp: &Mapped, method: &str, local_m: &str, opts: &Value, ctx: Option<&Ctx>, t0: Instant) -> Result<Value, String> {
     let p = &mp.p;
     if let Err(m) = p.evaluate(&mp.x0, false, false) {
-        if let Some((_, why)) = mp.ss.iter().find(|(c, _)| m.contains(&format!("'{c}'"))) { return Err(why.clone()); }
+        if let Some((_, why)) = mp.ss.iter().find(|(c, _)| m.contains(&format!("no steady state in condition '{c}'"))) { return Err(why.clone()); }
     }
     let (lb, ub) = p.bounds();
     let seed = opts["seed"].as_f64().unwrap_or(0.0) as u64;
