@@ -713,6 +713,33 @@ fn profile_open_for_unidentifiable() {
     assert!(q["identifiable"] == false && (q["endLower"] == "bound" || q["endUpper"] == "bound"), "{r}");
 }
 
+/// Cancel set once k1's profile arrives: status cancelled, only k1 returned.
+#[test]
+fn profile_cancel_keeps_finished() {
+    let (p, e) = fitted();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut s = Session::new();
+    s.model(Some(ANT)).unwrap();
+    let c2 = cancel.clone();
+    let ctx = Ctx::new(Arc::new(Mutex::new(s)), move |m: Value| if m.get("partial").is_some() { c2.store(true, Ordering::Relaxed) }, cancel);
+    let r = call("calib.profile", &ctx, json!({"problem": p, "estimate": e}));
+    assert!(r["status"] == "cancelled" && r["params"].as_array().unwrap().len() == 1 && r["params"][0]["id"] == "k1", "{r}");
+}
+
+/// Every profile progress frame carries the result's threshold and fOpt.
+#[test]
+fn profile_frames_carry_threshold_and_fopt() {
+    let (p, e) = fitted();
+    let mut s = Session::new();
+    s.model(Some(ANT)).unwrap();
+    let frames = Arc::new(Mutex::new(vec![]));
+    let fr = frames.clone();
+    let ctx = Ctx::new(Arc::new(Mutex::new(s)), move |m: Value| fr.lock().unwrap().push(m), Arc::new(AtomicBool::new(false)));
+    let r = call("calib.profile", &ctx, json!({"problem": p, "estimate": e, "params": ["k1"]}));
+    let f = frames.lock().unwrap();
+    assert!(f.len() == 2 && f.iter().all(|m| m["threshold"] == r["threshold"] && m["fOpt"] == r["fOpt"] && r["fOpt"].is_f64()), "{f:?} {r}");
+}
+
 #[test]
 fn bootstrap_interval_contains_estimate() {
     let (p, e) = fitted();
