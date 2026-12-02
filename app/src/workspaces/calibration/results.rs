@@ -1,8 +1,8 @@
-//! Calibrate's Results tab: apply and export, the fit's status, its statistics and estimates.
+//! Calibrate's Results tab: export, the fit's status, its statistics and estimates.
 use super::{Calibrate, f, muted, s};
 use crate::workspaces::{AppCtx, num};
 use egui::RichText;
-use elegance::{Accent, Badge, BadgeTone, Button, Callout, CalloutTone};
+use elegance::{Badge, BadgeTone, Button, Callout, CalloutTone};
 use hwacha_engine::serde_json::{self, Value, json};
 
 pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
@@ -18,14 +18,9 @@ pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
     });
 }
 
-/// Apply and export.
+/// Export (Apply to model sits over the parameter grid).
 fn actions(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx, r: &Value) {
-    let status = s(&r["status"]);
     ui.horizontal_wrapped(|ui| {
-        if ui.add(Button::new("Apply to model…").accent(Accent::Blue)).on_hover_text("Shows the change as a diff; nothing changes until you apply it").clicked() {
-            let t = if status == "converged" { "Fitted parameters".to_string() } else { format!("Fitted parameters (warning: the fit ended {status})") };
-            ctx.propose_model(t, s(&r["antimony"]));
-        }
         if ui.add(Button::new("Export JSON").outline()).on_hover_text("Problem, result and engine version").clicked() {
             let body = serde_json::to_string_pretty(&json!({"problem": c.ran, "result": r, "engine": concat!("hwacha ", env!("CARGO_PKG_VERSION"))})).unwrap_or_default();
             c.save(ctx, "JSON", "json", "calibration.json", body);

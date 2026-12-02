@@ -1,31 +1,34 @@
 //! Calibrate's Data tab (FMX 6.2, 13.4): import, paste or clear tables (one experiment each), then the picked experiment's
 //! kind, weighting, mapping row and editable grid and its observable expressions. From two datasets on (FMX level 1) a
 //! dataset list sits at the left and a conditions line under the grid; a condition can be unknown and fitted (level 3).
-use super::{Calibrate, Experiment, Param, WEIGHTINGS, cell, model_name, muted, obs_id, parse_num, s};
+use super::{Calibrate, Experiment, Param, WEIGHTINGS, cell, model_name, muted, named, obs_id, parse_num, s};
 use crate::workspaces::{AppCtx, num};
-use egui::RichText;
+use egui::{RichText, Role};
 use elegance::{Accent, Badge, BadgeTone, Button, Callout, CalloutTone, Checkbox, CollapsingSection, SegmentedControl, Select, TextArea, TextInput, Theme};
 use hwacha_engine::serde_json::json;
 
 /// Width of one grid column: its header, mapping select and cells.
 const COL_W: f32 = 84.0;
 
+/// The model line, beside the Data / Results tabs: it names the model, with a link to the editor.
+pub(super) fn model_line(ui: &mut egui::Ui, ctx: &mut AppCtx) {
+    ui.label(muted(ui, format!("Model: {}  ·", model_name(ctx.antimony()))));
+    if ui.link("Edit model").on_hover_text("Opens the model in the editor").clicked() { ctx.edit_model(); }
+}
+
 pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
     egui::ScrollArea::vertical().id_salt("cal_data").auto_shrink([false, false]).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(muted(ui, format!("Model: {}  ·", model_name(ctx.antimony()))));
-            if ui.link("Edit model").on_hover_text("Opens the model in the editor").clicked() { ctx.edit_model(); }
-        });
         // FMX level 0: one dataset, nothing new; the list appears with a second one
         if c.exps.len() < 2 {
             sources(c, ui, ctx);
             if !c.exps.is_empty() { ui.add_space(4.0); experiment(c, ui); }
             return;
         }
+        // the import buttons go under the list, so the grid keeps the height
         ui.horizontal_top(|ui| {
-            ui.vertical(|ui| { ui.set_width(LIST_W); datasets(c, ui, ctx); });
+            ui.vertical(|ui| { ui.set_width(LIST_W); datasets(c, ui, ctx); ui.add_space(4.0); sources(c, ui, ctx); });
             ui.separator();
-            ui.vertical(|ui| { sources(c, ui, ctx); ui.add_space(4.0); experiment(c, ui); });
+            ui.vertical(|ui| experiment(c, ui));
         });
     });
 }
@@ -82,7 +85,7 @@ fn conditions(e: &mut Experiment, sel: usize, keys: &[String], params: &mut Vec<
                     drop_unknown(params, &id);
                     let x = parse_num(v).unwrap_or(1.0);
                     let (lower, upper, log) = if x > 0.0 { (num(x / 100.0), num(x * 100.0), true) } else { ("0".into(), "1".into(), false) };
-                    params.push(Param { id: id.clone(), fit: true, value: num(x), lower, upper, log, source: "condition".into() });
+                    params.push(Param { id: id.clone(), fit: true, value: num(x), lower, upper, log, by_hand: false, source: "condition".into() });
                     *v = id;
                 } else if let Some(old) = drop_unknown(params, v) { *v = old; }
             }
@@ -148,43 +151,55 @@ fn experiment(c: &mut Calibrate, ui: &mut egui::Ui) {
         Callout::new(CalloutTone::Warning).title("No time column").body("Name a column time, t, hours, min or sec, or put time first.").tinted().show(ui, |_| {});
     }
     let dose_keys: Vec<String> = c.cond_keys.iter().filter(|k| !k.starts_with("init(")).cloned().collect();
-    ui.horizontal_wrapped(|ui| {
-        ui.add(TextInput::new(&mut e.id).label("Experiment").desired_width(80.0).id_salt(("cal_eid", sel)));
+    // labels beside the fields, not above: the grid keeps the height
+    ui.horizontal(|ui| {
+        ui.label("Experiment");
+        named(ui.add(TextInput::new(&mut e.id).desired_width(80.0).id_salt(("cal_eid", sel))), Role::TextInput, "Experiment");
         let mut k = (e.kind == "dose") as usize;
         ui.add(SegmentedControl::new(&mut k, ["Time course", "Dose response"]).id_salt(("cal_kind", sel)));
         e.kind = if k == 1 { "dose" } else { "time" }.into();
-        if e.kind == "dose" {
-            // the first column is the swept quantity: its header, if the model has it
-            if e.dose.is_empty() { e.dose = e.columns().first().filter(|h| dose_keys.contains(h)).or(dose_keys.first()).cloned().unwrap_or_default(); }
-            ui.add(Select::strings(("cal_dose", sel), &mut e.dose, dose_keys.clone()).label("Swept quantity").width(130.0))
-                .on_hover_text("The boundary species or parameter the first column sets: one steady state per row");
-        }
-        ui.add(Select::new(("cal_w", sel), &mut e.weighting).options(WEIGHTINGS.map(|(v, l)| (v.to_string(), l))).label("Weighting").width(150.0))
-            .on_hover_text("How each measurement's error is scaled. Imported value +/- error cells take precedence.");
-        ui.add(TextInput::new(&mut e.multiplier).label("Multiplier").desired_width(40.0).id_salt(("cal_mult", sel)))
-            .on_hover_text("Scales this experiment's weight in the fit");
     });
-    ui.label(muted(ui, format!("{} rows, {} mapped", e.cells.len(), mapped(e))))
-        .on_hover_text(format!("{}: {layout} layout, time column: {}", e.file, time.as_deref().unwrap_or("none")));
-    grid(e, sel, &c.targets, ui);
+    if e.kind == "dose" {
+        // the first column is the swept quantity: its header, if the model has it
+        if e.dose.is_empty() { e.dose = e.columns().first().filter(|h| dose_keys.contains(h)).or(dose_keys.first()).cloned().unwrap_or_default(); }
+        ui.horizontal(|ui| {
+            ui.label("Swept quantity");
+            named(ui.add(Select::strings(("cal_dose", sel), &mut e.dose, dose_keys.clone()).width(130.0)), Role::ComboBox, "Swept quantity")
+                .on_hover_text("The boundary species or parameter the first column sets: one steady state per row");
+        });
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Weighting");
+        named(ui.add(Select::new(("cal_w", sel), &mut e.weighting).options(WEIGHTINGS.map(|(v, l)| (v.to_string(), l))).width(150.0)), Role::ComboBox, "Weighting")
+            .on_hover_text("How each measurement's error is scaled. Imported value +/- error cells take precedence.");
+        ui.label("Multiplier");
+        named(ui.add(TextInput::new(&mut e.multiplier).desired_width(40.0).id_salt(("cal_mult", sel))), Role::TextInput, "Multiplier")
+            .on_hover_text("Scales this experiment's weight in the fit");
+        ui.add(egui::Label::new(muted(ui, format!("{} rows, {} mapped", e.cells.len(), mapped(e)))).wrap_mode(egui::TextWrapMode::Extend))
+            .on_hover_text(format!("{}: {layout} layout, time column: {}", e.file, time.as_deref().unwrap_or("none")));
+    });
+    // the grid takes the pane's height, leaving the conditions line under it in view
+    grid(e, sel, &c.targets, ui, if many { 34.0 } else { 0.0 });
+    if many {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let now = if e.cond.is_empty() { "same as the model".to_string() } else { e.cond.iter().map(|(k, v)| format!("{} {v}", base(k))).collect::<Vec<_>>().join(", ") };
+            ui.label(muted(ui, format!("Conditions: {now}")));
+            if ui.add(Button::new(if c.cond_open { "Done" } else { "Change…" }).outline()).clicked() { c.cond_open = !c.cond_open; }
+        });
+        if c.cond_open { conditions(e, sel, &c.cond_keys, &mut c.params, ui); }
+    }
     expressions(e, sel, ui);
     let notes: Vec<String> = p["notes"].as_array().into_iter().flatten().map(s).collect();
     CollapsingSection::new(("cal_notes", c.sel), format!("Notes from reading the file ({})", notes.len())).show(ui, |ui| {
         for n in &notes { ui.label(muted(ui, n)); }
     });
-    if !many { return; }
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        let now = if e.cond.is_empty() { "same as the model".to_string() } else { e.cond.iter().map(|(k, v)| format!("{} {v}", base(k))).collect::<Vec<_>>().join(", ") };
-        ui.label(muted(ui, format!("Conditions: {now}")));
-        if ui.add(Button::new(if c.cond_open { "Done" } else { "Change…" }).outline()).clicked() { c.cond_open = !c.cond_open; }
-    });
-    if c.cond_open { conditions(e, sel, &c.cond_keys, &mut c.params, ui); }
 }
 
 /// The mapping row over the columns, then every cell as a text field. A cell that does not read as a number,
 /// `value +/- error` or empty gets a red outline and says why on hover.
-fn grid(e: &mut Experiment, sel: usize, targets: &[String], ui: &mut egui::Ui) {
+/// `below`: room kept under the grid in view.
+fn grid(e: &mut Experiment, sel: usize, targets: &[String], ui: &mut egui::Ui, below: f32) {
     let cols = e.columns();
     let x = e.indep();
     let errs = e.cell_errors();
@@ -192,7 +207,8 @@ fn grid(e: &mut Experiment, sel: usize, targets: &[String], ui: &mut egui::Ui) {
     let unmapped = "— unmapped —".to_string();
     let options: Vec<String> = std::iter::once(unmapped.clone()).chain(targets.iter().cloned()).collect();
     // ponytail: every row is laid out each frame; page the rows if tables of thousands of rows get slow
-    egui::ScrollArea::both().id_salt(("cal_grid_scroll", sel)).max_height(360.0).show(ui, |ui| egui::Grid::new(("cal_grid", sel)).num_columns(cols.len())
+    let room = ui.clip_rect().max.y - ui.cursor().min.y - below;
+    egui::ScrollArea::both().id_salt(("cal_grid_scroll", sel)).max_height(room.max(150.0)).show(ui, |ui| egui::Grid::new(("cal_grid", sel)).num_columns(cols.len())
         .min_col_width(COL_W).max_col_width(COL_W).spacing([4.0, 4.0]).striped(true).show(ui, |ui| {
         for c in &cols { ui.add(egui::Label::new(RichText::new(c).strong().monospace()).truncate()).on_hover_text(c); }
         ui.end_row();
@@ -212,7 +228,7 @@ fn grid(e: &mut Experiment, sel: usize, targets: &[String], ui: &mut egui::Ui) {
         ui.end_row();
         for (i, row) in e.cells.iter_mut().enumerate() {
             for (j, text) in row.iter_mut().enumerate() {
-                let r = ui.add(egui::TextEdit::singleline(text).desired_width(COL_W).id_salt(("cal_cell", sel, i, j)));
+                let r = ui.add(egui::TextEdit::singleline(text).desired_width(COL_W).margin(egui::Margin::symmetric(4, 1)).id_salt(("cal_cell", sel, i, j)));
                 let label = format!("{} row {i}", cols.get(j).map_or("", |c| c));
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, &label));
                 if let Some((.., msg)) = errs.iter().find(|(ei, ej, _)| (*ei, *ej) == (i, j)) {

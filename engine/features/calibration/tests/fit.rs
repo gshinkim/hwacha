@@ -304,6 +304,19 @@ fn hybrid_polishes_with_lm() {
     assert!(r["status"] == "converged" && close(&r, &TRUE, 1e-3), "{:?} {}", est(&r), r["message"]);
 }
 
+/// FMX's Particle Swarm with "Polish with Levenberg-Marquardt": hybrid with `options.global` pso.
+#[test]
+fn hybrid_pso_then_lm() {
+    let mut p = base();
+    p["parameters"] = params(&[("k1", 8.0), ("k2", 0.002)]);
+    p["method"] = json!("hybrid");
+    p["options"] = json!({"seed": 0, "maxiter": 60, "local": "lm", "global": "pso", "population": 30, "tol": 1e-10});
+    let r = fit(&p);
+    assert!(r["status"] == "converged" && close(&r, &TRUE, 1e-3), "{:?} {}", est(&r), r["message"]);
+    assert_eq!((&r["starts"][0]["stage"], &r["starts"][1]["stage"]), (&json!("pso"), &json!("lm")), "{}", r["starts"]);
+    assert!(r["message"].as_str().unwrap().starts_with("particle swarm"), "{}", r["message"]);
+}
+
 #[test]
 fn cell_parses_error_and_missing() {
     use hwacha_calibration::data::cell;

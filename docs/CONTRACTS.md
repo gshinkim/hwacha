@@ -42,8 +42,11 @@ Problem (sent by UI, also the JSON export format):
    "observables":{"S1":{"expr":"S1","values":[..],"sd":[..]|null}}}],
  "parameters":[{"id":"k1","value":0.3,"lower":1e-3,"upper":10,"scale":"log10"|"lin","fit":true,"boundSource":"heuristic"|"user"}],
  "objective":"sse"|"wlsq"|"gauss_nll","method":"trf"|"lm"|"lbfgsb"|"nelder"|"de"|"multistart"|"hybrid"|"ultra"|"pso"|"shade",
- "options":{"starts":20,"sampler":"lhs"|"sobol"|"random","seed":0,"maxiter":null,"local":"trf"}}
+ "options":{"starts":20,"sampler":"lhs"|"sobol"|"random","seed":0,"maxiter":null,"local":"trf","global":"de"|"pso"|"shade","tol":null,"population":null}}
 ```
+- Options: `global` is hybrid's first stage (default `de`; FMX "Particle Swarm, polished with Levenberg-Marquardt" is
+  `method:"hybrid", global:"pso", local:"lm"`). `tol` sets the local methods' ftol and xtol (trf, lm, nelder; null: the
+  engine's 1e-8). `population` sets the members of de, pso, shade and hybrid's global stage (null: the method's default).
 - Weighting (per experiment, default `mean`): each observable's sigma is its imported `sd` if given, else `mean` |y|,
   `meansq` sqrt(mean y²), `sd` the SD of y (over the observed values; a zero mean or SD gives 1), `uniform` 1, or
   `estimate` one fitted sigma (as `gauss_nll`); then divided by sqrt(`multiplier`, default 1). With `weighting` absent,

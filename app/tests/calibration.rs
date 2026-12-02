@@ -25,6 +25,9 @@ fn data() -> String {
     s
 }
 
+/// The fit's estimates (Results tab and the grid's Fitted column) show k1 = 0.5 and k2 = 0.2.
+fn recovered(h: &Harness<'_, HwachaApp>) -> bool { h.query_all_by_label("0.5").next().is_some() && h.query_all_by_label("0.2").next().is_some() }
+
 fn steps_until(h: &mut Harness<'_, HwachaApp>, what: &str, done: impl Fn(&Harness<'_, HwachaApp>) -> bool) {
     for _ in 0..3000 {
         h.step();
@@ -49,11 +52,10 @@ fn run_fit(h: &mut Harness<'_, HwachaApp>) {
     // Run stays disabled until the engine has validated the problem: click until it starts
     for _ in 0..1000 {
         h.step();
-        // once it runs, Stop takes Run's place: a second click there would cancel the fit
-        if h.query_by_label("Export JSON").is_some() || h.query_by_label("Stop").is_some() { break; }
-        // Calibrate's Run button, not the menu bar's Run menu (gone while the fit runs)
-        let run = h.query_all_by_label("Run").find(|n| n.rect().min.y > 200.0).map(|r| r.click()).is_some();
-        if run { h.run_steps(2); }
+        // Cancel is enabled only while the fit runs
+        if h.query_by_label("Export JSON").is_some() || !h.get_by_label("Cancel fit").accesskit_node().is_disabled() { break; }
+        h.get_by_label("Run fit").click();
+        h.run_steps(2);
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     // a finished fit opens the Results tab
@@ -118,19 +120,21 @@ fn fit(light: bool, snap: bool) -> Harness<'static, HwachaApp> {
     assert_eq!(h.query_all_by_label("high 95%").count(), 2, "both columns map with high confidence");
     h.get_by_label("Observable expressions").click();
     h.run_steps(3);
-    h.get_by_label("Model: m  ·").scroll_to_me();
+    h.get_by_label("Import CSV…").scroll_to_me();
     h.run_steps(3);
     in_output(&h, "S2 (uM)");
     // the parameter grid sits under the Data tab: validation runs without leaving it
     steps_until(&mut h, "suggested parameters and validation", |h| h.query_by_label("Problem is valid.").is_some());
-    in_output(&h, "Bounds");
+    in_output(&h, "±");
     shot(&mut h, "data");
     run_fit(&mut h);
-    assert!(h.query_by_label("0.5").is_some() && h.query_by_label("0.2").is_some(), "recovers k1 = 0.5 and k2 = 0.2");
+    assert!(recovered(&h), "recovers k1 = 0.5 and k2 = 0.2");
     assert!(h.query_all_by_label("Converged").next().is_some());
     shot(&mut h, "results");
 
     // Apply goes through the shell's proposal review; the editor changes only on Apply.
+    h.get_by_label("Apply to model…").scroll_to_me();
+    h.run_steps(3);
     h.get_by_label("Apply to model…").click();
     h.run_steps(4);
     assert!(!h.state().editor_text().contains("k1 = 0.5"));
@@ -225,7 +229,7 @@ fn bad_cell_blocks_run() {
     let mut h = pasted(false, "bad");
     steps_until(&mut h, "suggested parameters and validation", |h| h.query_by_label("Problem is valid.").is_some());
     set_cell(&mut h, "S1 (uM) row 0", "abc");
-    let run = h.query_all_by_label("Run").find(|n| n.rect().min.y > 200.0).expect("Calibrate's Run");
+    let run = h.get_by_label("Run fit");
     assert!(run.accesskit_node().is_disabled(), "Run is disabled while a cell is unreadable");
     run.hover();
     h.run_steps(30);
@@ -259,7 +263,7 @@ fn partial_inline_errors_run() {
     assert!(sd[1].as_f64() == Some(0.05) && sd[0].is_null(), "{sd}");
     steps_until(&mut h, "validation", |h| h.query_by_label("Problem is valid.").is_some());
     run_fit(&mut h);
-    assert!(h.query_by_label("0.5").is_some() && h.query_by_label("0.2").is_some(), "recovers k1 = 0.5 and k2 = 0.2");
+    assert!(recovered(&h), "recovers k1 = 0.5 and k2 = 0.2");
 }
 
 /// FMX level 0: one dataset shows no dataset list and no conditions line.
@@ -325,9 +329,6 @@ fn unknown_condition_adds_param() {
     h.get_by_label("unknown, estimate it").click();
     h.run_steps(3);
     steps_until(&mut h, "validation", |h| h.query_by_label("Problem is valid.").is_some());
-    // the third parameter row pushes Run below the panel's fold
-    h.query_all_by_label("Run").find(|n| n.rect().min.y > 200.0).unwrap().scroll_to_me();
-    h.run_steps(3);
     run_fit(&mut h);
     assert!(h.query_all_by_label("Converged").next().is_some() && h.query_all_by_label(&pid).count() == 2, "the fit lists {pid}");
     assert!(h.query_all_by_label("10").next().is_some(), "recovers {pid} = 10");
@@ -378,4 +379,75 @@ fn unticked_dataset_drops_its_unknown() {
     let p = problem(&h);
     assert!(p["parameters"].as_array().unwrap().iter().all(|x| x["boundSource"] != "condition"), "{p}");
     steps_until(&mut h, "validation", |h| h.query_by_label("Problem is valid.").is_some());
+}
+
+/// One parameter as the problem sends it.
+fn param(h: &Harness<'_, HwachaApp>, id: &str) -> Value {
+    problem(h)["parameters"].as_array().unwrap().iter().find(|p| p["id"] == id).unwrap_or_else(|| panic!("no {id} in {}", problem(h))).clone()
+}
+
+/// `pasted`, with the suggested parameters in the grid.
+fn with_params(tag: &str) -> Harness<'static, HwachaApp> {
+    let mut h = pasted(false, tag);
+    steps_until(&mut h, "suggested parameters", |h| h.query_by_label("k1 lower").is_some());
+    h
+}
+
+/// Bounds spanning 100x or more (lower > 0) give log10; less gives linear.
+#[test]
+fn auto_log10_when_span_100() {
+    let mut h = with_params("autolog");
+    set_cell(&mut h, "k1 lower", "0.01");
+    set_cell(&mut h, "k1 upper", "10");
+    assert_eq!(param(&h, "k1")["scale"], "log10");
+    set_cell(&mut h, "k1 lower", "1");
+    assert_eq!(param(&h, "k1")["scale"], "lin");
+}
+
+#[test]
+fn log10_reverts_with_message() {
+    let mut h = with_params("logrevert");
+    assert_eq!(param(&h, "k1")["scale"], "log10", "suggested 0.003..30 is log10");
+    set_cell(&mut h, "k1 lower", "0");
+    assert_eq!(param(&h, "k1")["scale"], "lin");
+    assert!(h.query_by_label("lower bound must be above zero for log10, scale set to linear").is_some());
+}
+
+/// A start value typed outside its bounds moves to the nearest bound when the field is left.
+#[test]
+fn initial_clamped_into_bounds() {
+    let mut h = with_params("clamp");
+    set_cell(&mut h, "k1 start", "100");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(param(&h, "k1")["value"], 30.0);
+    assert!(h.query_by_label("initial value of k1 moved into its bounds").is_some());
+}
+
+/// FMX's Particle Swarm, polished: the engine's hybrid with a pso global stage and an lm local one.
+#[test]
+fn pso_polish_sends_lm() {
+    let mut h = with_params("pso");
+    assert_eq!(problem(&h)["method"], "lm", "Levenberg-Marquardt is the default");
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Optimizer").click();
+    h.run_steps(2);
+    h.get_by_label("Particle Swarm").click();
+    h.run_steps(3);
+    let p = problem(&h);
+    assert_eq!((&p["method"], &p["options"]["global"], &p["options"]["local"]), (&Value::from("hybrid"), &Value::from("pso"), &Value::from("lm")), "{p}");
+    h.get_by_label("Polish with Levenberg-Marquardt").click();
+    h.run_steps(2);
+    assert_eq!(problem(&h)["method"], "pso", "unpolished: the global method alone");
+}
+
+/// After a fit the start values are the fitted ones; Reset parameters brings back the values the fit started from.
+#[test]
+fn reset_restores_prefit() {
+    let mut h = with_params("reset");
+    steps_until(&mut h, "validation", |h| h.query_by_label("Problem is valid.").is_some());
+    run_fit(&mut h);
+    assert!((param(&h, "k1")["value"].as_f64().unwrap() - 0.5).abs() < 1e-4, "the fit's values become the start values: {}", param(&h, "k1"));
+    h.get_by_label("Reset parameters").click();
+    h.run_steps(3);
+    assert_eq!((param(&h, "k1")["value"].as_f64(), param(&h, "k2")["value"].as_f64()), (Some(0.3), Some(0.1)));
 }

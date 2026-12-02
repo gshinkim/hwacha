@@ -14,11 +14,6 @@ use elegance::{SegmentedControl, Theme};
 use hwacha_calibration::data::cell;
 use hwacha_engine::serde_json::{self, Value, json};
 
-/// Engine fitting methods (nitro).
-const METHODS: [(&str, &str); 10] = [("trf", "Trust-region reflective (local, least squares)"), ("lbfgsb", "L-BFGS-B (local, bounded)"),
-    ("de", "Differential evolution (global)"), ("pso", "Particle swarm (global)"), ("shade", "SHADE (global, adaptive DE)"),
-    ("multistart", "Multistart (many local fits)"), ("hybrid", "Hybrid (global, then local)"), ("ultra", "Ultra (every global method + 128 starts)"),
-    ("lm", "Levenberg-Marquardt (local, unbounded)"), ("nelder", "Nelder-Mead (local, derivative-free)")];
 /// Per-experiment weighting (FMX 13.6); imported `+/-` errors take precedence where present.
 const WEIGHTINGS: [(&str, &str); 4] = [("mean", "Relative (mean)"), ("meansq", "Relative (mean square)"), ("sd", "Relative (SD)"), ("uniform", "Uniform")];
 
@@ -31,8 +26,9 @@ struct ColMap { column: String, role: String, of: String, target: String, expr: 
 /// `on`: ticked in the dataset list, so in the fit. A `cond` value may be the id of a fitted parameter (FMX level 3, unknown).
 struct Experiment { on: bool, id: String, file: String, parsed: Value, cells: Vec<Vec<String>>, map: Vec<ColMap>, cond: Vec<(String, String)>, map_job: Option<Job>,
                     kind: String, dose: String, weighting: String, multiplier: String }
+/// `by_hand`: the user chose the scale, so bound edits no longer pick it.
 #[derive(Clone)]
-struct Param { id: String, fit: bool, value: String, lower: String, upper: String, log: bool, source: String }
+struct Param { id: String, fit: bool, value: String, lower: String, upper: String, log: bool, by_hand: bool, source: String }
 
 pub struct Calibrate {
     tab: Tab,
@@ -53,13 +49,20 @@ pub struct Calibrate {
     params: Vec<Param>,
     suggested: Vec<Param>,
     suggest: Option<Job>,
+    /// lm, nelder, de, pso (FMX) or a More method: trf, lbfgsb, shade, multistart.
     method: String,
-    /// "Estimate noise per observable": every experiment's weighting becomes `estimate` (Task 10 moves it under More methods).
+    /// Global methods: polish the best member with Levenberg-Marquardt (the engine's hybrid).
+    polish: bool,
+    /// "Estimate noise per observable" (More methods): every experiment's weighting becomes `estimate`.
     estimate: bool,
     starts: String,
     sampler: String,
     seed: String,
     maxiter: String,
+    tol: String,
+    population: String,
+    /// The parameter panel's status line, said once (log10 reverted, a start value clamped).
+    note: Option<String>,
     validate: Option<Job>,
     validated: (String, Option<Value>),
     fit: Option<Job>,
@@ -76,8 +79,8 @@ pub struct Calibrate {
 impl Default for Calibrate {
     fn default() -> Self {
         Calibrate { tab: Tab::Data, seen: None, model: 0, fit_src: [0; 2], info: None, targets: vec![], cond_keys: vec![], exps: vec![], sel: 0, parsing: vec![],
-            paste: String::new(), paste_open: false, cond_open: false, params: vec![], suggested: vec![], suggest: None, method: "multistart".into(), estimate: false,
-            starts: "20".into(), sampler: "lhs".into(), seed: "0".into(), maxiter: String::new(), validate: None, validated: (String::new(), None), fit: None,
+            paste: String::new(), paste_open: false, cond_open: false, params: vec![], suggested: vec![], suggest: None, method: "lm".into(), polish: true, estimate: false,
+            starts: "20".into(), sampler: "lhs".into(), seed: "0".into(), maxiter: String::new(), tol: String::new(), population: String::new(), note: None, validate: None, validated: (String::new(), None), fit: None,
             trace: vec![], last: None, ran: None, result: None, plot_exp: String::new(), script: None, petab: None, error: None }
     }
 }
@@ -110,12 +113,14 @@ fn model_name(ant: &str) -> String {
     ant.lines().find_map(|l| l.trim().strip_prefix("model ")).map(|r| r.trim().trim_start_matches('*').split(['(', ' ']).next().unwrap_or("").to_string())
         .filter(|n| !n.is_empty()).unwrap_or_else(|| "untitled".into())
 }
+/// The response with an accessible name of its own (a field whose label sits beside it, not in it).
+fn named(r: egui::Response, role: egui::Role, name: &str) -> egui::Response { r.widget_info(|| egui::WidgetInfo::labeled(role, r.enabled(), name)); r }
 fn muted(ui: &egui::Ui, t: impl Into<String>) -> RichText { RichText::new(t.into()).color(Theme::current(ui.ctx()).palette.text_muted) }
 
 impl Param {
     fn from(v: &Value) -> Param {
         Param { id: s(&v["id"]), fit: v["fit"] != false, value: num(f(&v["value"])), lower: num(f(&v["lower"])), upper: num(f(&v["upper"])),
-                log: v["scale"] == "log10", source: v["boundSource"].as_str().unwrap_or("user").into() }
+                log: v["scale"] == "log10", by_hand: false, source: v["boundSource"].as_str().unwrap_or("user").into() }
     }
     /// The row's own problem, in words (the engine's validation covers the rest).
     fn issue(&self) -> Option<&'static str> {
@@ -209,12 +214,15 @@ impl Experiment {
 impl Calibrate {
     fn problem(&self) -> Value {
         let n = |t: &str| parse_num(t).map_or(Value::Null, |v| json!(v));
+        let hybrid = self.polish && params::global(&self.method);
         json!({"experiments": self.exps.iter().filter(|e| e.on).map(|e| e.json(self.estimate)).collect::<Vec<_>>(), "parameters": self.params.iter()
                    // an unknown condition's parameter goes with its dataset: none if that dataset is unticked
                    .filter(|p| p.source != "condition" || self.exps.iter().any(|e| e.on && e.cond.iter().any(|(_, v)| *v == p.id))).map(Param::json).collect::<Vec<_>>(),
-               "method": self.method,
+               // FMX's polished global methods are the engine's hybrid: the global stage, then lm
+               "method": if hybrid { "hybrid" } else { self.method.as_str() },
                "options": {"starts": parse_num(&self.starts).unwrap_or(20.0) as u64, "sampler": self.sampler, "seed": parse_num(&self.seed).unwrap_or(0.0) as u64,
-                           "maxiter": n(&self.maxiter), "local": "trf"}})
+                           "maxiter": n(&self.maxiter), "tol": n(&self.tol), "population": n(&self.population),
+                           "local": if hybrid { "lm" } else { "trf" }, "global": if hybrid { json!(self.method) } else { Value::Null }}})
     }
 
     /// What blocks Run in the grid: the first unreadable cell, as "<dataset> row R column C: <message>".
@@ -245,7 +253,7 @@ impl Calibrate {
             self.suggest = None;
             match r {
                 Ok(v) => {
-                    self.suggested = v["parameters"].as_array().into_iter().flatten().map(Param::from).collect();
+                    self.suggested = v["parameters"].as_array().into_iter().flatten().map(|v| { let mut p = Param::from(v); p.rescale(); p }).collect();
                     if self.params.is_empty() { self.params = self.suggested.clone(); }
                 }
                 Err(e) => ctx.error(e),
@@ -307,7 +315,13 @@ impl Calibrate {
             if let Some(r) = job.take() {
                 self.fit = None;
                 match r {
-                    Ok(v) => { self.fit_src[1] = hash(&s(&v["antimony"])); self.result = Some(v); self.tab = Tab::Results; self.error = None; }
+                    Ok(v) => {
+                        // FMX: the fitted values become the start values; Reset parameters brings back the pre-fit ones
+                        for q in v["parameters"].as_array().into_iter().flatten() {
+                            if let Some(p) = self.params.iter_mut().find(|p| p.id == s(&q["id"])) { p.value = num(f(&q["estimate"])); }
+                        }
+                        self.fit_src[1] = hash(&s(&v["antimony"])); self.result = Some(v); self.tab = Tab::Results; self.error = None;
+                    }
                     Err(e) => self.error = Some(e),
                 }
             }
@@ -380,10 +394,13 @@ impl Workspace for Calibrate {
         let (w, h) = (ui.available_width(), ui.ctx().content_rect().height());
         // egui keeps each panel's size in its memory: the splitters stay where they were dragged
         egui::Panel::left("cal_left").resizable(true).default_size(w * 0.58).min_size(320.0).max_size(w - 320.0).show(ui, |ui| {
-            egui::Panel::bottom("cal_params").resizable(true).default_size(h * 0.26).min_size(160.0).show(ui, |ui| params::show(self, ui, ctx));
+            egui::Panel::bottom("cal_params").resizable(true).default_size(h * 0.235).min_size(160.0).show(ui, |ui| params::show(self, ui, ctx));
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
                 let mut t = self.tab as usize;
-                ui.add(SegmentedControl::new(&mut t, ["Data", "Results"]).id_salt("cal_tab"));
+                ui.horizontal(|ui| {
+                    ui.add(SegmentedControl::new(&mut t, ["Data", "Results"]).id_salt("cal_tab"));
+                    if t == 0 { ui.add_space(8.0); data_tab::model_line(ui, ctx); }
+                });
                 self.tab = if t == 0 { Tab::Data } else { Tab::Results };
                 ui.add_space(6.0);
                 match self.tab { Tab::Data => data_tab::show(self, ui, ctx), Tab::Results => results::show(self, ui, ctx) }

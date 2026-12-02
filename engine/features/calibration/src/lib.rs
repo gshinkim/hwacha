@@ -199,6 +199,9 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
     if !OBJECTIVES.contains(&obj_s) { errors.push(format!("objective {} is not one of {}", py_repr(&objective), OBJECTIVES.join(", "))); }
     if meth_s == "dual_annealing" { errors.push("dual_annealing was removed; use de or pso".into()); }
     else if !METHODS.contains(&meth_s) { errors.push(format!("method {} is not one of {}", py_repr(&method), METHODS.join(", "))); }
+    if let Some(g) = problem["options"].get("global").filter(|g| !g.is_null()) {
+        if !["de", "pso", "shade"].contains(&g.as_str().unwrap_or("")) { errors.push(format!("options.global {} is not one of de, pso, shade", py_repr(g))); }
+    }
     if exps.is_empty() { errors.push("no experiments".into()); }
     let mut seen = vec![];
     let (mut n_points, mut missing_imported, mut missing_est) = (0usize, false, false);

@@ -215,7 +215,8 @@ pub fn bootstrap(old: &Old, mp: &Mapped, o: &Value, ctx: &Ctx) -> Result<Value, 
 }
 
 /// Evaluation counters, progress frames and cancel for the engine's optimizers.
-struct Run<'a> { p: &'a fit::Problem, ctx: Option<&'a Ctx>, gauss: bool, c0: f64, evals: AtomicUsize, fails: AtomicUsize, best: Mutex<(f64, Instant)> }
+/// `tol`: options.tol, the local methods' ftol and xtol (none: the engine's defaults).
+struct Run<'a> { p: &'a fit::Problem, ctx: Option<&'a Ctx>, gauss: bool, tol: Option<f64>, c0: f64, evals: AtomicUsize, fails: AtomicUsize, best: Mutex<(f64, Instant)> }
 
 impl Run<'_> {
     /// Hwacha's cost from the engine's objective: sse and wlsq are 2 (nllh - constant) = weighted SSR, gauss_nll is nllh.
@@ -265,12 +266,15 @@ fn status(s: Status) -> &'static str {
 /// One engine local run (trf, lm, nelder or lbfgsb) -> (x, status, why it stopped, iterations).
 fn local(run: &Run, m: &str, x0: &[f64], lb: &[f64], ub: &[f64], maxiter: Option<usize>, start: Option<usize>) -> (Vec<f64>, &'static str, &'static str, usize) {
     if m == "trf" || m == "lm" {
-        let o = TrfOptions { max_nfev: maxiter.unwrap_or(0), ..Default::default() };
+        let d = TrfOptions::default();
+        let o = TrfOptions { max_nfev: maxiter.unwrap_or(0), ftol: run.tol.unwrap_or(d.ftol), xtol: run.tol.unwrap_or(d.xtol), ..d };
         let r = if m == "trf" { trf(&Lsq(run, start), x0, lb, ub, &o) } else { lm(&Lsq(run, start), x0, lb, ub, &o) };
         return (r.x, status(r.status), r.status.message(), r.nit);
     }
     if m == "nelder" {
-        let r = nelder_mead(&Scalar(run, start), x0, lb, ub, &NmOptions { max_nfev: maxiter.unwrap_or(0), ..Default::default() });
+        let d = NmOptions::default();
+        let o = NmOptions { max_nfev: maxiter.unwrap_or(0), ftol: run.tol.unwrap_or(d.ftol), xtol: run.tol.unwrap_or(d.xtol) };
+        let r = nelder_mead(&Scalar(run, start), x0, lb, ub, &o);
         return (r.x, status(r.status), r.status.message(), r.nit);
     }
     // scipy's stopping rules, as Hwacha's lbfgsb always had (the engine's own defaults, ftol 1e-12 and gtol 1e-8,
@@ -296,7 +300,7 @@ pub fn run(old: &Old, mp: &Mapped, method: &str, local_m: &str, opts: &Value, ct
     // the constant of nllh = 0.5 |res|^2 + c0 (each fixed sigma)
     let c0 = mp.def.measurements.iter().map(|m| match m.noise_parameters.first() { Some(V::Num(s)) => s.ln(), _ => 0.0 }).sum::<f64>()
         + 0.5 * mp.at.len() as f64 * std::f64::consts::TAU.ln();
-    let run = Run { p, ctx, gauss: old.objective == "gauss_nll", c0, evals: AtomicUsize::new(0), fails: AtomicUsize::new(0),
+    let run = Run { p, ctx, gauss: old.objective == "gauss_nll", tol: opts["tol"].as_f64().filter(|t| *t > 0.0), c0, evals: AtomicUsize::new(0), fails: AtomicUsize::new(0),
                     best: Mutex::new((f64::INFINITY, Instant::now() - std::time::Duration::from_secs(1))) };
     let np = old.ids.len();
     let full = |th: &[f64]| th.iter().chain(&mp.x0[np..]).copied().collect::<Vec<f64>>();
@@ -348,9 +352,11 @@ pub fn run(old: &Old, mp: &Mapped, method: &str, local_m: &str, opts: &Value, ct
             (cands[b].0.clone(), cands[b].2, format!("ultra: differential evolution (engine) + {k} Sobol {local_m} starts, top {} refined; \
                 best found by {} ({same} of {} candidates reached it); global optimality not guaranteed", picked.len(), cands[b].3, cands.len()), cands[b].4)
         }
-        _ => { // de, pso, shade; hybrid = de then a local fit from its best member
-            let g = Global::parse(if method == "hybrid" { "de" } else { method })?;
-            let o = GlobalOptions { max_evals: g.default_population(lb.len()) * maxiter.unwrap_or(1000), ..Default::default() };
+        _ => { // de, pso, shade; hybrid = options.global (default de) then a local fit from its best member
+            let g = Global::parse(if method == "hybrid" { opts["global"].as_str().unwrap_or("de") } else { method })?;
+            let population = opts["population"].as_f64().filter(|n| *n >= 1.0).map_or(0, |n| n as usize);
+            let members = if population > 0 { population } else { g.default_population(lb.len()) };
+            let o = GlobalOptions { population, max_evals: members * maxiter.unwrap_or(1000), ..Default::default() };
             let gr = minimize(&Scalar(&run, None), g, &lb, &ub, &[mp.x0.clone()], seed, &o)?;
             let gst = status(gr.status);
             starts.push(json!({"cost": run.h(gr.f), "status": gst, "stage": g.name()}));

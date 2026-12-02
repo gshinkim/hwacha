@@ -1,26 +1,77 @@
-//! Calibrate's lower-left panel: the parameter grid, the optimizer settings and Run.
-use super::{Calibrate, METHODS, f, muted, s};
+//! Calibrate's lower-left panel (FMX 6.3, 6.4): the parameter grid, the optimizer settings and Run.
+//! The optimizer and Run are pinned at the bottom; the grid scrolls above them.
+use super::{Calibrate, Param, f, muted, named, parse_num, s};
 use crate::workspaces::{AppCtx, num};
-use egui::RichText;
-use elegance::{Accent, Badge, BadgeTone, Button, Callout, CalloutTone, Checkbox, CollapsingSection, SegmentedControl, Select, TextInput, Theme};
+use egui::{RichText, Role};
+use elegance::{Accent, Badge, BadgeTone, Button, ButtonSize, Callout, CalloutTone, Checkbox, Select, TextInput, Theme};
 use hwacha_engine::serde_json::json;
 
+/// FMX's optimizers (nitro). Differential Evolution and Particle Swarm are polished with Levenberg-Marquardt by default.
+const METHODS: [(&str, &str); 4] = [("lm", "Levenberg-Marquardt"), ("nelder", "Nelder-Mead"), ("de", "Differential Evolution"), ("pso", "Particle Swarm")];
+/// Hwacha's other nitro methods, behind "More methods".
+const MORE: [(&str, &str); 4] = [("trf", "Trust-region reflective"), ("lbfgsb", "L-BFGS-B"), ("shade", "SHADE"), ("multistart", "Multistart")];
+const LOG_LOWER: &str = "lower bound must be above zero for log10, scale set to linear";
+
+/// The global methods: they get Polish, population size and seed.
+pub(super) fn global(m: &str) -> bool { ["de", "pso", "shade"].contains(&m) }
+
+/// FMX's default scale: log10 when both bounds are positive and span 100x or more.
+fn auto_scale(lower: f64, upper: f64) -> bool { lower > 0.0 && upper / lower >= 100.0 }
+
+impl Param {
+    /// The default scale for the bounds, unless the scale was set by hand.
+    pub(super) fn rescale(&mut self) {
+        if let (false, Some(lo), Some(hi)) = (self.by_hand, parse_num(&self.lower), parse_num(&self.upper)) { self.log = auto_scale(lo, hi); }
+    }
+    /// A fitted start value outside its bounds moves to the nearest bound; true when it moved.
+    fn clamp(&mut self) -> bool {
+        let (Some(v), Some(lo), Some(hi)) = (parse_num(&self.value), parse_num(&self.lower), parse_num(&self.upper)) else { return false };
+        if !self.fit || lo >= hi || (lo..=hi).contains(&v) { return false; }
+        self.value = num(v.clamp(lo, hi));
+        true
+    }
+}
+
 pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
-    egui::ScrollArea::both().id_salt("cal_params").auto_shrink([false, false]).show(ui, |ui| {
+    egui::Panel::bottom("cal_run").resizable(false).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| run(c, ui, ctx));
+    egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Parameters").strong());
-            let can = !c.suggested.is_empty();
-            if ui.add(Button::new("Reset to suggested").outline().enabled(can)).on_hover_text("Replaces the table with fresh suggestions; your edits are discarded").clicked() {
-                // unknown conditions stay: the Data tab's conditions name them
-                let cond: Vec<_> = c.params.iter().filter(|p| p.source == "condition").cloned().collect();
-                c.params = c.suggested.iter().cloned().chain(cond).collect();
-            }
-        });
-        table(c, ui);
-        ui.add_space(6.0);
-        run(c, ui, ctx);
+        header(c, ui, ctx);
+        egui::ScrollArea::both().id_salt("cal_params").auto_shrink([false, false]).show(ui, |ui| table(c, ui));
     });
+}
+
+/// "Parameters", [Reset parameters] [Reset to suggested] [Apply to model…].
+fn header(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Parameters").strong());
+        let ran = c.ran.as_ref().and_then(|p| p["parameters"].as_array().cloned());
+        if ui.add(Button::new("Reset parameters").outline().enabled(ran.is_some()).disabled_reason(ran.is_none().then_some("No fit yet")))
+            .on_hover_text("Restores the start values the last fit began from").clicked() {
+            for q in ran.into_iter().flatten() {
+                if let Some(p) = c.params.iter_mut().find(|p| p.id == s(&q["id"])) { p.value = num(f(&q["value"])); }
+            }
+        }
+        let can = !c.suggested.is_empty();
+        if ui.add(Button::new("Reset to suggested").outline().enabled(can)).on_hover_text("Replaces the table with fresh suggestions; your edits are discarded").clicked() {
+            // unknown conditions stay: the Data tab's conditions name them
+            let cond: Vec<_> = c.params.iter().filter(|p| p.source == "condition").cloned().collect();
+            c.params = c.suggested.iter().cloned().chain(cond).collect();
+        }
+        let r = c.result.as_ref();
+        if ui.add(Button::new("Apply to model…").accent(Accent::Blue).enabled(r.is_some()).disabled_reason(r.is_none().then_some("No fit yet")))
+            .on_hover_text("Writes the fitted values into the model. Shows the change as a diff; nothing changes until you apply it").clicked() {
+            let r = r.unwrap();
+            let status = s(&r["status"]);
+            let t = if status == "converged" { "Fitted parameters".to_string() } else { format!("Fitted parameters (warning: the fit ended {status})") };
+            ctx.propose_model(t, s(&r["antimony"]));
+        }
+    });
+}
+
+/// A text field with an accessible name (the grid has no label above its fields).
+fn field(ui: &mut egui::Ui, text: &mut String, name: &str, salt: impl std::hash::Hash + std::fmt::Debug, hint: &str) -> egui::Response {
+    named(ui.add_sized([54.0, 22.0], TextInput::new(text).hint(hint).compact(true).desired_width(54.0).id_salt(salt)), Role::TextInput, name)
 }
 
 fn table(c: &mut Calibrate, ui: &mut egui::Ui) {
@@ -28,29 +79,43 @@ fn table(c: &mut Calibrate, ui: &mut egui::Ui) {
         ui.label(muted(ui, if c.suggest.is_some() { "Reading the model's parameters…" } else { "This model has no global parameter set by a plain value." }));
         return;
     }
-    egui::Grid::new("cal_pgrid").num_columns(7).spacing([10.0, 6.0]).striped(true).show(ui, |ui| {
-        for h in ["Fit", "Parameter", "Start value", "Lower", "Upper", "Scale", "Bounds"] { ui.label(muted(ui, h).small()); }
+    let fitted = c.result.as_ref().map(|r| r["parameters"].clone()).unwrap_or_default();
+    let mut note = None;
+    egui::Grid::new("cal_pgrid").num_columns(8).spacing([8.0, 4.0]).striped(true).show(ui, |ui| {
+        for h in ["Fit", "Parameter", "Initial", "Lower", "Upper", "Scale", "Fitted", "±"] { ui.label(muted(ui, h).small()); }
         ui.end_row();
         for (i, p) in c.params.iter_mut().enumerate() {
             ui.add(Checkbox::new(&mut p.fit, format!("fit {}", p.id)).hide_label());
-            ui.label(RichText::new(&p.id).monospace());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&p.id).monospace());
+                if p.source == "condition" {
+                    ui.add(Badge::new("condition", BadgeTone::Info)).on_hover_text("An unknown condition of one dataset (Data tab, Conditions), fitted like a parameter");
+                } else if p.source == "heuristic" {
+                    ui.add(Badge::new("heuristic", BadgeTone::Warning)).on_hover_text("Bounds suggested from the model value (value/100 to value*100), not from data. Check they are plausible.");
+                }
+            });
             let before = (p.lower.clone(), p.upper.clone());
-            let sz = [62.0, 30.0];
-            ui.add_sized(sz, TextInput::new(&mut p.value).desired_width(62.0).id_salt(("cal_pv", i)));
-            ui.add_enabled_ui(p.fit, |ui| ui.add_sized(sz, TextInput::new(&mut p.lower).desired_width(62.0).id_salt(("cal_pl", i))));
-            ui.add_enabled_ui(p.fit, |ui| ui.add_sized(sz, TextInput::new(&mut p.upper).desired_width(62.0).id_salt(("cal_pu", i))));
-            let mut sc = p.log as usize;
-            ui.add_enabled(p.fit, SegmentedControl::new(&mut sc, ["lin", "log10"]).id_salt(("cal_ps", i)));
-            p.log = sc == 1;
-            if before != (p.lower.clone(), p.upper.clone()) && p.source != "condition" { p.source = "user".into(); }
-            if p.source == "condition" {
-                ui.add(Badge::new("condition", BadgeTone::Info)).on_hover_text("An unknown condition of one dataset (Data tab, Conditions), fitted like a parameter");
-            } else if p.source == "heuristic" {
-                ui.add(Badge::new("heuristic", BadgeTone::Warning)).on_hover_text("Suggested from the model value (value/100 to value*100), not from data. Check it is plausible.");
-            } else { ui.add(Badge::new("user", BadgeTone::Neutral)); }
+            let mut left = field(ui, &mut p.value, &format!("{} start", p.id), ("cal_pv", i), "").lost_focus();
+            // one grid cell each
+            left |= ui.add_enabled_ui(p.fit, |ui| field(ui, &mut p.lower, &format!("{} lower", p.id), ("cal_pl", i), "").lost_focus()).inner;
+            left |= ui.add_enabled_ui(p.fit, |ui| field(ui, &mut p.upper, &format!("{} upper", p.id), ("cal_pu", i), "").lost_focus()).inner;
+            let mut sc = if p.log { "log10" } else { "linear" }.to_string();
+            if ui.add(Select::strings(("cal_ps", i), &mut sc, ["linear", "log10"]).enabled(p.fit).size(ButtonSize::Small).width(84.0)).changed() { (p.log, p.by_hand) = (sc == "log10", true); }
+            // log10 with lower <= 0 reverts (said once), before the bounds pick a scale
+            if p.log && parse_num(&p.lower).is_some_and(|lo| lo <= 0.0) { (p.log, note) = (false, Some(LOG_LOWER.to_string())); }
+            if before != (p.lower.clone(), p.upper.clone()) {
+                if p.source != "condition" { p.source = "user".into(); }
+                p.rescale();
+            }
+            if left && p.clamp() { note = Some(format!("initial value of {} moved into its bounds", p.id)); }
+            let est = fitted.as_array().into_iter().flatten().find(|q| q["id"] == p.id.as_str());
+            ui.label(RichText::new(est.map_or(String::new(), |q| num(f(&q["estimate"])))).monospace());
+            // three significant digits: enough for an error
+            ui.label(muted(ui, est.and_then(|q| q["se"].as_f64()).map_or(String::new(), |se| format!("{se:.2e}")))).on_hover_text("Standard error, in model units (log10: value · ln 10 · σ, really a multiplicative interval)");
             ui.end_row();
         }
     });
+    if note.is_some() { c.note = note; }
     // a row's own problem goes under the table, so no column of messages runs off the pane
     for p in &c.params {
         if let Some(m) = p.issue() { ui.label(RichText::new(format!("{}: {m}", p.id)).color(Theme::current(ui.ctx()).palette.red)); }
@@ -58,61 +123,87 @@ fn table(c: &mut Calibrate, ui: &mut egui::Ui) {
 }
 
 fn validation_line(c: &Calibrate, ui: &mut egui::Ui) {
-    if c.exps.is_empty() { ui.label(muted(ui, "Import data on the Data tab to check the problem.")); return; }
-    let Some(v) = &c.validated.1 else { ui.horizontal(|ui| { ui.spinner(); ui.label(muted(ui, "Checking the problem…")); }); return };
+    if c.exps.is_empty() { ui.add(egui::Label::new(muted(ui, "Import data on the Data tab to check the problem.")).truncate()); return; }
+    let Some(v) = &c.validated.1 else { ui.spinner(); ui.label(muted(ui, "Checking the problem…")); return };
     let pal = Theme::current(ui.ctx()).palette;
-    for e in v["errors"].as_array().into_iter().flatten() { ui.label(RichText::new(s(e)).color(pal.red)); }
+    if v["ok"] == true { ui.label(RichText::new("Problem is valid.").color(pal.green)); }
+    else if let Some(e) = v["errors"][0].as_str() {
+        let all: Vec<String> = v["errors"].as_array().into_iter().flatten().map(s).collect();
+        ui.add(egui::Label::new(RichText::new(e).color(pal.red)).truncate()).on_hover_text(all.join("\n"));
+    }
     // warnings do not block Run: one line, the list on hover
     let warn: Vec<String> = v["warnings"].as_array().into_iter().flatten().map(s).collect();
-    ui.horizontal(|ui| {
-        if v["ok"] == true { ui.label(RichText::new("Problem is valid.").color(pal.green)); }
-        if !warn.is_empty() {
-            ui.label(RichText::new(format!("{} warning{}", warn.len(), if warn.len() == 1 { "" } else { "s" })).color(pal.amber)).on_hover_text(warn.join("\n"));
-        }
-    });
+    if !warn.is_empty() {
+        ui.label(RichText::new(format!("{} warning{}", warn.len(), if warn.len() == 1 { "" } else { "s" })).color(pal.amber)).on_hover_text(warn.join("\n"));
+    }
 }
 
+/// Optimizer [select] Max iter Tol / Polish, population, seed (global) / [Run] [Cancel] progress [More methods].
 fn run(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
     let running = c.fit.is_some();
-    ui.add_enabled_ui(!running, |ui| ui.horizontal(|ui| {
-        ui.label("Optimizer");
-        ui.add(Select::new("cal_method", &mut c.method).options(METHODS.map(|(v, l)| (v.to_string(), l))).width(320.0));
-    }));
-    ui.horizontal(|ui| {
-        if running {
-            if crate::jobs::stop_clicked(&ui.add(Button::new("Stop").accent(Accent::Red)).on_hover_text("Keeps the best parameters found so far")) { if let Some(j) = &c.fit { j.cancel(); } }
-            let el = c.fit.as_ref().map_or(0.0, |j| j.elapsed().as_secs_f64());
-            let l = c.last.as_ref();
-            ui.spinner();
-            ui.label(format!("{el:.1} s  ·  {} evaluations  ·  best cost {}{}", l.map_or(0.0, |l| f(&l["evals"])) as u64,
-                l.map_or("…".into(), |l| num(f(&l["best"]))), l.and_then(|l| l["start"].as_u64()).map_or(String::new(), |s| format!("  ·  start {}", s + 1))));
-        } else {
-            let fitn = c.params.iter().filter(|p| p.fit).count();
-            let why = if c.exps.is_empty() { Some("Import data on the Data tab first".to_string()) }
-                else if fitn == 0 { Some("Tick at least one parameter to fit".into()) }
-                else if let Some(e) = c.cell_error() { Some(e) }
-                else { match &c.validated.1 { None => Some("Checking the problem…".into()),
-                    Some(v) if v["ok"] != true => Some(format!("Fix the problem first: {}", v["errors"][0].as_str().unwrap_or(""))), _ => None } };
-            if ui.add(Button::new("Run").accent(Accent::Green).enabled(why.is_none()).disabled_reason(why)).clicked() {
-                let p = c.problem();
-                c.fit = Some(ctx.spawn("calib.fit", json!({"problem": p})));
-                (c.trace, c.last, c.error, c.ran, c.fit_src) = (vec![], None, None, Some(p), [c.model, c.model]);
-            }
-            // beside Run: what still blocks it, or that nothing does
-            ui.vertical(|ui| validation_line(c, ui));
+    ui.add_space(4.0);
+    ui.add_enabled_ui(!running, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("Optimizer");
+            // a More method, once picked, shows here too
+            let opts = METHODS.iter().chain(MORE.iter().filter(|m| m.0 == c.method)).map(|(v, l)| (v.to_string(), *l)).collect::<Vec<_>>();
+            named(ui.add(Select::new("cal_method", &mut c.method).options(opts).width(180.0)), Role::ComboBox, "Optimizer");
+            ui.label("Max iter").on_hover_text("Iteration limit (global methods: generations); empty is the method's default");
+            field(ui, &mut c.maxiter, "Max iterations", "cal_maxit", "auto");
+            ui.label("Tol").on_hover_text("Tolerance: the local methods stop when the cost and the step change by less than this (relative)");
+            field(ui, &mut c.tol, "Tolerance", "cal_tol", "1e-8");
+        });
+        if global(&c.method) || c.method == "multistart" {
+            ui.horizontal(|ui| {
+                if global(&c.method) {
+                    ui.add(Checkbox::new(&mut c.polish, "Polish with Levenberg-Marquardt")).on_hover_text("Refines the global search's best member with Levenberg-Marquardt");
+                    ui.label("Population");
+                    field(ui, &mut c.population, "Population size", "cal_pop", "auto");
+                } else {
+                    ui.label("Starts");
+                    field(ui, &mut c.starts, "Starts", "cal_starts", "20");
+                    ui.add(Select::strings("cal_sampler", &mut c.sampler, ["lhs", "sobol", "random"]).width(80.0));
+                }
+                ui.label("Seed");
+                field(ui, &mut c.seed, "Seed", "cal_seed", "0");
+            });
         }
     });
-    if let Some(e) = &c.error { Callout::new(CalloutTone::Danger).title("The fit did not run").body(e.clone()).tinted().show(ui, |_| {}); }
-    ui.add_enabled_ui(!running, |ui| {
-        CollapsingSection::new("cal_adv", "Advanced").show(ui, |ui| {
-            ui.add(Checkbox::new(&mut c.estimate, "Estimate noise per observable"))
-                .on_hover_text("Fits one noise SD per observable instead of the Data tab's weighting: a true likelihood, so AIC and BIC compare likelihoods.");
-            ui.horizontal(|ui| {
-                ui.add(TextInput::new(&mut c.starts).label("Starts").desired_width(60.0).id_salt("cal_starts"));
-                ui.add(Select::strings("cal_sampler", &mut c.sampler, ["lhs", "sobol", "random"]).label("Sampler").width(90.0));
-                ui.add(TextInput::new(&mut c.seed).label("Seed").desired_width(60.0).id_salt("cal_seed"));
-                ui.add(TextInput::new(&mut c.maxiter).label("Max iterations").hint("solver default").desired_width(90.0).id_salt("cal_maxit"));
+    ui.horizontal(|ui| {
+        let fitn = c.params.iter().filter(|p| p.fit).count();
+        let why = if running { None }
+            else if c.exps.is_empty() { Some("Import data on the Data tab first".to_string()) }
+            else if fitn == 0 { Some("Tick at least one parameter to fit".into()) }
+            else if let Some(e) = c.cell_error() { Some(e) }
+            else { match &c.validated.1 { None => Some("Checking the problem…".into()),
+                Some(v) if v["ok"] != true => Some(format!("Fix the problem first: {}", v["errors"][0].as_str().unwrap_or(""))), _ => None } };
+        let can = !running && why.is_none();
+        if named(ui.add(Button::new("Run").accent(Accent::Green).enabled(can).disabled_reason(why)), Role::Button, "Run fit").clicked() {
+            let p = c.problem();
+            c.fit = Some(ctx.spawn("calib.fit", json!({"problem": p})));
+            (c.trace, c.last, c.error, c.note, c.ran, c.fit_src) = (vec![], None, None, None, Some(p), [c.model, c.model]);
+        }
+        let stop = named(ui.add(Button::new("Cancel").outline().enabled(running)), Role::Button, "Cancel fit")
+            .on_hover_text("Stops the fit and keeps the best parameters found so far");
+        if crate::jobs::stop_clicked(&stop) { if let Some(j) = &c.fit { j.cancel(); } }
+        // More methods at the right first, so the status line truncates before it
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_enabled_ui(!running, |ui| ui.menu_button("More methods", |ui| {
+                for (v, l) in MORE { if ui.selectable_label(c.method == v, l).clicked() { c.method = v.into(); ui.close(); } }
+                ui.separator();
+                ui.add(Checkbox::new(&mut c.estimate, "Estimate noise per observable"))
+                    .on_hover_text("Fits one noise SD per observable instead of the Data tab's weighting: a true likelihood, so AIC and BIC compare likelihoods.");
+            }));
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                if running {
+                    ui.spinner();
+                    let l = c.last.as_ref();
+                    ui.label(RichText::new(format!("iter {}  chi2 {}", l.map_or(0, |l| f(&l["iter"]) as u64), l.map_or("…".into(), |l| num(f(&l["best"]))))).monospace());
+                } else { validation_line(c, ui); }
             });
         });
     });
+    if let Some(n) = &c.note { ui.label(RichText::new(n).color(Theme::current(ui.ctx()).palette.amber)); }
+    if let Some(e) = &c.error { Callout::new(CalloutTone::Danger).title("The fit did not run").body(e.clone()).tinted().show(ui, |_| {}); }
+    ui.add_space(4.0);
 }
