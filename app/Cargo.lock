@@ -3127,6 +3127,7 @@ dependencies = [
  "latex-rust",
  "pd-app",
  "pd-core",
+ "pd-export",
  "rfd",
  "rustls-rustcrypto",
  "serde",

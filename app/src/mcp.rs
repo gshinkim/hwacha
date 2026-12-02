@@ -18,6 +18,9 @@ const MAX_RESULT: usize = 4_000_000;
 const MAX_ROWS: usize = 2000;
 /// tools that replace the session's model: run on the reader thread, in request order
 const LOADS: [&str; 4] = ["load_model", "load_example", "load_biomodel", "open_project"];
+/// hidden with --safe: save_project writes the app's project store (with id it replaces a saved project's model, outside
+/// the proposal flow); calib_import_petab reads any path on disk, past the root
+const UNSAFE: [&str; 2] = ["save_project", "calib_import_petab"];
 
 type Run = Box<dyn Fn(&Server, &Value, &Ctx) -> Result<Value, Error> + Send + Sync>;
 struct Tool { name: String, desc: String, schema: Value, run: Run }
@@ -25,6 +28,8 @@ struct Tool { name: String, desc: String, schema: Value, run: Run }
 struct Server {
     reg: Registry,
     root: PathBuf,
+    /// never overwrite a file (the in-app assistant)
+    safe: bool,
     session: Arc<Mutex<Session>>,
     tools: Vec<Tool>,
     running: Mutex<HashMap<String, Arc<AtomicBool>>>,
@@ -32,11 +37,12 @@ struct Server {
     protocol: Mutex<String>,
 }
 
-pub fn serve(root: PathBuf) {
+pub fn serve(root: PathBuf, safe: bool) {
     let root = root.canonicalize().unwrap_or(root);
     let reg = hwacha::registry::build();
-    let tools = tools(&reg);
-    let s = Arc::new(Server { reg, root, session: Arc::default(), tools, running: Mutex::default(), fits: Mutex::default(),
+    let mut tools = tools(&reg);
+    if safe { tools.retain(|t| !UNSAFE.contains(&t.name.as_str())); }
+    let s = Arc::new(Server { reg, root, safe, session: Arc::default(), tools, running: Mutex::default(), fits: Mutex::default(),
                               protocol: Mutex::new(PROTOCOL.into()) });
     eprintln!("[hwacha mcp] root={} tools={}", s.root.display(), s.tools.len());
     let mut threads = vec![];
@@ -153,12 +159,48 @@ impl Server {
         if real.starts_with(&self.root) { Ok(real) } else { Err(out()) }
     }
 
-    fn write(&self, p: &str, body: impl AsRef<[u8]>) -> Result<String, Error> {
+    fn write(&self, p: &str, body: impl AsRef<[u8]>) -> Result<String, Error> { self.put(p, body, self.safe) }
+
+    /// Write under the root; `fresh`: only a new file, never over an existing one.
+    fn put(&self, p: &str, body: impl AsRef<[u8]>, fresh: bool) -> Result<String, Error> {
         let q = self.path(p)?;
-        let io = |e: std::io::Error| Error::new("OSError", e.to_string());
+        let io = |e: std::io::Error| Error::new("OSError", format!("{}: {e}", q.display()));
         if let Some(d) = q.parent() { std::fs::create_dir_all(d).map_err(io)?; }
-        std::fs::write(&q, body).map_err(io)?;
+        let mut o = std::fs::OpenOptions::new();
+        if fresh { o.create_new(true) } else { o.create(true).truncate(true) };
+        o.write(true).open(&q).and_then(|mut f| f.write_all(body.as_ref())).map_err(io)?;
         Ok(q.display().to_string())
+    }
+
+    /// A PNG figure in a new file: the pathway diagram, or a line plot of given series or of a time course.
+    fn png(&self, a: &Value, ctx: &Ctx) -> Result<Value, Error> {
+        let path = a["path"].as_str().filter(|p| p.to_lowercase().ends_with(".png")).ok_or_else(|| Error::value("path must end in .png."))?;
+        let bytes = if a["kind"] == "pathway" {
+            let mut m = pd_core::antimony::import(&self.source()?, &pd_core::antimony::ImportOptions { seed: 1 })
+                .map_err(|d| Error::value(d.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")))?;
+            if !m.had_layout { pd_core::layout::LayoutRun::new(&m.model, Default::default(), 1).finish(&mut m.model); } // as the designer does on open
+            pd_export::model_to_png(&m.model, pd_export::DEFAULT_DPI, pd_export::Shown::ALL)
+        } else {
+            let (x, series, xl) = match a["series"].as_object() {
+                Some(m) => {
+                    let nums = |v: &Value| v.as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect::<Vec<_>>());
+                    let x = nums(&a["x"]).ok_or_else(|| Error::value("series needs x, an array of numbers."))?;
+                    let s: Vec<(String, Vec<f64>)> = m.iter().map(|(k, v)| (k.clone(), nums(v).unwrap_or_default())).collect();
+                    (x, s, a["xLabel"].as_str().unwrap_or("x").to_string())
+                }
+                None => {
+                    let tc = self.simulate(a, ctx)?;
+                    let (cols, rows) = (tc["columnNames"].as_array().cloned().unwrap_or_default(), tc["rows"].as_array().cloned().unwrap_or_default());
+                    let col = |i: usize| rows.iter().map(|r| r[i].as_f64().unwrap_or(f64::NAN)).collect::<Vec<_>>();
+                    let name = |i: usize| cols[i].as_str().unwrap_or_default().to_string();
+                    if cols.is_empty() { return Err(Error::runtime("The time course returned no columns.")); }
+                    (col(0), (1..cols.len()).map(|i| (name(i), col(i))).collect(), a["xLabel"].as_str().map_or_else(|| name(0), String::from))
+                }
+            };
+            let svg = plot_svg(a["title"].as_str().unwrap_or(""), &xl, a["yLabel"].as_str().unwrap_or(""), &x, &series);
+            pd_export::svg_to_pixmap(&svg).and_then(|p| p.encode_png().map_err(|e| pd_export::ExportError(e.to_string())))
+        }.map_err(|e| Error::runtime(e.to_string()))?;
+        Ok(json!({"written": self.put(path, bytes, true)?}))
     }
 
     /// Load Antimony, or SBML (`sbml` or text starting with `<`) converted as File > Import does.
@@ -315,6 +357,47 @@ fn update_parameters(src: &str, params: &[(String, f64)]) -> (String, Vec<String
         if !hit { appended.push(id.clone()); text = format!("{}\n{id} = {v}\n", text.trim_end_matches('\n')); }
     }
     (text, appended)
+}
+
+/// A line chart as SVG, text as glyph outlines (resvg here draws no fonts).
+fn plot_svg(title: &str, xl: &str, yl: &str, x: &[f64], series: &[(String, Vec<f64>)]) -> String {
+    const COLORS: [&str; 10] = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf"];
+    let (w, h, l, r, t, b) = (960.0, 600.0, 90.0, 190.0, 50.0, 70.0);
+    let range = |v: &mut dyn Iterator<Item = f64>| {
+        let (lo, hi) = v.filter(|x| x.is_finite()).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(x), b.max(x)));
+        if !lo.is_finite() { (0.0, 1.0) } else if hi - lo < 1e-12 * hi.abs().max(1.0) { (lo - 0.5, hi + 0.5) } else { (lo, hi) }
+    };
+    let (x0, x1) = range(&mut x.iter().copied());
+    let (y0, y1) = range(&mut series.iter().flat_map(|(_, v)| v.iter().copied()));
+    let (y0, y1) = (y0 - 0.04 * (y1 - y0), y1 + 0.04 * (y1 - y0));
+    let px = |v: f64| l + (v - x0) / (x1 - x0) * (w - l - r);
+    let py = |v: f64| h - b - (v - y0) / (y1 - y0) * (h - t - b);
+    let num = |v: f64| { let s = format!("{v:.4}"); s.trim_end_matches('0').trim_end_matches('.').to_string() };
+    let text = |s: &str, size: f64, x: f64, y: f64, anchor: f64| -> String {
+        format!(r##"<path fill="#222" d="{}"/>"##, pd_core::text::text_path(s, size, x - anchor * pd_core::text::text_width(s, size), y))
+    };
+    let mut o = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}"><rect width="{w}" height="{h}" fill="#fff"/>"##);
+    o += &format!(r##"<rect x="{l}" y="{t}" width="{}" height="{}" fill="none" stroke="#444"/>"##, w - l - r, h - t - b);
+    for i in 0..=5 {
+        let f = i as f64 / 5.0;
+        let (xv, yv) = (x0 + f * (x1 - x0), y0 + f * (y1 - y0));
+        o += &format!(r##"<path stroke="#ddd" d="M{0} {t}V{1}M{l} {2}H{3}"/>"##, px(xv), h - b, py(yv), w - r);
+        o += &text(&num(xv), 13.0, px(xv), h - b + 20.0, 0.5);
+        o += &text(&num(yv), 13.0, l - 8.0, py(yv) + 4.0, 1.0);
+    }
+    o += &text(title, 18.0, (l + w - r) / 2.0, t - 18.0, 0.5);
+    o += &text(xl, 15.0, (l + w - r) / 2.0, h - 22.0, 0.5);
+    o += &format!(r##"<g transform="rotate(-90 22 {0})">{1}</g>"##, (t + h - b) / 2.0, text(yl, 15.0, 22.0, (t + h - b) / 2.0, 0.5));
+    for (i, (name, ys)) in series.iter().enumerate() {
+        let c = COLORS[i % COLORS.len()];
+        let d: String = x.iter().zip(ys).filter(|(a, b)| a.is_finite() && b.is_finite())
+            .enumerate().map(|(j, (a, b))| format!("{}{:.2} {:.2}", if j == 0 { 'M' } else { 'L' }, px(*a), py(*b))).collect();
+        o += &format!(r##"<path fill="none" stroke="{c}" stroke-width="2" d="{d}"/>"##);
+        let ly = t + 10.0 + 22.0 * i as f64;
+        o += &format!(r##"<path stroke="{c}" stroke-width="3" d="M{0} {ly}h24"/>"##, w - r + 14.0);
+        o += &text(name, 14.0, w - r + 44.0, ly + 5.0, 0.0);
+    }
+    o + "</svg>"
 }
 
 fn example(e: &hwacha::project::Example) -> Value {
@@ -522,6 +605,14 @@ fn tools(reg: &Registry) -> Vec<Tool> {
         add("get_fit_results", "Results of a fit run in this MCP session.",
             obj(json!({"fit_id": {"type": "integer", "description": "Default: latest."}}), &[]), Box::new(|s, a, _| s.fit(&a["fit_id"])));
     }
+    add("export_png", "Draw a figure as PNG into a NEW file under the root (refuses an existing file). kind plot (default): a line \
+        chart of series you give (x: numbers, series: {name: numbers}, xLabel, yLabel, title), or without series a time course of the \
+        loaded model (start, end, points, selections, values as in simulate). kind pathway: the loaded model's reaction network diagram. \
+        Returns written (the absolute path).", obj(json!({"kind": {"enum": ["plot", "pathway"], "default": "plot"}, "path": path_s,
+        "title": {"type": "string"}, "xLabel": {"type": "string"}, "yLabel": {"type": "string"}, "x": {"type": "array", "items": {"type": "number"}},
+        "series": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "number"}}},
+        "start": {"type": "number"}, "end": {"type": "number"}, "points": {"type": "integer"}, "selections": sel.clone(), "values": values_s.clone()}), &["path"]),
+        Box::new(|s, a, c| s.png(a, c)));
     add("propose_parameter_update", "Propose new Antimony with updated parameter values; returns the text and a diff. Never changes the \
         loaded model; writes a file under the root only with write:true.", obj(json!({
         "parameters": {"type": "object", "additionalProperties": {"type": "number"}},

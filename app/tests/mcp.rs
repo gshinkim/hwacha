@@ -39,11 +39,13 @@ impl Mcp {
 }
 
 /// The real binary as a server rooted at a fresh temp dir; its app project store lives under it too.
-fn start(tag: &str) -> (Mcp, std::path::PathBuf) {
+fn start(tag: &str) -> (Mcp, std::path::PathBuf) { start_with(tag, &[]) }
+
+fn start_with(tag: &str, extra: &[&str]) -> (Mcp, std::path::PathBuf) {
     let root = std::env::temp_dir().join(format!("hwacha-mcp-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hwacha")).args(["mcp", "--root"]).arg(&root).env("HWACHA_DATA", root.join("data"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hwacha")).args(["mcp", "--root"]).arg(&root).args(extra).env("HWACHA_DATA", root.join("data"))
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
     let (stdin, stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
     let (tx, lines) = channel();
@@ -234,6 +236,41 @@ fn mcp_covers_the_app() {
     // writes stay under the root
     let (err, msg) = m.tool(21, "export_file", json!({"kind": "sbml", "path": "../x.xml"}));
     assert!(err && msg.as_str().unwrap().contains("outside"), "{msg}");
+
+    drop(m.stdin);
+    assert!(m.child.wait().unwrap().success());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// --safe (the in-app assistant): the tool list is exactly what the assistant auto-allows; files are only ever new.
+#[cfg(feature = "assistant")]
+#[test]
+fn mcp_safe_mode_and_png() {
+    let (mut m, root) = start_with("safe", &["--safe"]);
+    let names: Vec<String> = m.rpc(1, "tools/list", json!({}))["result"]["tools"].as_array().unwrap().iter()
+        .map(|t| t["name"].as_str().unwrap().to_string()).collect();
+    let mut want: Vec<String> = hwacha_ai::HWACHA_TOOLS.iter().map(|s| s.to_string()).collect();
+    let mut got = names.clone();
+    (want.sort(), got.sort());
+    assert_eq!(got, want, "classify every new MCP tool in hwacha_ai::HWACHA_TOOLS (safe) or mcp::UNSAFE");
+
+    m.ok(2, "load_model", json!({"antimony": ANT}));
+    let png = |v: &Value| std::fs::read(v["written"].as_str().unwrap()).unwrap();
+    let is_png = |b: &[u8]| b.starts_with(b"\x89PNG\r\n\x1a\n") && b.len() > 1000;
+    let w = m.ok(3, "export_png", json!({"path": "figures/tc.png", "title": "S1", "end": 20}));
+    assert!(w["written"].as_str().unwrap().starts_with(root.canonicalize().unwrap().to_str().unwrap()) && is_png(&png(&w)), "{w}");
+    assert!(is_png(&png(&m.ok(4, "export_png", json!({"kind": "pathway", "path": "figures/net.png"})))));
+    assert!(is_png(&png(&m.ok(5, "export_png", json!({"path": "figures/scan.png", "x": [1, 2, 3], "series": {"J": [1, 4, 9]}})))));
+    // never over an existing file, never outside the root, only .png
+    let (err, msg) = m.tool(6, "export_png", json!({"path": "figures/tc.png"}));
+    assert!(err && msg.as_str().unwrap().contains("exists"), "{msg}");
+    std::fs::write(root.join("model.ant"), ANT).unwrap();
+    let (err, _) = m.tool(7, "export_file", json!({"kind": "antimony", "path": "model.ant"}));
+    assert!(err && std::fs::read_to_string(root.join("model.ant")).unwrap() == ANT);
+    let (err, msg) = m.tool(8, "export_png", json!({"path": "../out.png"}));
+    assert!(err && msg.as_str().unwrap().contains("outside"), "{msg}");
+    assert!(m.tool(9, "export_png", json!({"path": "x.txt"})).0);
+    assert_eq!(m.rpc(10, "tools/call", json!({"name": "save_project", "arguments": {}}))["error"]["code"], -32602, "hidden in safe mode");
 
     drop(m.stdin);
     assert!(m.child.wait().unwrap().success());
