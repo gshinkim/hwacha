@@ -278,6 +278,7 @@ impl Bifurcation {
                 if ui.add(Button::new("Export CSV").outline()).on_hover_text("Branch points: parameter, every species, stability").clicked() {
                     self.save(ctx, "CSV", "csv", "bifurcation.csv", self.csv());
                 }
+                super::reset_view_button(ui);
                 if ui.add(Button::new("Export JSON").outline()).on_hover_text("The full run in bifurcata/1 format").clicked() {
                     let body = hwacha_engine::serde_json::to_string_pretty(self.raw.as_ref().unwrap()).unwrap_or_default();
                     self.save(ctx, "bifurcata/1 JSON", "json", "bifurcation.json", body);
@@ -325,7 +326,7 @@ impl Bifurcation {
         let branches = &self.branches;
         let special = &self.special;
         let sy = |s: &Value| s["u"][yi].as_f64().unwrap_or(f64::NAN);
-        let fit = std::mem::take(&mut self.fit);
+        let fit = std::mem::take(&mut self.fit) | super::refit(ui.ctx(), "bif_plot");
         let resp = Plot::new("bif_plot").id(egui::Id::unique("bif_plot"))
             .legend(Legend::default().position(Corner::LeftTop))
             .x_axis_label(&self.ran.0).y_axis_label(&self.y)

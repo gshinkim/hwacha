@@ -151,11 +151,32 @@ pub fn plot(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &
 }
 
 /// [`plot`] with the y axis held at `y_range` (no vertical pan or zoom); `None` autoscales it again.
+/// Every "Reset view" button bumps one counter: each plot refits once when it sees a new value.
+pub fn reset_all_views(ctx: &egui::Context) { ctx.data_mut(|d| *d.get_temp_mut_or(egui::Id::unique("plot_reset_gen"), 0u64) += 1); }
+
+/// True once per Reset view press for the plot `id` (call before or inside its `show`).
+pub fn refit(ctx: &egui::Context, id: &str) -> bool {
+    ctx.data_mut(|d| {
+        let g = d.get_temp::<u64>(egui::Id::unique("plot_reset_gen")).unwrap_or(0);
+        g != std::mem::replace(d.get_temp_mut_or(egui::Id::unique((id, "reset_seen")), g), g)
+    })
+}
+
+/// The "Reset view" button: fits every plot to its data again (as double-clicking one plot does).
+pub fn reset_view_button(ui: &mut egui::Ui) {
+    if ui.add(elegance::Button::icon_text(elegance::glyphs::REFRESH, "Reset view").outline()).on_hover_text("Fit every plot to its data again (or double-click a plot)").clicked() { reset_all_views(ui.ctx()); }
+}
+
 pub fn plot_y(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series], y_range: Option<[f64; 2]>) -> egui_plot::PlotResponse<()> {
     let dark = ui.visuals().dark_mode;
     let key = egui::Id::unique((id, "y_fixed"));
     let was_fixed = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or(key, false), y_range.is_some()));
     let free = y_range.is_none();
+    // a pan or zoom turns egui_plot's autoscale off for good: new data (a run, a slider move) or Reset view fits again
+    let data = { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new();
+        for s in series { s.name.hash(&mut h); for q in &s.points { q[0].to_bits().hash(&mut h); q[1].to_bits().hash(&mut h); } } h.finish() };
+    let new_data = ui.data_mut(|d| data != std::mem::replace(d.get_temp_mut_or(egui::Id::unique((id, "data")), data), data));
+    let fit = refit(ui.ctx(), id) | new_data | (free && was_fixed);
     egui_plot::Plot::new(id)
         .allow_drag([true, free]).allow_zoom([true, free])
         .legend(egui_plot::Legend::default().position(egui_plot::Corner::RightTop).text_style(egui::TextStyle::Small))
@@ -167,11 +188,8 @@ pub fn plot_y(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series:
             _ => None,
         })
         .show(ui, |p| {
-            match y_range {
-                Some([lo, hi]) => p.set_plot_bounds_y(lo..=hi),
-                None if was_fixed => p.set_auto_bounds(true),
-                None => {}
-            }
+            if fit { p.set_auto_bounds([true, free]); }
+            if let Some([lo, hi]) = y_range { p.set_plot_bounds_y(lo..=hi); }
             for (i, s) in series.iter().enumerate() {
                 let c = color_of(s, i, dark);
                 let pts: egui_plot::PlotPoints = s.points.clone().into();

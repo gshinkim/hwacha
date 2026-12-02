@@ -524,7 +524,7 @@ impl Calibrate {
     fn trace(&self, ui: &mut egui::Ui) {
         let c = series_color(0, ui.visuals().dark_mode);
         Plot::new("cal_trace").x_axis_label("evaluations").y_axis_label("best cost").height(ui.available_height().clamp(160.0, 320.0))
-            .show(ui, |p| p.line(Line::new("best cost", self.trace.clone()).color(c).width(1.5)));
+            .show(ui, |p| { if super::refit(p.ctx(), "cal_trace") { p.set_auto_bounds(true); } p.line(Line::new("best cost", self.trace.clone()).color(c).width(1.5)) });
     }
 
     /// Apply and export, for the result in the output pane (the Results step in the control panel).
@@ -623,9 +623,10 @@ impl Calibrate {
         let h = (ui.available_height() - 8.0).clamp(180.0, 900.0);
         let w = ui.available_width();
         let fitplot = |ui: &mut egui::Ui| {
-            ui.label(RichText::new("Fitted trajectories vs data").strong());
+            ui.horizontal(|ui| { ui.label(RichText::new("Fitted trajectories vs data").strong()); super::reset_view_button(ui); });
             if let Some(err) = tr["error"].as_str() { ui.label(RichText::new(err).color(Theme::current(ui.ctx()).palette.red)); }
             Plot::new("cal_fit").legend(Legend::default()).x_axis_label("time").y_axis_label("value").show(ui, |p| {
+                if super::refit(p.ctx(), "cal_fit") { p.set_auto_bounds(true); }
                 for (i, o) in obs.iter().enumerate() {
                     let c = series_color(i, dark);
                     let name = s(&exp["observables"][o]["expr"]);
@@ -637,6 +638,7 @@ impl Calibrate {
         let resplot = |ui: &mut egui::Ui| {
             ui.label(RichText::new("Residuals (model − data)").strong());
             Plot::new("cal_res").legend(Legend::default()).x_axis_label("time").y_axis_label("residual").show(ui, |p| {
+                if super::refit(p.ctx(), "cal_res") { p.set_auto_bounds(true); }
                 p.hline(HLine::new("zero", 0.0).color(Theme::current(p.ctx()).palette.text_faint));
                 for (i, o) in obs.iter().enumerate() {
                     p.points(Points::new(s(&exp["observables"][o]["expr"]), pts(&exp["time"], &r["residuals"][&e][o])).color(series_color(i, dark)).radius(3.0));

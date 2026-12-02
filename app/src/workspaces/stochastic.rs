@@ -144,6 +144,7 @@ impl Workspace for Stochastic {
             Callout::new(CalloutTone::Danger).title("Stochastic run failed").body(e.clone()).tinted().show(ui, |_| {});
         }
         let series = self.result.as_ref().map_or(vec![], |tc| series(tc, &self.hidden, self.show_sd));
+        if !series.is_empty() { super::reset_view_button(ui); }
         plot(ui, "stochastic_plot", "time", "concentration", &series);
     }
 }

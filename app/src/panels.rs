@@ -451,6 +451,7 @@ impl State {
             if ui.add(Button::icon_text(glyphs::FILE_IMAGE, "Export PDF").outline()).on_hover_text("Vector PDF, for publication").clicked() { self.push(Action::ExportPdf); }
             if ui.add(Button::icon_text(glyphs::COPY, "Copy PNG").outline()).on_hover_text("Copy the plot to the clipboard as an image").clicked() { self.push(Action::CopyPng); }
             if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Export CSV").outline()).clicked() { self.push(Action::ExportCsv); }
+            workspaces::reset_view_button(ui);
             let b = ui.add(Button::new("Graph options").outline()).on_hover_text("Y axis limits, line width, colours and measured data");
             if b.clicked() { open = !open; }
             let pal = Theme::current(ui.ctx()).palette;

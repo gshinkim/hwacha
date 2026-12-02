@@ -542,3 +542,35 @@ fn data_overlay_matches_curve_colours() {
     h.run_steps(4);
     h.snapshot_options("graph_data_dark", &SnapshotOptions::new().max_failed_pixels(400));
 }
+
+/// Autoscale: after the user scrolls (zooms) the plot, a new run with bigger values fits the axes again.
+#[test]
+fn new_run_autoscales_after_zoom() {
+    let mut h = harness("autoscale", false);
+    settle(&mut h);
+    h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = 10\nB = 0\n");
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    let view = |h: &Harness<'_, HwachaApp>| h.ctx.data(|d| d.get_temp::<[f64; 2]>(egui::Id::unique("results_plot_view"))).unwrap();
+    // a scroll over the plot pans it, which turns egui_plot's autoscale off
+    let before = view(&h);
+    h.hover_at(egui::pos2(1050.0, 450.0));
+    h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, 120.0), modifiers: egui::Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown });
+    h.run_steps(10);
+    assert_ne!(view(&h), before, "the scroll moved the view");
+    h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = 100\nB = 0\n");
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    assert!(view(&h)[1] > 90.0, "a new run fits the new data: {:?}", view(&h));
+    // Reset view fits again after a pan
+    h.hover_at(egui::pos2(1050.0, 450.0));
+    h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, 120.0), modifiers: egui::Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown });
+    h.run_steps(10);
+    let fitted = [view(&h)[0], view(&h)[1]];
+    h.get_by_label("Reset view").click();
+    h.run_steps(4);
+    assert_ne!(view(&h), fitted, "Reset view moved the view back");
+    assert!(view(&h)[1] > 90.0 && view(&h)[0] < 0.0, "Reset view fits the data: {:?}", view(&h));
+}
