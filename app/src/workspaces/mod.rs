@@ -232,23 +232,45 @@ pub fn on_plot_bg<R>(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui) -> R) -> R
     }).inner
 }
 
-/// The plot grid: its opacity (1 = egui_plot's own look), its vertical (x) and horizontal (y) lines, and the minor lines.
+/// The plot grid: its opacity (Grid strength, 1 = full), its vertical (x) and horizontal (y) lines, and the minor lines.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Grid { pub strength: f32, pub x: bool, pub y: bool, pub minor: bool }
 impl Default for Grid { fn default() -> Self { Grid { strength: 1.0, x: true, y: true, minor: true } } }
 
-/// egui_plot's own grid (powers of 10). Without `minor`, only the lines at numbered ticks: a mark closer than
-/// `label_px` (egui_plot's label spacing for the axis) to the next of its size gets step 0, so neither the grid nor
-/// the axis draws it. The axis numbers come from the same marks and only ever label the wider ones, so they stay.
-fn grid_spacer(minor: bool, label_px: f64) -> impl Fn(egui_plot::GridInput) -> Vec<egui_plot::GridMark> {
-    let base = egui_plot::log_grid_spacer(10);
+/// An axis's grid marks: major lines at the numbered ticks (the smallest power of 10 more than `label_px` apart,
+/// `label_px` being egui_plot's label spacing for the axis, so the same numbers as egui_plot's own grid), and with
+/// `minor`, 5 lines between two ticks (2 when 5 would be closer than 8 px), the same on x and y.
+/// egui_plot fades a line, and hides its number, by its `step_size` in pixels, which would make y's minor lines
+/// (squeezed between numbers 20 px apart) all but invisible. So step sizes here are what the drawing should be,
+/// not the true spacing: every major line at least `MAJOR_PX` (as strong as Plot::grid_spacing lets it be,
+/// numbered), every minor line `MINOR_PX` (faint, below both label spacings, never numbered). The tick
+/// numbers' decimals come from the true major step, kept in `major` for [`tick_text`].
+fn grid_spacer(minor: bool, label_px: f64, major: std::sync::Arc<std::sync::atomic::AtomicU64>) -> impl Fn(egui_plot::GridInput) -> Vec<egui_plot::GridMark> {
+    const MAJOR_PX: f64 = 61.0;
+    const MINOR_PX: f64 = 19.0;
     move |input: egui_plot::GridInput| {
-        // base_step_size is egui_plot's 8 px minimum grid spacing, in plot units
+        // base_step_size is Plot::grid_spacing's minimum (8 px) in plot units
+        if !(input.base_step_size > 0.0) { return vec![]; }
         let px = 8.0 / input.base_step_size;
-        let mut marks = base(input);
-        if !minor { for m in &mut marks { if m.step_size * px <= label_px { m.step_size = 0.0; } } }
-        marks
+        let mut m = 10f64.powf((label_px / px).log10().ceil());
+        if m * px <= label_px { m *= 10.0; }
+        major.store(m.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        let (lo, hi) = input.bounds;
+        let marks = |step: f64, every: i64, px_as: f64| ((lo / step).ceil() as i64..=(hi / step).floor() as i64)
+            .filter(move |i| every == 0 || i % every != 0).map(move |i| egui_plot::GridMark { value: i as f64 * step, step_size: px_as / px });
+        let mut out: Vec<_> = marks(m, 0, MAJOR_PX.max(m * px)).collect();
+        if minor && let Some(k) = [5i64, 2].into_iter().find(|&k| m / k as f64 * px >= 8.0) {
+            out.extend(marks(m / k as f64, k, MINOR_PX));
+        }
+        out
     }
+}
+
+/// A tick number with as many decimals as the axis's true major step (see [`grid_spacer`]).
+fn tick_text(mark: egui_plot::GridMark, major: &std::sync::atomic::AtomicU64) -> String {
+    let step = f64::from_bits(major.load(std::sync::atomic::Ordering::Relaxed));
+    let decimals = if step > 0.0 { (-step.log10().round()).max(0.0) as usize } else { 0 };
+    egui::emath::format_with_decimals_in_range(mark.value, decimals..=decimals)
 }
 
 /// `grid`: which grid lines and how strong; `None` hides it.
@@ -265,14 +287,21 @@ fn plot_y_on(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: 
         for s in series { s.name.hash(&mut h); for q in &s.points { q[0].to_bits().hash(&mut h); q[1].to_bits().hash(&mut h); } } h.finish() };
     let new_data = ui.data_mut(|d| data != std::mem::replace(d.get_temp_mut_or(egui::Id::unique((id, "data")), data), data));
     let fit = refit(ui.ctx(), id) | new_data | (free && was_fixed);
+    let minor = grid.is_none_or(|g| g.minor);
+    let (xm, ym) = (std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)), std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)));
+    let (xf, yf) = (xm.clone(), ym.clone());
     let r = egui_plot::Plot::new(id)
         .allow_drag([true, free]).allow_zoom([true, free])
         // ponytail: egui_plot 0.38 strokes grid lines at a fixed 1 px, so only opacity is adjustable
         .show_grid(grid.map_or([false, false], |g| [g.x, g.y]))
-        .grid_color(ui.visuals().text_color().gamma_multiply(grid.map_or(1.0, |g| g.strength)))
+        // full strength (a major line) is half the text colour, then Grid strength; a minor line ~45% of a major
+        .grid_color(ui.visuals().text_color().gamma_multiply(0.5 * grid.map_or(1.0, |g| g.strength)))
+        .grid_spacing(8.0..=61.0)
         // egui_plot's label spacing: 60 px on x (labels are wide), 20 px on y
-        .x_grid_spacer(grid_spacer(grid.is_none_or(|g| g.minor), 60.0))
-        .y_grid_spacer(grid_spacer(grid.is_none_or(|g| g.minor), 20.0))
+        .x_grid_spacer(grid_spacer(minor, 60.0, xm))
+        .y_grid_spacer(grid_spacer(minor, 20.0, ym))
+        .x_axis_formatter(move |m, _| tick_text(m, &xf))
+        .y_axis_formatter(move |m, _| tick_text(m, &yf))
         .legend(egui_plot::Legend::default().position(egui_plot::Corner::RightTop).text_style(egui::TextStyle::Small))
         .x_axis_label(x_label)
         .y_axis_label(y_label)
