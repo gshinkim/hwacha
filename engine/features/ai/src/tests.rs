@@ -368,4 +368,39 @@ fn codex_cli_fake() {
     assert_eq!((r["text"].as_str().unwrap().trim(), r["session"].as_str().unwrap()), ("codex says hi", "th-1"));
     let a = args(&dir);
     assert_eq!(&a[..5], ["exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only"]);
+    let c: Vec<&str> = a.windows(2).filter(|w| w[0] == "-c").map(|w| w[1].as_str()).collect();
+    let root = dir.canonicalize().unwrap_or(dir.clone());
+    assert!(c.contains(&format!("mcp_servers.hwacha.command={}", json!(env::current_exe().unwrap().display().to_string())).as_str()), "{c:?}");
+    let margs = c.iter().find_map(|x| x.strip_prefix("mcp_servers.hwacha.args=")).unwrap();
+    let margs: Vec<String> = serde_json::from_str(margs).unwrap();
+    assert_eq!((margs[0].as_str(), margs[1].as_str(), margs[3].as_str()), ("mcp", "--root", "--safe"));
+    assert!(Path::new(&margs[2]).canonicalize().unwrap() == root, "{margs:?}");
+    let enabled: Vec<String> = serde_json::from_str(c.iter().find_map(|x| x.strip_prefix("mcp_servers.hwacha.enabled_tools=")).unwrap()).unwrap();
+    assert!(enabled.iter().any(|t| t == "simulate") && enabled.iter().any(|t| t == "export_png") && enabled.iter().any(|t| t == "propose_parameter_update"));
+    assert!(!enabled.iter().any(|t| t == "save_project" || t == "calib_import_petab"));
+    assert!(c.contains(&"mcp_servers.hwacha.default_tools_approval_mode=\"approve\""));
+    assert!(!a.iter().any(|x| x.contains("Bash") || x.contains("danger")));
+}
+
+/// Claude Code gets Hwacha's MCP server and may call its safe tools without asking; never Bash, never the destructive ones.
+#[test]
+fn claude_args_hwacha_tools() {
+    let root = Path::new("/tmp/proj dir");
+    for edits in [false, true] {
+        let a = claude_args("hi", "sys", None, None, edits, root);
+        let after = |k: &str| a[a.iter().position(|x| x == k).unwrap() + 1].clone();
+        let builtin = if edits { "Read,Glob,Grep,Edit,Write" } else { "Read,Glob,Grep" };
+        assert_eq!(after("--tools"), builtin);
+        let allowed: Vec<&str> = after("--allowedTools").leak().split(',').collect();
+        assert_eq!(allowed[..builtin.split(',').count()], builtin.split(',').collect::<Vec<_>>()[..]);
+        for t in ["simulate", "steady_state", "mca", "parameter_scan", "bifurcation_run", "export_png", "propose_parameter_update", "pathway_edit", "load_model"] {
+            assert!(allowed.contains(&format!("mcp__hwacha__{t}").as_str()), "{t}");
+        }
+        assert!(!allowed.iter().any(|t| t.contains("save_project") || t.contains("calib_import_petab") || t.contains("Bash")));
+        let cfg: Value = serde_json::from_str(&after("--mcp-config")).unwrap();
+        let s = &cfg["mcpServers"]["hwacha"];
+        assert_eq!(s["command"], env::current_exe().unwrap().display().to_string());
+        assert_eq!(s["args"], json!(["mcp", "--root", "/tmp/proj dir", "--safe"]));
+        assert!(a.contains(&"--strict-mcp-config".to_string()));
+    }
 }

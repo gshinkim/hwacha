@@ -8,10 +8,12 @@
 - The code is in `app/src/mcp.rs` and the test is in `app/tests/mcp.rs`.
 
 ```sh
-hwacha mcp [--root DIR]
+hwacha mcp [--root DIR] [--safe]
 ```
 
 `DIR` is the project folder that the server may read and write. The default is the current directory, which is where an MCP client starts the server. Logs go to stderr. stdout carries only protocol messages.
+
+`--safe` is how the in-app assistant runs the server: no file is ever overwritten (every write must be a new file), and `save_project` and `calib_import_petab` are not offered.
 
 Where the binary is:
 
@@ -65,6 +67,7 @@ The server lists exactly these 51 tools (the `<area>_<verb>` rows come from `reg
 | `get_model`, `inspect_model` | Current source with its ids and values. `inspect_model` also returns compartments, the stoichiometry matrix, the plottable variables by group (`variables`, the Y Axis list) and the ids sliders and scans can set (`settable`). | Model tab, Y Axis list, sliders |
 | `simulate` | Time course with `start`, `end`, `points`, `selections`, `values` (slider overrides, e.g. `k1` or `init([S1])`) and `reset`. `stochastic: true` runs Gillespie with `replicates` and `seed`; more than one replicate returns mean and mean ± sd columns. `csv` also writes the full result as CSV under the root. More than 2000 rows are downsampled to 2000 evenly spaced rows, and `note` says so. | Time Course, sliders, Export CSV |
 | `export_file` | Write the loaded model under the root: `kind` `antimony`, `sbml` (with the diagram's Layout/Render), `sedml`, `omex` or `python` (script reproducing the time course; `startTime`, `endTime`, `numberOfPoints`, `selections`). Returns `written`. | File > Export / Download |
+| `export_png` | Draw a PNG into a new file under the root (never over an existing one). `kind` `plot` (default): a line chart of given `x` and `series` (`xLabel`, `yLabel`, `title`), or without `series` a time course of the loaded model (`start`, `end`, `points`, `selections`, `values`). `kind` `pathway`: the reaction network diagram, laid out as the designer does. Returns `written`. | Export PNG, Pathway export |
 | `steady_state`, `mca` | Steady state, eigenvalues, Jacobian, and scaled control coefficients and elasticities (the matrices the 3D steady-state view draws). | Steady State, 3D view |
 | `parameter_scan` | Vary one id over `values`, or over `start`/`stop`/`steps` (`log` is optional). Runs in steady-state or time-course mode. It reports progress and can be cancelled; a cancelled scan returns the points done. A scan whose result would pass the 4 MB reply limit stops there and returns the points done with `truncated: true` and a note. | Parameter Scan, 3D view |
 | `import_dataset` | Parse a CSV/TSV/JSON file under the root (or `text`). Adds suggested column mappings. | Calibration: load data |

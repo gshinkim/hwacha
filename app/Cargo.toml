@@ -24,6 +24,9 @@ hwacha-export = { path = "../engine/features/export" }
 hwacha-pathway = { path = "../engine/features/pathway" }
 # PathwayDesigner (sys-bio/PathwayDesigner-rs @ 0732fe1): pd-app vendored with an embedding patch, drawn with our glow
 pd-app = { path = "../vendor/pathway-designer/crates/pd-app", default-features = false, features = ["glow"] }
+# already built through pd-app: the MCP export_png tool draws pathway diagrams and plots with them (no egui)
+pd-core = { git = "https://github.com/sys-bio/PathwayDesigner-rs", rev = "0732fe1cf0cc591d863986979cf0132136cb69b7" }
+pd-export = { git = "https://github.com/sys-bio/PathwayDesigner-rs", rev = "0732fe1cf0cc591d863986979cf0132136cb69b7" }
 hwacha-validation = { path = "../engine/features/validation" }
 hwacha-sbml-import = { path = "../engine/features/sbmlimport" }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
@@ -51,8 +54,6 @@ required-features = ["assistant"]
 
 [dev-dependencies]
 egui_kittest = { version = "0.37", features = ["wgpu", "snapshot"] }
-# already built through pd-app; tests/pathway.rs reopens exported SBML with it
-pd-core = { git = "https://github.com/sys-bio/PathwayDesigner-rs", rev = "0732fe1cf0cc591d863986979cf0132136cb69b7" }
 
 # standalone: not part of another workspace
 [workspace]
