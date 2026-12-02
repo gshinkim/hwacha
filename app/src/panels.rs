@@ -87,17 +87,35 @@ fn data_table(d: &hwacha_engine::serde_json::Value) -> sim::Table {
 
 /// Measured data as markers over the curves: a column named like a curve takes that curve's colour slot and
 /// override (so [`workspaces::color_of`] gives both the same colour); other columns take the next palette slots.
-pub(crate) fn data_series(s: &mut Vec<Series>, d: &hwacha_engine::serde_json::Value) {
-    let t = data_table(d);
+/// A data column and a curve are the same variable: names alike but for case, spaces and `[ ]` ("[glucose]" is "Glucose").
+pub(crate) fn same_name(a: &str, b: &str) -> bool {
+    let k = |s: &str| s.trim().trim_start_matches('[').trim_end_matches(']').trim().to_lowercase();
+    k(a) == k(b)
+}
+
+/// The legend name of a data column's markers: the column, then its file (two files may share a column name).
+pub(crate) fn data_name(column: &str, file: &str) -> String { format!("{column} ({file})") }
+
+/// Markers for every column of every shown data file, after the curves in `s`: a column named like a curve takes
+/// that curve's colour; other columns the next palette colour, shared by columns of that name in other files.
+/// Each file draws with its own marker shape and size.
+pub(crate) fn data_series(s: &mut Vec<Series>, sets: &[crate::project::Dataset]) {
     let (n, mut next) = (s.len(), s.len());
-    for (i, c) in t.columns.iter().enumerate().skip(1) {
-        let pts = t.column(0).zip(t.column(i)).filter(|(a, b)| a.is_finite() && b.is_finite()).map(|(a, b)| [a, b]).collect();
-        let mut m = Series::markers(format!("{c} (data)"), pts);
-        match s[..n].iter().position(|l| l.name == *c) {
-            Some(j) => (m.color, m.rgb) = (Some(s[j].color.unwrap_or(j)), s[j].rgb),
-            None => { m.color = Some(next); next += 1; }
+    let mut unmatched: Vec<(String, usize)> = vec![];
+    for d in sets.iter().filter(|d| d.shown) {
+        let t = data_table(&d.data);
+        for (i, c) in t.columns.iter().enumerate().skip(1) {
+            let pts = t.column(0).zip(t.column(i)).filter(|(a, b)| a.is_finite() && b.is_finite()).map(|(a, b)| [a, b]).collect();
+            let mut m = Series { shape: d.marker, radius: d.size, ..Series::markers(data_name(c, &d.file), pts) };
+            match s[..n].iter().position(|l| same_name(&l.name, c)) {
+                Some(j) => (m.color, m.rgb) = (Some(s[j].color.unwrap_or(j)), s[j].rgb),
+                None => m.color = Some(match unmatched.iter().find(|u| same_name(&u.0, c)) {
+                    Some(u) => u.1,
+                    None => { unmatched.push((c.clone(), next)); next += 1; next - 1 }
+                }),
+            }
+            s.push(m);
         }
-        s.push(m);
     }
 }
 
@@ -207,22 +225,50 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project:
                         p.line_styles.retain(|_, st| *st != Default::default());
                     }
                     _ => {
-                        let table_id = egui::Id::unique("graph_data_table");
-                        let mut show = ui.data(|m| m.get_temp(table_id).unwrap_or(false));
                         ui.horizontal(|ui| {
-                            load = ui.add(Button::new("Load CSV\u{2026}").outline()).on_hover_text("A time column, one column per variable; blank cells are missing").clicked();
-                            if let Some(file) = p.data.as_ref().map(|d| d.0.clone()) {
-                                ui.label(file);
-                                if ui.add(Button::new("Remove").outline()).clicked() { p.data = None; }
-                                ui.add(Checkbox::new(&mut show, "Show table"));
+                            load = ui.add(Button::new("Add data\u{2026}").outline())
+                                .on_hover_text("Add one or more CSV files over the plot. A time column, then one column per variable \
+                                                named like its curve; blank cells are missing").clicked();
+                            if ui.add_enabled(!p.datasets.is_empty(), Button::new("Clear all").outline()).on_hover_text("Remove every data file from the plot").clicked() {
+                                p.datasets.clear();
                             }
                         });
-                        ui.data_mut(|m| m.insert_temp(table_id, show));
-                        if let Some((_, d)) = &p.data && show {
-                            let t = data_table(d);
+                        if p.datasets.is_empty() {
+                            ui.label(RichText::new("No data yet. Columns named like a curve are drawn in its colour.").small().color(Theme::current(ui.ctx()).palette.text_muted));
+                        }
+                        // the curves a column can match, and the data file whose table shows below (by index)
+                        let curves: Vec<&str> = series.iter().filter(|s| !s.markers).map(|s| s.name.as_str()).collect();
+                        let table_id = egui::Id::unique((id, "graph_data_table"));
+                        let mut shown_table: Option<usize> = ui.data(|m| m.get_temp(table_id)).flatten();
+                        let mut remove = None;
+                        egui::Grid::new((id, "datasets")).num_columns(6).spacing([14.0, 4.0]).striped(true).show(ui, |ui| {
+                            for (i, d) in p.datasets.iter_mut().enumerate() {
+                                ui.add(Checkbox::new(&mut d.shown, d.file.as_str())).on_hover_text("Show this file's data on the plot");
+                                ui.add(Select::new(("data_marker", i), &mut d.marker)
+                                    .options(workspaces::MARKERS.iter().enumerate().map(|(k, m)| (k as u8, m.0))).width(96.0));
+                                crate::app::spin(ui, &mut d.size, 1.0..=8.0, 0.5, 1, "");
+                                // which columns found their curve: those take its colour
+                                let cols = data_table(&d.data).columns.into_iter().skip(1).collect::<Vec<_>>();
+                                let (hit, miss): (Vec<_>, Vec<_>) = cols.iter().partition(|c| curves.iter().any(|v| same_name(v, c)));
+                                let mut text = if hit.is_empty() { "no column matches a curve".to_string() } else { format!("matched: {}", hit.iter().map(|c| c.as_str()).collect::<Vec<_>>().join(", ")) };
+                                if !miss.is_empty() { text += &format!("; no curve: {}", miss.iter().map(|c| c.as_str()).collect::<Vec<_>>().join(", ")); }
+                                ui.add(egui::Label::new(RichText::new(text).small().color(Theme::current(ui.ctx()).palette.text_muted)).truncate());
+                                let open_table = shown_table == Some(i);
+                                if ui.add(Button::new(if open_table { "Hide table" } else { "Table" }).outline()).clicked() { shown_table = if open_table { None } else { Some(i) }; }
+                                if ui.add(Button::icon(glyphs::X, format!("Remove {}", d.file)).outline()).clicked() { remove = Some(i); }
+                                ui.end_row();
+                            }
+                        });
+                        if let Some(i) = remove {
+                            p.datasets.remove(i);
+                            shown_table = shown_table.filter(|&t| t != i).map(|t| if t > i { t - 1 } else { t });
+                        }
+                        ui.data_mut(|m| m.insert_temp(table_id, shown_table));
+                        if let Some(d) = shown_table.and_then(|i| p.datasets.get(i)) {
+                            let t = data_table(&d.data);
                             // each header in its plot colour, to match table to plot
                             let tint: Vec<_> = t.columns.iter().map(|c| series.iter().enumerate()
-                                .find(|s| s.1.markers && s.1.name == format!("{c} (data)")).map(|(i, s)| workspaces::color_of(s, i, dark))).collect();
+                                .find(|s| s.1.markers && s.1.name == data_name(c, &d.file)).map(|(i, s)| workspaces::color_of(s, i, dark))).collect();
                             table(ui, "graph_data", &t, &tint, egui::vec2(420.0, 220.0), font, |_| false);
                         }
                     }
@@ -232,10 +278,17 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project:
         ui.data_mut(|d| d.insert_temp(tab_id, tab));
     }
     ui.data_mut(|d| d.insert_temp(open_id, open));
-    if load && let Some(path) = rfd::FileDialog::new().add_filter("Data table", &["csv", "tsv", "txt"]).pick_file() {
+    // every picked file is added over what is there; each new file takes the next marker shape. A file that does not
+    // load is reported (the others still load)
+    let mut failed = vec![];
+    for path in if load { rfd::FileDialog::new().add_filter("Data table", &["csv", "tsv", "txt"]).pick_files().unwrap_or_default() } else { vec![] } {
         let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-        p.data = Some((file, std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| workspaces::validation::parse_data(&t))?));
+        match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| workspaces::validation::parse_data(&t)) {
+            Ok(data) => { let marker = (p.datasets.len() % workspaces::MARKERS.len()) as u8; p.datasets.push(crate::project::Dataset { file, data, marker, ..Default::default() }); }
+            Err(e) => failed.push(format!("{file}: {e}")),
+        }
     }
+    if !failed.is_empty() { return Err(failed.join("\n")); }
     Ok(())
 }
 
@@ -579,7 +632,7 @@ impl State {
             }
             s
         }).collect();
-        if t.columns[x] == "time" && let Some((_, d)) = self.project.as_ref().and_then(|p| p.data.as_ref()) { data_series(&mut s, d); }
+        if t.columns[x] == "time" && let Some(p) = &self.project && !p.datasets.is_empty() { data_series(&mut s, &p.datasets); }
         (t.columns[x].clone(), s)
     }
 
