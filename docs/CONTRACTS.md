@@ -48,7 +48,8 @@ Problem (sent by UI, also the JSON export format):
   `meansq` sqrt(mean y²), `sd` the SD of y (over the observed values; a zero mean or SD gives 1), `uniform` 1, or
   `estimate` one fitted sigma (as `gauss_nll`); then divided by sqrt(`multiplier`, default 1). With `weighting` absent,
   the old top-level `objective` maps: `sse` → uniform (imported sd ignored, as before), `wlsq` → the imported sd (required), `gauss_nll` → estimate.
-  Relative sigmas (not imported, not estimated) are multiplied by sqrt(weighted SSR / (N − k)) before the intervals.
+  Relative sigmas (not imported, not estimated) are multiplied by the noise scale sqrt(weighted SSR / (N − k)) before the
+  intervals, where the SSR and N count the relative measurements only and k is the number of fitted model parameters. The scale is 1 when N ≤ k.
 - `calib.parseData` {text, filename?, format?:"csv"|"tsv"|"json"} → {columns, rows, cells, errors, layout:"wide"|"long", timeColumn, notes[]}
   (`rows` hold numbers or null; a cell `v +/- e` or `v±e` reads as v; `cells` [[string]] are the raw body texts, row-major, aligned
   with `rows`; `errors` [{row, column, message:"not a number: '<text>'"}] list unreadable cells in columns that also hold numbers)
@@ -60,7 +61,7 @@ Problem (sent by UI, also the JSON export format):
     cost, rmse, aic, aicc?, bic, nEvals, nFailures, runtimeSec, conditionNumber, starts:[{cost,status}],
     trajectories:{expId:{time:[...], obsId:[...]}}, residuals:{expId:{obsId:[...]}}, antimony:"<model with estimates>",
     sigma?:{expId:{obsId:σ}} (estimated sigmas), noise?:"how sigma was obtained", derivatives?:"sensitivities",
-    share?:{expId:percent} (each experiment's weighted SSR / total × 100), objective:"sse"|"wlsq"|"gauss_nll" (what the weights
+    noiseScale?:number (the scale above), share?:{expId:percent} (each experiment's weighted SSR / total × 100), objective:"sse"|"wlsq"|"gauss_nll" (what the weights
     amount to: relative weights, only imported sds, or an estimated sigma); cost is the weighted SSR, or the nllh for gauss_nll}`
   (the optional fields come from engine methods; `aicc` comes from every method and is null when n ≤ k+1)
 - `calib.importPetab` {path} → {problem, antimony, notes[]} (PEtab YAML via the engine's PEtab reader; refused with reasons where Hwacha's problem cannot hold it)

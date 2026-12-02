@@ -428,3 +428,21 @@ fn old_sse_ignores_sd() {
     let (ra, rb) = (fit(&a), fit(&b));
     assert!(ra["cost"] == rb["cost"] && rb["objective"] == "sse", "{} {} {}", ra["cost"], rb["cost"], rb["objective"]);
 }
+
+#[test]
+fn mixed_imported_and_relative_scale() {
+    // A: imported sd 0.05 (z ~ 1); B: mean weights (z << 1). The scale comes from B's relative residuals only.
+    let mut ea = noisy("a", 0.05);
+    for s in ["S1", "S2"] { ea["observables"][s]["sd"] = json!(vec![0.05; 21]); }
+    ea["weighting"] = json!("mean");
+    let mut eb = noisy("b", 0.2);
+    eb["weighting"] = json!("mean");
+    let mut p = base();
+    p.as_object_mut().unwrap().remove("objective");
+    p["experiments"] = json!([ea, eb]);
+    let r = fit(&p);
+    let ssr_b = r["share"]["b"].as_f64().unwrap() / 100.0 * r["cost"].as_f64().unwrap();
+    let want = (ssr_b / (42.0 - 2.0)).sqrt();
+    let got = r["noiseScale"].as_f64().unwrap();
+    assert!((got - want).abs() < 1e-9 * want, "{got} {want}");
+}

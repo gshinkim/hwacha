@@ -99,12 +99,15 @@ pub fn map(old: &Old, source: &str) -> Result<Mapped, String> {
     Ok(Mapped { def, p, at, sigma, rel, x0 })
 }
 
-/// The noise scale sqrt(weighted SSR / (N - k)) at `theta` (all free parameters, estimated sigmas included), k the
-/// fitted model parameters; 1 when no sigma is relative. Relative sigmas are multiplied by it before `fisher`.
+/// The noise scale sqrt(weighted SSR / (N - k)) over the relative measurements only, at `theta` (all free
+/// parameters, estimated sigmas included), k the fitted model parameters; 1 when N <= k (no relative measurement
+/// included). Relative sigmas are multiplied by it before `fisher`.
 pub fn noise_scale(prob: &Mapped, theta: &[f64]) -> f64 {
-    if !prob.rel.contains(&true) { return 1.0; }
-    let dof = prob.at.len().saturating_sub(prob.x0.len() - prob.sigma.len()).max(1) as f64;
-    prob.p.residual_table(theta).map_or(f64::NAN, |t| (t.iter().map(|r| r[4] * r[4]).sum::<f64>() / dof).sqrt())
+    let (n, k) = (prob.rel.iter().filter(|r| **r).count(), prob.x0.len() - prob.sigma.len());
+    if n <= k { return 1.0; }
+    prob.p.residual_table(theta).map_or(f64::NAN, |t| {
+        (t.iter().zip(&prob.rel).filter(|(_, r)| **r).map(|(r, _)| r[4] * r[4]).sum::<f64>() / (n - k) as f64).sqrt()
+    })
 }
 
 /// Evaluation counters, progress frames and cancel for the engine's optimizers.
@@ -397,7 +400,7 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
            "aic": ic.map(|c| num(c.0)), "aicc": ic.map(|c| num(c.1)), "bic": ic.map(|c| num(c.2)),
            "nEvals": run.evals.load(Relaxed), "nFailures": nf, "conditionNumber": cond, "starts": starts,
            "trajectories": traj, "residuals": resid, "nPoints": n, "objective": old.objective,
-           "sigma": sig, "noise": noise, "derivatives": "sensitivities", "share": share})
+           "sigma": sig, "noise": noise, "derivatives": "sensitivities", "share": share, "noiseScale": num(scale)})
 }
 
 /// calib.importPetab: a PEtab problem (YAML; v1 or v2, read by the engine's `fit::petab::load`) as Hwacha's
