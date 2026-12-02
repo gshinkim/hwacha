@@ -57,9 +57,15 @@ fn validation_line(c: &Calibrate, ui: &mut egui::Ui) {
     if c.exps.is_empty() { ui.label(muted(ui, "Import data on the Data tab to check the problem.")); return; }
     let Some(v) = &c.validated.1 else { ui.horizontal(|ui| { ui.spinner(); ui.label(muted(ui, "Checking the problem…")); }); return };
     let pal = Theme::current(ui.ctx()).palette;
-    if v["ok"] == true { ui.label(RichText::new("Problem is valid.").color(pal.green)); }
     for e in v["errors"].as_array().into_iter().flatten() { ui.label(RichText::new(s(e)).color(pal.red)); }
-    for w in v["warnings"].as_array().into_iter().flatten() { ui.label(RichText::new(s(w)).color(pal.amber)); }
+    // warnings do not block Run: one line, the list on hover
+    let warn: Vec<String> = v["warnings"].as_array().into_iter().flatten().map(s).collect();
+    ui.horizontal(|ui| {
+        if v["ok"] == true { ui.label(RichText::new("Problem is valid.").color(pal.green)); }
+        if !warn.is_empty() {
+            ui.label(RichText::new(format!("{} warning{}", warn.len(), if warn.len() == 1 { "" } else { "s" })).color(pal.amber)).on_hover_text(warn.join("\n"));
+        }
+    });
 }
 
 fn run(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
@@ -68,7 +74,6 @@ fn run(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
         ui.label("Optimizer");
         ui.add(Select::new("cal_method", &mut c.method).options(METHODS.map(|(v, l)| (v.to_string(), l))).width(320.0));
     }));
-    validation_line(c, ui);
     ui.horizontal(|ui| {
         if running {
             if crate::jobs::stop_clicked(&ui.add(Button::new("Stop").accent(Accent::Red)).on_hover_text("Keeps the best parameters found so far")) { if let Some(j) = &c.fit { j.cancel(); } }
@@ -88,6 +93,8 @@ fn run(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
                 c.fit = Some(ctx.spawn("calib.fit", json!({"problem": p})));
                 (c.trace, c.last, c.error, c.ran, c.fit_src) = (vec![], None, None, Some(p), [c.model, c.model]);
             }
+            // beside Run: what still blocks it, or that nothing does
+            ui.vertical(|ui| validation_line(c, ui));
         }
     });
     if let Some(e) = &c.error { Callout::new(CalloutTone::Danger).title("The fit did not run").body(e.clone()).tinted().show(ui, |_| {}); }

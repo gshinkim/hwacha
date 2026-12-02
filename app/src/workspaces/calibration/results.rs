@@ -51,25 +51,7 @@ fn report(c: &Calibrate, ui: &mut egui::Ui, r: &Value) {
     let caveat = if status == "converged" { "The optimizer's own tests were met; this is not a proof of the best possible answer. " } else { "" };
     Callout::new(tone).title(title).body(format!("{caveat}{}", s(&r["message"]))).multiline().tinted().show(ui, |_| {});
     ui.add_space(4.0);
-    let stats = [("Cost", num(f(&r["cost"])), "The final score in the units of the objective. Lower is better."),
-        ("RMSE", num(f(&r["rmse"])), "Root mean squared error: the typical gap between model and data, in the data's units."),
-        ("AIC", num(f(&r["aic"])), "Rewards fit, penalizes fitted parameters. Compare only across runs on the same data and objective."),
-        ("AICc", r["aicc"].as_f64().map_or("not available".into(), num), "AIC corrected for few data points; prefer it when points are not many times the parameters."),
-        ("BIC", num(f(&r["bic"])), "Like AIC with a stronger penalty for parameters."),
-        ("Evaluations", f(&r["nEvals"]).to_string(), "Model simulations run."),
-        ("Failures", f(&r["nFailures"]).to_string(), "Evaluations whose simulation failed: rejected by the engine's optimizers, penalized by Hwacha's own."),
-        ("Noise σ", r["noise"].as_str().unwrap_or("").to_string(), "How the noise level of each observable was obtained (estimated values are in the exported JSON)."),
-        ("Runtime", format!("{:.2} s", f(&r["runtimeSec"])), "Wall-clock time of the fit."),
-        ("Condition no.", r["conditionNumber"].as_f64().map_or("not available".into(), num), "cond(JᵀJ). Very large: some parameters cannot be told apart.")];
-    egui::Grid::new("cal_stats").num_columns(4).spacing([18.0, 2.0]).show(ui, |ui| {
-        for half in stats.chunks(4) {
-            for (k, _, d) in half { ui.label(muted(ui, *k).small()).on_hover_text(*d); }
-            ui.end_row();
-            for (_, v, d) in half { ui.label(RichText::new(v).monospace()).on_hover_text(*d); }
-            ui.end_row();
-        }
-    });
-    ui.add_space(6.0);
+    // the estimates first: they are what a fit is for
     let init: Vec<(String, Value)> = c.ran.as_ref().and_then(|p| p["parameters"].as_array().cloned()).unwrap_or_default().into_iter().map(|p| (s(&p["id"]), p)).collect();
     egui::ScrollArea::horizontal().id_salt("cal_est_scroll").show(ui, |ui| egui::Grid::new("cal_est").num_columns(6).spacing([14.0, 4.0]).striped(true).show(ui, |ui| {
         for h in ["Parameter", "Initial", "Estimate", "95% CI", "Bounds", "Notes"] { ui.label(muted(ui, h).small()); }
@@ -91,4 +73,23 @@ fn report(c: &Calibrate, ui: &mut egui::Ui, r: &Value) {
             ui.end_row();
         }
     }));
+    ui.add_space(6.0);
+    let stats = [("Cost", num(f(&r["cost"])), "The final score in the units of the objective. Lower is better."),
+        ("RMSE", num(f(&r["rmse"])), "Root mean squared error: the typical gap between model and data, in the data's units."),
+        ("AIC", num(f(&r["aic"])), "Rewards fit, penalizes fitted parameters. Compare only across runs on the same data and objective."),
+        ("AICc", r["aicc"].as_f64().map_or("not available".into(), num), "AIC corrected for few data points; prefer it when points are not many times the parameters."),
+        ("BIC", num(f(&r["bic"])), "Like AIC with a stronger penalty for parameters."),
+        ("Evaluations", f(&r["nEvals"]).to_string(), "Model simulations run."),
+        ("Failures", f(&r["nFailures"]).to_string(), "Evaluations whose simulation failed: rejected by the engine's optimizers, penalized by Hwacha's own."),
+        ("Noise σ", r["noise"].as_str().unwrap_or("").to_string(), "How the noise level of each observable was obtained (estimated values are in the exported JSON)."),
+        ("Runtime", format!("{:.2} s", f(&r["runtimeSec"])), "Wall-clock time of the fit."),
+        ("Condition no.", r["conditionNumber"].as_f64().map_or("not available".into(), num), "cond(JᵀJ). Very large: some parameters cannot be told apart.")];
+    egui::Grid::new("cal_stats").num_columns(4).spacing([18.0, 2.0]).show(ui, |ui| {
+        for half in stats.chunks(4) {
+            for (k, _, d) in half { ui.label(muted(ui, *k).small()).on_hover_text(*d); }
+            ui.end_row();
+            for (_, v, d) in half { ui.label(RichText::new(v).monospace()).on_hover_text(*d); }
+            ui.end_row();
+        }
+    });
 }

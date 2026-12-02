@@ -33,6 +33,9 @@ fn steps_until(h: &mut Harness<'_, HwachaApp>, what: &str, done: impl Fn(&Harnes
     panic!("timed out waiting for {what}");
 }
 
+/// The pointer leaves the window, so no cursor or hover is baked into a snapshot.
+fn away(h: &mut Harness<'_, HwachaApp>) { h.event(egui::Event::PointerGone); h.run_steps(3); }
+
 /// Wide tables are not controls: a table's last column header sits in the output, right of the Model pane, inside the window.
 fn in_output(h: &Harness<'_, HwachaApp>, header: &str) {
     let m = h.query_all_by_label("Model").find(|n| (75.0..130.0).contains(&n.rect().min.y)).expect("Model tab").rect();
@@ -49,7 +52,7 @@ fn fit(light: bool, snap: bool) -> Harness<'static, HwachaApp> {
     app.set_light(light);
     let mut h = Harness::builder().with_size(egui::vec2(1360.0, 900.0)).with_pixels_per_point(1.0).wgpu()
         .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app);
-    let shot = |h: &mut Harness<'_, HwachaApp>, name: &str| if snap { h.snapshot_options(&format!("calibration_{name}_{t}"), &SnapshotOptions::new().max_failed_pixels(400)) };
+    let shot = |h: &mut Harness<'_, HwachaApp>, name: &str| if snap { away(h); h.snapshot_options(&format!("calibration_{name}_{t}"), &SnapshotOptions::new().max_failed_pixels(400)) };
     steps_until(&mut h, "start", |h| h.query_by_label("View").is_some());
     h.state_mut().set_editor_text(ANT);
     // the toolbar entry (topmost "Calibrate"): FMX's panels in its tab, beside a narrow Model pane
@@ -128,6 +131,7 @@ fn layout(light: bool) -> egui_kittest::SnapshotResults {
     steps_until(&mut h, "suggested parameters", |h| h.query_by_label("k1").is_some());
     for l in ["Data", "Results", "Parameters", "Run"] { assert!(h.query_all_by_label(l).next().is_some(), "{l} is missing"); }
     for l in ["Step 1", "Balanced"] { assert!(h.query_all_by_label_contains(l).next().is_none(), "{l} is still shown"); }
+    away(&mut h);
     h.snapshot_options(&format!("calibrate_layout_{t}"), &SnapshotOptions::new().max_failed_pixels(400));
     h.take_snapshot_results()
 }

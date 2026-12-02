@@ -18,12 +18,16 @@ pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, _ctx: &mut AppCtx) {
     let pts = |xs: &Value, ys: &Value| -> Vec<[f64; 2]> {
         xs.as_array().into_iter().flatten().zip(ys.as_array().into_iter().flatten()).filter(|(_, y)| !y.is_null()).map(|(x, y)| [f(x), f(y)]).collect()
     };
-    let h = ui.available_height();
-    egui::Panel::bottom("cal_lower").resizable(true).default_size(h * 0.4).min_size(120.0).show(ui, |ui| {
+    // the window's height: this tab's may not be laid out on the first frame, and egui keeps the size
+    let h = ui.ctx().content_rect().height();
+    egui::Panel::bottom("cal_lower").resizable(true).default_size(h * 0.28).min_size(120.0).show(ui, |ui| {
+        // egui keeps the size the content took: fill it, or the placeholder text shrinks the panel to its minimum
+        ui.set_min_height(ui.available_height());
         ui.add_space(6.0);
         ui.label(RichText::new("Residuals (model − data)").strong());
         if r.is_null() { ui.label(muted(ui, "The residuals of a fit appear here.")); return; }
-        Plot::new("cal_res").legend(Legend::default()).x_axis_label("time").y_axis_label("residual").show(ui, |p| {
+        // no legend on the short residual plot: the fit plot above names the colours
+        Plot::new("cal_res").x_axis_label("time").y_axis_label("residual").show(ui, |p| {
             if refit(p.ctx(), "cal_res") { p.set_auto_bounds(true); }
             p.hline(HLine::new("zero", 0.0).color(Theme::current(p.ctx()).palette.text_faint));
             for (i, o) in obs.iter().enumerate() {

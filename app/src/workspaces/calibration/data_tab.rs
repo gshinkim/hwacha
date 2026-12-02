@@ -40,11 +40,13 @@ fn sources(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
         return;
     }
     ui.add_space(6.0);
-    ui.label(RichText::new("Experiments").strong());
-    for (i, e) in c.exps.iter().enumerate() {
-        let n = e.map.iter().filter(|m| !m.target.is_empty() && !["time", "sd", "se"].contains(&m.role.as_str())).count();
-        if ui.selectable_label(c.sel == i, format!("{}  ({n} mapped)", e.id)).on_hover_text(&e.file).clicked() { c.sel = i; }
-    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Experiments").strong());
+        for (i, e) in c.exps.iter().enumerate() {
+            let n = e.map.iter().filter(|m| !m.target.is_empty() && !["time", "sd", "se"].contains(&m.role.as_str())).count();
+            if ui.selectable_label(c.sel == i, format!("{}  ({n} mapped)", e.id)).on_hover_text(&e.file).clicked() { c.sel = i; }
+        }
+    });
 }
 
 fn experiment(c: &mut Calibrate, ui: &mut egui::Ui) {
@@ -85,7 +87,7 @@ fn experiment(c: &mut Calibrate, ui: &mut egui::Ui) {
                     ui.add(Select::strings(("cal_t", sel, i), &mut t, targets.clone()).width(130.0));
                     m.target = if t == targets[0] { String::new() } else { t };
                     ui.add_sized([110.0, 30.0], TextInput::new(&mut m.expr).desired_width(110.0).id_salt(("cal_x", sel, i)))
-                        .on_hover_text("Optional observable: arithmetic over model ids, for data in arbitrary units. Empty = the model id itc.");
+                        .on_hover_text("Optional observable: arithmetic over model ids, for data in arbitrary units. Empty = the model id itself.");
                 }
             }
             match m.conf {

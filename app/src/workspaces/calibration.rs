@@ -322,10 +322,11 @@ impl Workspace for Calibrate {
         ui.label(muted(ui, format!("{} experiment(s)  ·  {fitted} of {} parameters fitted  ·  {}  ·  {state}", self.exps.len(), self.params.len(), self.method)));
     }
     fn output(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
-        let (w, h) = (ui.available_width(), ui.available_height());
+        // the window's height, not this tab's: on the first frame the tab may not be laid out yet, and egui keeps the size
+        let (w, h) = (ui.available_width(), ui.ctx().content_rect().height());
         // egui keeps each panel's size in its memory: the splitters stay where they were dragged
         egui::Panel::left("cal_left").resizable(true).default_size(w * 0.58).min_size(320.0).max_size(w - 320.0).show(ui, |ui| {
-            egui::Panel::bottom("cal_params").resizable(true).default_size(h * 0.5).min_size(160.0).show(ui, |ui| params::show(self, ui, ctx));
+            egui::Panel::bottom("cal_params").resizable(true).default_size(h * 0.26).min_size(160.0).show(ui, |ui| params::show(self, ui, ctx));
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
                 let mut t = self.tab as usize;
                 ui.add(SegmentedControl::new(&mut t, ["Data", "Results"]).id_salt("cal_tab"));
