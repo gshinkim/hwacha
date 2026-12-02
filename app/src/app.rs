@@ -26,7 +26,7 @@ pub enum ModelStatus { Empty, Loading, Loaded, Error(String) }
 pub(crate) enum Action {
     NewProject, Import, BioModels, ExportAnt, Export(&'static str), ExportCsv, ExportPng, ExportPdf, CopyPng, CloseProject, OpenProject(String),
     DeleteProject(String), Run, RunTask(Task), Stop, SetTask(Task), ToggleSliders, ToggleTheme, LoadExample(usize),
-    Restore(usize), About, Prefs, Url(&'static str), ShowTab(Tab),
+    Restore(usize), About, Prefs, Url(&'static str), ShowTab(Tab), OpenExamples, AddExample, Annotate,
 }
 
 /// A number box that rejects bad input with a reason and keeps the old value (§7.1).
@@ -79,6 +79,7 @@ pub struct State {
     pub(crate) about: bool,
     pub(crate) prefs: bool,
     pub(crate) biomodels: crate::biomodels::BioModels,
+    pub(crate) annotate: crate::annotate::Annotate,
     saved: Vec<u8>,
     /// Bit i: workspace i was drawn (could have changed) since the last save check.
     drawn: u64,
@@ -145,7 +146,7 @@ impl HwachaApp {
             #[cfg(feature = "assistant")]
             assistant: Default::default(),
             plot_rect: egui::Rect::NOTHING,
-            about: false, prefs: false, biomodels: Default::default(), saved: vec![], drawn: 0, last_save_check: 0.0, pending: vec![], exports: vec![], python: None, text_python: false, text_sel: Default::default(), text_anchor: 0, focus_tab: None, traj: None,
+            about: false, prefs: false, biomodels: Default::default(), annotate: Default::default(), saved: vec![], drawn: 0, last_save_check: 0.0, pending: vec![], exports: vec![], python: None, text_python: false, text_sel: Default::default(), text_anchor: 0, focus_tab: None, traj: None,
         };
         #[cfg(feature = "assistant")]
         { st.assistant.chats_dir = Some(st.store.chats_dir()); st.assistant.chat_height = st.settings.chat_height; }
@@ -218,6 +219,8 @@ impl HwachaApp {
     pub fn show(&mut self, ui: &mut egui::Ui) {
         let light = self.st.settings.light;
         theme(light).install(ui.ctx());
+        let bg = egui::Id::unique("plot_bg"); // read by workspaces::plot_bg
+        ui.ctx().data_mut(|d| match self.st.settings.plot_bg { Some([r, g, b]) => { d.insert_temp(bg, egui::Color32::from_rgb(r, g, b)); } None => { d.remove::<egui::Color32>(bg); } });
         let pal = Theme::current(ui.ctx()).palette;
         let st = &mut self.st;
         st.poll(ui.ctx());
@@ -552,6 +555,7 @@ impl State {
             },
             Action::Import => self.import(),
             Action::BioModels => self.biomodels.open = true,
+            Action::Annotate => self.annotate.start(&self.runner),
             Action::ExportAnt => {
                 let name = self.project.as_ref().map(|p| p.name.clone()).unwrap_or_default();
                 save_file(self, "Antimony", &["ant"], &format!("{name}.ant"), || Ok(self.editor.text.clone().into_bytes()));
@@ -639,7 +643,8 @@ impl State {
             Action::ToggleTheme => { self.settings.light ^= true; let _ = self.store.save_settings(&self.settings); }
             Action::LoadExample(i) => {
                 let ex = &self.examples[i];
-                let (name, text, preset, x) = (ex.name.clone(), ex.text.to_string(), ex.preset, ex.x_axis);
+                let text = match ex.model() { Ok(t) => t, Err(e) => return self.error("Failed to load example", e) };
+                let (name, preset, x) = (ex.name.clone(), ex.preset, ex.x_axis);
                 let replaced = self.editor.text != text;
                 self.editor.replace(text);
                 if let Some(p) = &mut self.project {
@@ -669,6 +674,19 @@ impl State {
             Action::Prefs => self.prefs = true,
             Action::Url(u) => self.runner.egui.open_url(egui::OpenUrl::new_tab(u)),
             Action::ShowTab(t) => { layout.activate(&t); }
+            Action::OpenExamples => {
+                let dir = self.store.examples_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                let cmd = if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" };
+                if let Err(e) = std::process::Command::new(cmd).arg(&dir).spawn() { self.error("Could not open the examples folder", e.to_string()); }
+            }
+            Action::AddExample => {
+                let name = self.project.as_ref().map_or("Model".into(), |p| p.name.clone());
+                match self.store.add_example(&name, &self.editor.text) {
+                    Ok(p) => self.toast(&format!("Added {} to your examples.", p.file_name().unwrap_or_default().to_string_lossy()), Some("Find it under File > Examples > User.")),
+                    Err(e) => self.error("Could not add the example", e.to_string()),
+                }
+            }
         }
     }
 
@@ -742,11 +760,17 @@ impl State {
                 if ui.add(MenuItem::new("Import File…").shortcut("⌘O")).clicked() { out.push(Action::Import); }
                 if ui.add(MenuItem::new("Open from BioModels…")).clicked() { out.push(Action::BioModels); }
                 SubMenuItem::new("Examples").enabled(has).show(ui, |ui| {
+                    self.examples = self.store.examples(); // the user folder may have changed (#42)
+                    let user = self.examples.iter().position(|e| e.path.is_some());
                     egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                         for (i, e) in self.examples.iter().enumerate() {
+                            if user == Some(i) { ui.separator(); ui.label(RichText::new("User").color(pal.text_muted)); }
                             if ui.add(MenuItem::new(&e.name)).clicked() { out.push(Action::LoadExample(i)); }
                         }
                     });
+                    ui.separator();
+                    if ui.add(MenuItem::new("Add Current Model to User Examples")).clicked() { out.push(Action::AddExample); }
+                    if ui.add(MenuItem::new("Open User Examples Folder")).clicked() { out.push(Action::OpenExamples); }
                 });
                 ui.separator();
                 if ui.add(MenuItem::new("Download as Antimony…").shortcut("⌘S").enabled(has)).clicked() { out.push(Action::ExportAnt); }
@@ -794,7 +818,8 @@ impl State {
                 ui.separator();
                 if ui.add(MenuItem::new("About Hwacha")).clicked() { out.push(Action::About); }
             });
-            let Some(p) = &mut self.project else { bar.trailing(|_| {}); return };
+            // BioModels search at the top right edge (#43): the menu row has the room the toolbar lacks
+            let Some(p) = &mut self.project else { bar.trailing(|ui| { ui.allocate_ui(egui::vec2(240.0, 30.0), |ui| self.biomodels.search_box(ui, &self.runner)); }); return };
             let ui = bar.ui();
             ui.add_space(16.0);
             match &mut self.renaming {
@@ -817,6 +842,7 @@ impl State {
                 if ui.add(Button::icon(glyphs::X, "Close project").outline()).clicked() {
                     out.push(Action::CloseProject);
                 }
+                { ui.allocate_ui(egui::vec2(240.0, 30.0), |ui| self.biomodels.search_box(ui, &self.runner)); };
             });
         });
         self.pending.extend(out);
@@ -833,6 +859,7 @@ impl State {
             if icon(ui, "tb-new", include_bytes!("../assets/toolbar/new.png"), "New", "New project (⌘N)", true) { self.push(Action::NewProject); }
             if icon(ui, "tb-open", include_bytes!("../assets/toolbar/open.png"), "Open", "Open an Antimony or SBML file (⌘O)", true) { self.push(Action::Import); }
             if icon(ui, "tb-save", include_bytes!("../assets/toolbar/save.png"), "Save", "Save the model as Antimony (⌘S)", has) { self.push(Action::ExportAnt); }
+            if ui.add(Button::new("Annotate").outline().enabled(has)).on_hover_text("Say what each species, reaction and compartment is (ChEBI, GO, UniProt)").clicked() { self.push(Action::Annotate); }
             ui.separator();
             // the workspaces too: each puts its controls on the left and brings its output tab to the front
             let ws_button = |app: &mut Self, ui: &mut egui::Ui, i: usize| {
@@ -850,7 +877,11 @@ impl State {
             }
             for i in (0..self.workspaces.len()).filter(|&i| Some(i) != ssa) { ws_button(self, ui, i); }
             ui.separator();
-            if icon(ui, "tb-prefs", include_bytes!("../assets/toolbar/preferences.png"), "Preferences", "Editor font size and example loading", true) { self.push(Action::Prefs); }
+            // icon only so the toolbar fits 1280 px; the accessible name stays "Preferences"
+            let img = egui::Image::new(&texture(ui.ctx(), "tb-prefs", include_bytes!("../assets/toolbar/preferences.png"))).fit_to_exact_size(egui::vec2(18.0, 18.0));
+            let r = ui.add(egui::Button::image(img).min_size(egui::vec2(30.0, 30.0))).on_hover_text("Preferences: editor font size, example loading, plot background");
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Preferences"));
+            if r.clicked() { self.push(Action::Prefs); }
         });
     }
 
@@ -860,8 +891,13 @@ impl State {
             if self.project.is_some() {
                 let mut pick = None;
                 ui.menu_button(RichText::new(format!("Example Models {}", glyphs::CHEVRON_DOWN)).color(pal.text_muted), |ui| {
+                    self.examples = self.store.examples();
+                    let user = self.examples.iter().position(|e| e.path.is_some());
                     egui::ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
-                        for (i, e) in self.examples.iter().enumerate() { if ui.button(&e.name).clicked() { pick = Some(i); ui.close(); } }
+                        for (i, e) in self.examples.iter().enumerate() {
+                            if user == Some(i) { ui.separator(); ui.label(RichText::new("User").color(pal.text_muted)); }
+                            if ui.button(&e.name).clicked() { pick = Some(i); ui.close(); }
+                        }
                     });
                 });
                 if let Some(i) = pick { self.push(Action::LoadExample(i)); }
@@ -964,10 +1000,25 @@ impl State {
                 font_spin(ui, &mut self.settings.editor_font);
             });
             ui.add(elegance::Checkbox::new(&mut self.settings.auto_simulate, "Simulate an example as soon as it is selected"));
+            // a white plot for figures in a paper, on either theme (#45)
+            let mut own = self.settings.plot_bg.is_some();
+            ui.horizontal(|ui| {
+                ui.add(elegance::Checkbox::new(&mut own, "Plot background"));
+                if !own { self.settings.plot_bg = None; return; }
+                let [r, g, b] = *self.settings.plot_bg.get_or_insert([255; 3]);
+                let mut c = egui::Color32::from_rgb(r, g, b);
+                if ui.add(elegance::ColorPicker::new("plot_bg", &mut c)).changed() { self.settings.plot_bg = Some([c.r(), c.g(), c.b()]); }
+                if ui.add(Button::new("White").outline()).clicked() { self.settings.plot_bg = Some([255; 3]); }
+            });
         });
         self.prefs = open;
         if self.settings != before { let _ = self.store.save_settings(&self.settings); }
         if let Some((name, sbml)) = self.biomodels.show(ctx, &self.runner) { self.import_text(&name, sbml, true); }
+        if let Some((id, uri)) = self.annotate.show(ctx, &self.runner) {
+            self.editor.replace(crate::annotate::set_identity(&self.editor.text, &id, &uri));
+            self.model_changed(0.0);
+            self.toast("Annotated", Some(&format!("{id} identity {uri}")));
+        }
         let mut keep = self.proposal.is_some();
         if let Some(prop) = self.proposal.clone() {
             let pal = Theme::current(ctx).palette;

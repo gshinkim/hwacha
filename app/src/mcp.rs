@@ -175,7 +175,9 @@ impl Server {
     /// A PNG figure in a new file: the pathway diagram, or a line plot of given series or of a time course.
     fn png(&self, a: &Value, ctx: &Ctx) -> Result<Value, Error> {
         let path = a["path"].as_str().filter(|p| p.to_lowercase().ends_with(".png")).ok_or_else(|| Error::value("path must end in .png."))?;
-        let bytes = if a["kind"] == "pathway" {
+        let bytes = if a["kind"] == "interaction" {
+            pd_export::svg_to_pixmap(&interaction_svg(&self.interaction(a)?)).and_then(|p| p.encode_png().map_err(|e| pd_export::ExportError(e.to_string())))
+        } else if a["kind"] == "pathway" {
             let mut m = pd_core::antimony::import(&self.source()?, &pd_core::antimony::ImportOptions { seed: 1 })
                 .map_err(|d| Error::value(d.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")))?;
             if !m.had_layout { pd_core::layout::LayoutRun::new(&m.model, Default::default(), 1).finish(&mut m.model); } // as the designer does on open
@@ -252,6 +254,17 @@ impl Server {
             v["rows"] = json!(rows);
         }
         Ok(v)
+    }
+
+    /// interaction_graph: the signed map at `point`, with `orbit` {start, end, points} if given.
+    fn interaction(&self, a: &Value) -> Result<hwacha_engine::InteractionMap, Error> {
+        let o = &a["orbit"];
+        let req = hwacha_engine::InteractionRequest {
+            variable_values: values(&a["values"])?,
+            point: if a["point"].is_null() { Default::default() } else { serde_json::from_value(a["point"].clone())? },
+            orbit: o.is_object().then(|| (o["start"].as_f64().unwrap_or(0.0), o["end"].as_f64().unwrap_or(10.0), o["points"].as_u64().unwrap_or(200) as usize)),
+        };
+        hwacha_engine::interaction_map(&self.source()?, &req)
     }
 
     fn steady(&self, a: &Value) -> Result<Value, Error> {
@@ -401,7 +414,38 @@ fn plot_svg(title: &str, xl: &str, yl: &str, x: &[f64], series: &[(String, Vec<f
 }
 
 fn example(e: &hwacha::project::Example) -> Value {
-    json!({"name": e.name, "preset": e.preset.map(|(start, end, points)| json!({"start": start, "end": end, "points": points})), "xAxis": e.x_axis})
+    json!({"name": e.name, "preset": e.preset.map(|(start, end, points)| json!({"start": start, "end": end, "points": points})), "xAxis": e.x_axis, "user": e.path.is_some()})
+}
+
+/// The interaction map on a circle: green arrow activation, red T-bar inhibition, dashed when the sign changes along the orbit.
+fn interaction_svg(m: &hwacha_engine::InteractionMap) -> String {
+    let (w, n, r) = (800.0, m.nodes.len().max(1) as f64, 28.0);
+    let at = |i: usize| { let a = i as f64 / n * std::f64::consts::TAU - std::f64::consts::FRAC_PI_2; (w / 2.0 + 0.36 * w * a.cos(), w / 2.0 + 0.36 * w * a.sin()) };
+    let idx = |s: &str| m.nodes.iter().position(|x| x.name == s).unwrap_or(0);
+    let mut o = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{w}" viewBox="0 0 {w} {w}"><rect width="{w}" height="{w}" fill="#fff"/>"##);
+    for e in &m.edges {
+        let (c, (a, b)) = (if e.sign > 0 { "#15803d" } else { "#b91c1c" }, (at(idx(&e.source)), at(idx(&e.target))));
+        let dash = if e.sign_constancy == "changes" { r#" stroke-dasharray="8 5""# } else { "" };
+        if e.source == e.target { o += &format!(r#"<circle cx="{}" cy="{}" r="11" fill="none" stroke="{c}" stroke-width="2"{dash}/>"#, a.0, a.1 - r - 11.0); continue; }
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let l = (dx * dx + dy * dy).sqrt();
+        let (ux, uy) = (dx / l, dy / l);
+        let (nx, ny) = (-uy * 6.0, ux * 6.0); // opposite edges side by side
+        let (s, t) = ((a.0 + ux * r + nx, a.1 + uy * r + ny), (b.0 - ux * (r + 2.0) + nx, b.1 - uy * (r + 2.0) + ny));
+        o += &format!(r#"<path d="M{} {}L{} {}" stroke="{c}" stroke-width="2.5"{dash}/>"#, s.0, s.1, t.0, t.1);
+        let (px, py) = (-uy * 8.0, ux * 8.0);
+        o += &if e.sign > 0 {
+            format!(r#"<path d="M{} {}L{} {}L{} {}Z" fill="{c}"/>"#, t.0, t.1, t.0 - ux * 13.0 + px, t.1 - uy * 13.0 + py, t.0 - ux * 13.0 - px, t.1 - uy * 13.0 - py)
+        } else {
+            format!(r#"<path d="M{} {}L{} {}" stroke="{c}" stroke-width="3.5"/>"#, t.0 + px, t.1 + py, t.0 - px, t.1 - py)
+        };
+    }
+    for (i, nd) in m.nodes.iter().enumerate() {
+        let (x, y) = at(i);
+        o += &format!(r##"<circle cx="{x}" cy="{y}" r="{r}" fill="#f5f7fa" stroke="#444" stroke-width="1.5"/><path fill="#222" d="{}"/>"##,
+                      pd_core::text::text_path(&nd.name, 15.0, x - pd_core::text::text_width(&nd.name, 15.0) / 2.0, y + 5.0));
+    }
+    o + "</svg>"
 }
 
 fn obj(props: Value, required: &[&str]) -> Value {
@@ -452,15 +496,15 @@ fn tools(reg: &Registry) -> Vec<Tool> {
             _ => Err(Error::value("Give antimony, sbml or path.")),
         }
     }));
-    add("list_examples", "The bundled example models (File > Examples), with their time-course presets.", obj(json!({}), &[]),
-        Box::new(|_, _, _| Ok(json!({"examples": hwacha::project::examples().iter().map(example).collect::<Vec<_>>()}))));
-    add("load_example", "Load a bundled example by name (see list_examples). Returns the model and the example's time-course preset \
+    add("list_examples", "The example models (File > Examples): bundled ones, then the user's (user: true), with their time-course presets.", obj(json!({}), &[]),
+        Box::new(|s, _, _| Ok(json!({"examples": s.store().examples().iter().map(example).collect::<Vec<_>>()}))));
+    add("load_example", "Load an example by name (see list_examples). Returns the model and the example's time-course preset \
         (pass it to simulate as start/end/points).", obj(json!({"name": {"type": "string"}}), &["name"]), Box::new(|s, a, _| {
         let name = a["name"].as_str().unwrap_or_default();
-        let ex = hwacha::project::examples().into_iter().find(|e| e.name.eq_ignore_ascii_case(name))
+        let ex = s.store().examples().into_iter().find(|e| e.name.eq_ignore_ascii_case(name))
             .ok_or_else(|| Error::new("LookupError", format!("No example named '{name}'; see list_examples.")))?;
         let mut v = example(&ex);
-        v["model"] = s.load_text(ex.text, false)?;
+        v["model"] = s.load_text(&ex.model().map_err(Error::value)?, false)?;
         Ok(v)
     }));
     add("biomodels_search", "Search BioModels (File > Open from BioModels). Digits alone are a model number. Needs the internet.",
@@ -547,6 +591,15 @@ fn tools(reg: &Registry) -> Vec<Tool> {
     }));
     add("steady_state", "Steady state: concentrations, eigenvalues, Jacobian and scaled MCA matrices.",
         obj(json!({"values": values_s}), &[]), Box::new(|s, a, _| s.steady(a)));
+    let point_s = json!({"description": "Where J is evaluated: \"steady_state\" (default), \"initial\", or {\"time\": t} (a time course from the initial state to t).",
+        "oneOf": [{"enum": ["steady_state", "initial"]}, {"type": "object", "properties": {"time": {"type": "number"}}, "required": ["time"]}]});
+    let orbit_s = json!({"type": "object", "description": "Also classify each edge's sign along this time course from the initial state.",
+        "properties": {"start": {"type": "number"}, "end": {"type": "number"}, "points": {"type": "integer", "minimum": 2}}});
+    add("interaction_graph", "Signed interaction map from the engine's reduced Jacobian J (which Jacobian is named in jacobian): nodes, edges \
+        {source, target, value = J[target][source], scaled, sign, contributingReactions {reaction, sign}, signConstancy} (self-loops have \
+        source == target) and feedback loops {species, sign, gainProduct}. Gain products of loops of different lengths are not comparable. \
+        No symbolic expressions: the engine gives J numerically.",
+        obj(json!({"values": values_s, "point": point_s, "orbit": orbit_s}), &[]), Box::new(|s, a, _| Ok(serde_json::to_value(s.interaction(a)?)?)));
     add("mca", "Metabolic control analysis at steady state: scaled flux and concentration control coefficients and elasticities.",
         obj(json!({"values": values_s}), &[]), Box::new(|s, a, _| {
         let ss = s.steady(a)?;
@@ -609,10 +662,12 @@ fn tools(reg: &Registry) -> Vec<Tool> {
     add("export_png", "Draw a figure as PNG into a NEW file under the root (refuses an existing file). kind plot (default): a line \
         chart of series you give (x: numbers, series: {name: numbers}, xLabel, yLabel, title), or without series a time course of the \
         loaded model (start, end, points, selections, values as in simulate). kind pathway: the loaded model's reaction network diagram. \
-        Returns written (the absolute path).", obj(json!({"kind": {"enum": ["plot", "pathway"], "default": "plot"}, "path": path_s,
+        kind interaction: the signed interaction map (values, point and orbit as in interaction_graph). \
+        Returns written (the absolute path).", obj(json!({"kind": {"enum": ["plot", "pathway", "interaction"], "default": "plot"}, "path": path_s,
         "title": {"type": "string"}, "xLabel": {"type": "string"}, "yLabel": {"type": "string"}, "x": {"type": "array", "items": {"type": "number"}},
         "series": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "number"}}},
-        "start": {"type": "number"}, "end": {"type": "number"}, "points": {"type": "integer"}, "selections": sel.clone(), "values": values_s.clone()}), &["path"]),
+        "start": {"type": "number"}, "end": {"type": "number"}, "points": {"type": "integer"}, "selections": sel.clone(), "values": values_s.clone(),
+        "point": point_s, "orbit": orbit_s}), &["path"]),
         Box::new(|s, a, c| s.png(a, c)));
     add("propose_parameter_update", "Propose new Antimony with updated parameter values; returns the text and a diff. Never changes the \
         loaded model; writes a file under the root only with write:true.", obj(json!({

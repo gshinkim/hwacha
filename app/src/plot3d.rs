@@ -140,7 +140,7 @@ pub fn tab(ui: &mut egui::Ui, src: Source) -> Option<Shown> {
     let names = st.xyz.clone();
     let (pts, traj) = match &src {
         Source::Lines { series, traj: Some((t, _)), .. } if st.traj => {
-            let dark = ui.visuals().dark_mode;
+            let dark = crate::workspaces::plot_dark(ui.ctx());
             let color = series.iter().enumerate().find(|(_, s)| s.name == names[2]).map_or(pal.blue, |(i, s)| color_of(s, i, dark));
             (path(t, &names), Some(color))
         }
@@ -208,9 +208,10 @@ pub fn tab(ui: &mut egui::Ui, src: Source) -> Option<Shown> {
     if resp.double_clicked() { st.view = st.view.reset(); }
 
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 4.0, pal.card);
+    let plot_pal = crate::workspaces::plot_palette(ui.ctx()).0;
+    painter.rect_filled(rect, 4.0, plot_pal.card);
     if let Some(e) = empty {
-        painter.text(rect.center(), Align2::CENTER_CENTER, e, FontId::proportional(13.0), pal.text_muted);
+        painter.text(rect.center(), Align2::CENTER_CENTER, e, FontId::proportional(13.0), plot_pal.text_muted);
         ui.data_mut(|d| d.insert_temp(id(which), st));
         return Some(Shown { rect, export, traj });
     }
@@ -298,8 +299,7 @@ fn bar_color(v: f64, lo: f64, hi: f64, cmap: Cmap, pal: &elegance::Palette) -> C
 
 #[allow(clippy::too_many_arguments)]
 fn draw(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, st: &mut St, src: &Source, m: Option<&NamedMatrix>, title: &str, hover: Option<Pos2>) {
-    let pal = Theme::current(ui.ctx()).palette;
-    let dark = ui.visuals().dark_mode;
+    let (pal, dark) = crate::workspaces::plot_palette(ui.ctx());
     let font = FontId::proportional(13.0);
     let bars = m.is_some();
     // plot area: leave room for the title (bars) and the colour bar on the right

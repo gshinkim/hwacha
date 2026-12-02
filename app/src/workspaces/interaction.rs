@@ -1,0 +1,149 @@
+//! Analyze workspace (#41): the signed interaction map. Which species activates or inhibits which,
+//! read off the engine's reduced Jacobian (`hwacha_engine::interaction_map`), drawn on its own
+//! circle layout (drag the nodes), with the feedback loops listed in the control panel.
+use super::{AppCtx, Job, Workspace, num};
+use egui::{Pos2, Sense, Stroke, Vec2};
+use elegance::{Accent, Button, Callout, CalloutTone, Checkbox, SegmentedControl, TextInput, Theme};
+use hwacha_engine::{InteractionMap, InteractionRequest, Point};
+
+pub struct Interaction {
+    point: usize,
+    time: String,
+    orbit: bool,
+    self_loops: bool,
+    scaled: bool,
+    job: Option<Job<InteractionMap>>,
+    map: Option<InteractionMap>,
+    /// node positions, 0..1 in the canvas
+    pos: Vec<Pos2>,
+    picked: Option<usize>,
+    error: Option<String>,
+}
+
+impl Default for Interaction {
+    fn default() -> Self {
+        Interaction { point: 0, time: "10".into(), orbit: false, self_loops: true, scaled: false, job: None, map: None, pos: vec![], picked: None, error: None }
+    }
+}
+
+fn arrow(s: i8) -> &'static str { if s > 0 { "→" } else { "⊣" } }
+
+impl Workspace for Interaction {
+    fn name(&self) -> &'static str { "analyze" }
+    fn tab_label(&self) -> &str { "Analyze" }
+
+    fn controls(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
+        if let Some(r) = self.job.as_mut().and_then(Job::take) {
+            self.job = None;
+            match r {
+                Ok(m) => {
+                    let n = m.nodes.len().max(1) as f32;
+                    self.pos = (0..m.nodes.len()).map(|i| { let a = i as f32 / n * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+                                                            Pos2::new(0.5 + 0.38 * a.cos(), 0.5 + 0.38 * a.sin()) }).collect();
+                    (self.map, self.picked, self.error) = (Some(m), None, None);
+                }
+                Err(e) => self.error = Some(e),
+            }
+        }
+        ui.label("Evaluate the Jacobian at");
+        ui.add(SegmentedControl::new(&mut self.point, ["Steady state", "Initial", "Time"]).fill().id_salt("im_point"));
+        if self.point == 2 { ui.add(TextInput::new(&mut self.time).label("Time").desired_width(90.0).id_salt("im_time")); }
+        let tc = &ctx.time_course;
+        ui.add(Checkbox::new(&mut self.orbit, "Check signs along the time course"))
+            .on_hover_text(format!("Evaluate J at each point of the Time Course panel's run ({} to {}, {} points). Edges whose sign changes are dashed.",
+                                   tc.start_time, tc.end_time, tc.number_of_points));
+        ui.add(Checkbox::new(&mut self.self_loops, "Show self-loops"));
+        ui.add(Checkbox::new(&mut self.scaled, "Edge width by |J| X(source) / X(target)"));
+        let time = self.time.trim().parse::<f64>().ok().filter(|t| t.is_finite() && *t >= 0.0);
+        let why = (self.point == 2 && time.is_none()).then(|| "Time must be a number, 0 or more".to_string());
+        let running = self.job.is_some();
+        if ui.add(Button::new("Make Interaction Map").accent(Accent::Green).enabled(why.is_none() && !running).disabled_reason(why)).clicked() {
+            let req = InteractionRequest {
+                variable_values: tc.variable_values.clone(),
+                point: [Point::SteadyState, Point::Initial, Point::Time(time.unwrap_or(0.0))][self.point],
+                orbit: self.orbit.then_some((tc.start_time, tc.end_time, tc.number_of_points)),
+            };
+            let src = ctx.antimony().to_string();
+            self.job = Some(ctx.runner.spawn(move |_| hwacha_engine::interaction_map(&src, &req)));
+        }
+        if running { ui.spinner(); }
+        let Some(m) = &self.map else { return };
+        let muted = Theme::current(ui.ctx()).palette.text_muted;
+        ui.label(egui::RichText::new(format!("{} at the {}. Symbolic signs are not shown: the engine gives J numerically.", m.jacobian, m.point)).color(muted).small());
+        ui.separator();
+        ui.strong(format!("Feedback loops ({})", m.loops.len()));
+        ui.label(egui::RichText::new("Gain = product of the J entries. Loops of different lengths are not directly comparable. Click to highlight.").color(muted).small());
+        egui::ScrollArea::vertical().id_salt("im_loops").show(ui, |ui| {
+            for (k, l) in m.loops.iter().enumerate() {
+                let path = l.species.iter().chain(l.species.first()).cloned().collect::<Vec<_>>().join(" → ");
+                let text = format!("{} {path}   gain {}", if l.sign > 0 { "(+)" } else { "(−)" }, num(l.gain_product));
+                if ui.selectable_label(self.picked == Some(k), text).clicked() { self.picked = if self.picked == Some(k) { None } else { Some(k) }; }
+            }
+        });
+    }
+
+    fn output(&mut self, ui: &mut egui::Ui, _ctx: &mut AppCtx) {
+        if let Some(e) = &self.error { Callout::new(CalloutTone::Danger).title("Interaction map failed").body(e.clone()).tinted().show(ui, |_| {}); }
+        let Some(m) = &self.map else { ui.label("Press Make Interaction Map in the control panel."); return };
+        let pal = Theme::current(ui.ctx()).palette;
+        let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::hover());
+        let rect = resp.rect;
+        let at = |p: Pos2| rect.min + Vec2::new(p.x * rect.width(), p.y * rect.height());
+        const R: f32 = 22.0;
+        // drag nodes
+        for (i, p) in self.pos.iter_mut().enumerate() {
+            let r = ui.interact(egui::Rect::from_center_size(at(*p), Vec2::splat(2.0 * R)), ui.scope_id().with(("im_node", i)), Sense::drag());
+            if r.dragged() { *p += r.drag_delta() / rect.size(); *p = p.clamp(Pos2::ZERO, Pos2::new(1.0, 1.0)); }
+        }
+        let idx = |s: &str| m.nodes.iter().position(|n| n.name == s).unwrap_or(0);
+        let on_loop = |a: usize, b: usize| self.picked.and_then(|k| m.loops.get(k)).is_some_and(|l| {
+            let c: Vec<usize> = l.species.iter().map(|s| idx(s)).collect();
+            (0..c.len()).any(|q| c[q] == a && c[(q + 1) % c.len()] == b)
+        });
+        let max = m.edges.iter().map(|e| e.scaled).filter(|v| v.is_finite()).fold(0.0f64, f64::max);
+        let hover = resp.hover_pos();
+        let mut tip = None;
+        for e in &m.edges {
+            let (a, b) = (idx(&e.source), idx(&e.target));
+            if a == b && !self.self_loops { continue; }
+            let col = if e.sign > 0 { pal.success } else { pal.danger };
+            let hl = on_loop(a, b);
+            let w = if self.scaled && max > 0.0 && e.scaled.is_finite() { 1.0 + 6.0 * (e.scaled / max) as f32 } else { 2.0 } + if hl { 2.0 } else { 0.0 };
+            let col = if self.picked.is_some() && !hl { col.gamma_multiply(0.3) } else { col };
+            let st = Stroke::new(w, col);
+            let (p, q) = (at(self.pos[a]), at(self.pos[b]));
+            let near;
+            if a == b {
+                let c = p + Vec2::new(0.0, -R - 9.0);
+                painter.circle_stroke(c, 9.0, st);
+                near = hover.is_some_and(|h| (h.distance(c) - 9.0).abs() < 5.0);
+            } else {
+                // offset to the right of the direction, so a pair of opposite edges stays apart
+                let d = (q - p).normalized();
+                let off = Vec2::new(-d.y, d.x) * 5.0;
+                let (s, t) = (p + d * R + off, q - d * (R + 2.0) + off);
+                if e.sign_constancy == "changes" { painter.extend(egui::Shape::dashed_line(&[s, t], st, 6.0, 4.0)); } else { painter.line_segment([s, t], st); }
+                let n = Vec2::new(-d.y, d.x) * 7.0;
+                if e.sign > 0 {
+                    painter.add(egui::Shape::convex_polygon(vec![t, t - d * 11.0 + n, t - d * 11.0 - n], col, Stroke::NONE));
+                } else {
+                    painter.line_segment([t + n, t - n], Stroke::new(w.max(2.5), col));
+                }
+                near = hover.is_some_and(|h| { let v = h - s; let u = v.dot(t - s) / (t - s).length_sq(); (0.0..=1.0).contains(&u) && (s + (t - s) * u).distance(h) < 6.0 });
+            }
+            if near { tip = Some(e); }
+        }
+        for (i, nd) in m.nodes.iter().enumerate() {
+            let c = at(self.pos[i]);
+            painter.circle(c, R, pal.card, Stroke::new(1.5, pal.text_muted));
+            painter.text(c, egui::Align2::CENTER_CENTER, &nd.name, egui::FontId::proportional(13.0), pal.text);
+        }
+        if let Some(e) = tip {
+            let what = match e.sign_constancy.as_str() { "changes" => ", changes sign along the time course", "always_positive" | "always_negative" => ", same sign along the time course", _ => "" };
+            let rx: Vec<String> = e.contributing_reactions.iter().map(|c| format!("{} ({})", c.reaction, if c.sign > 0 { "+" } else { "−" })).collect();
+            let text = format!("{} {} {}\nJ = {}   scaled = {}{what}\nReactions: {}", e.source, arrow(e.sign), e.target, num(e.value), num(e.scaled),
+                               if rx.is_empty() { "-".into() } else { rx.join(", ") });
+            resp.on_hover_ui_at_pointer(|ui| { ui.label(text); });
+        }
+    }
+}

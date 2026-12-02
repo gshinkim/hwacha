@@ -65,6 +65,31 @@ fn plot_pdf_is_vector() {
 }
 
 #[test]
+fn white_plot_background_on_dark_theme() {
+    // #45: Preferences > Plot background white, dark theme: plots and their PDF are white with light-theme colours
+    let mut h = harness("bg");
+    h.state_mut().0.set_light(false);
+    h.state_mut().0.settings_mut().plot_bg = Some([255; 3]);
+    example(&mut h, Task::TimeCourse);
+    h.state_mut().0.show_tab(Tab::Plot);
+    h.run_steps(4);
+    let rg = |c: egui::Color32, op: &str| format!("{:.3} {:.3} {:.3} {op}", c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0);
+    let (white, text) = (rg(egui::Color32::WHITE, "rg"), rg(hwacha::app::theme(true).palette.text, "rg"));
+    let pdf = check_pdf(&h.state().1);
+    assert!(pdf.contains(&white), "2D plot has no white background");
+    assert!(pdf.contains(&format!("BT {text}")), "2D axis text is not dark");
+    assert!(pdf.contains(&rg(hwacha::workspaces::series_color(0, false), "RG")), "series not in light-theme colours");
+    h.state_mut().0.run_task(Task::Steady);
+    settle(&mut h);
+    h.state_mut().0.show_tab(Tab::Steady);
+    h.run_steps(3);
+    h.query_all_by_label("3D").last().unwrap().click();
+    h.run_steps(4);
+    let pdf = check_pdf(&h.state().1);
+    assert!(pdf.contains(&white) && pdf.contains(&format!("BT {text}")), "3D view not on white with dark text");
+}
+
+#[test]
 fn steady_state_3d_pdf() {
     let mut h = harness("3d");
     example(&mut h, Task::Steady);

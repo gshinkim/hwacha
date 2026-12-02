@@ -119,7 +119,7 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, anchor: egui::Pos2, p: 
     let mut load = false;
     if open {
         // a non-modal window, not a popover: each colour picker opens its own popover, which would close an outer one
-        let dark = ui.visuals().dark_mode;
+        let dark = crate::workspaces::plot_dark(ui.ctx());
         let pos = anchor + egui::vec2(0.0, 4.0);
         let view: Option<[f64; 2]> = ui.data(|d| d.get_temp(egui::Id::unique(format!("{id}_view"))));
         let max_h = (ui.ctx().content_rect().bottom() - pos.y - 12.0).max(160.0);
@@ -145,7 +145,7 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, anchor: egui::Pos2, p: 
                 section(ui, "Colours");
                 if scan {
                     ui.add(Select::new("scan_colors", &mut p.scan_colors).options(workspaces::SCAN_GRADIENTS.iter().enumerate().map(|(i, g)| (i, g.0)))
-                        .label("Scan colours")).on_hover_text("First scan value at the start, last at the end. Each further variable takes the next gradient.");
+                        .label("Scan colours")).on_hover_text("First scan value at the start, last at the end. Each variable has its own dash style.");
                 }
                 egui::ScrollArea::vertical().id_salt("graph_colours").max_height(240.0).show(ui, |ui| {
                     // data markers take their curve's colour, so they get no row of their own
@@ -509,14 +509,17 @@ impl State {
         let x = match &self.outcome { Some(Outcome::TimeCourse(_)) => t.columns.iter().position(|c| *c == x_name).unwrap_or(0), _ => 0 };
         let xs: Vec<f64> = t.column(x).collect();
         let per = match &self.outcome { Some(Outcome::Scan { per_value, .. }) => *per_value, _ => 0 };
+        // a scan keeps the variables selected when it ran: the Y Axis checkboxes hide the rest without a re-run (#44)
+        let sel = match &self.outcome { Some(Outcome::Scan { .. }) if self.project.is_some() => Some(self.selection()), _ => None };
+        let shown = |c: &String| sel.as_ref().is_none_or(|v| v.contains(&c.rsplit_once(" [").map_or(c.clone(), |(v, _)| v.to_string())));
         // column 0 is time (or the scanned value): never a curve, also when another variable is the x axis (#34)
-        let mut s: Vec<Series> = t.columns.iter().enumerate().filter(|(i, _)| *i != x && *i != 0).map(|(i, c)| {
+        let mut s: Vec<Series> = t.columns.iter().enumerate().filter(|(i, c)| *i != x && *i != 0 && shown(c)).map(|(i, c)| {
             let pts = xs.iter().zip(t.column(i)).filter(|(a, b)| a.is_finite() && b.is_finite()).map(|(a, b)| [*a, b]).collect();
             if per == 0 { return Series::line(c.clone(), pts); }
-            // time-course scan: solid lines on a gradient across the scan values, one gradient per variable (the 3D view still uses the slot); legend reads "[k1=0.1] S1"
+            // time-course scan: every variable on the chosen gradient across the scan values, told apart by dash (#44) (the 3D view still uses the slot); legend reads "[k1=0.1] S1"
             let name = c.rsplit_once(" [").map_or(c.clone(), |(v, k)| format!("[{k} {v}"));
-            let g = self.project.as_ref().map_or(0, |p| p.scan_colors) + (i - 1) % per;
-            Series { rgb: Some(workspaces::scan_color(g, (i - 1) / per, (t.columns.len() - 1) / per)), ..Series::line(name, pts).styled((i - 1) / per, 0) }
+            let g = self.project.as_ref().map_or(0, |p| p.scan_colors);
+            Series { rgb: Some(workspaces::scan_color(g, (i - 1) / per, (t.columns.len() - 1) / per)), ..Series::line(name, pts).styled((i - 1) / per, ((i - 1) % per % 3) as u8) }
         }).map(|mut s: Series| {
             if let Some(p) = &self.project {
                 s.width = p.line_width;

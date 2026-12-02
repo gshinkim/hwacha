@@ -138,7 +138,7 @@ pub fn selectors(rr: &RoadRunner, names: &[String]) -> Vec<String> {
 fn species(rr: &RoadRunner) -> Vec<String> { let mut s = rr.floating_ids(); s.extend(rr.boundary_ids()); s }
 
 /// variableValues (+ the scan point) onto `rr`; returns whether an init(...) value was set.
-fn apply(rr: &mut RoadRunner, values: &Values, scan: &Option<ScanOptions>) -> Result<bool, Error> {
+pub(crate) fn apply(rr: &mut RoadRunner, values: &Values, scan: &Option<ScanOptions>) -> Result<bool, Error> {
     let mut items = values.clone();
     if let Some(s) = scan {
         items.retain(|(k, _)| *k != s.varying_parameter);
@@ -156,7 +156,7 @@ fn apply(rr: &mut RoadRunner, values: &Values, scan: &Option<ScanOptions>) -> Re
     Ok(init)
 }
 
-fn rows(m: &Matrix) -> Vec<Vec<f64>> { (0..m.nr).map(|i| m.data[i * m.nc..(i + 1) * m.nc].to_vec()).collect() }
+pub(crate) fn rows(m: &Matrix) -> Vec<Vec<f64>> { (0..m.nr).map(|i| m.data[i * m.nc..(i + 1) * m.nc].to_vec()).collect() }
 
 fn named(m: Matrix) -> NamedMatrix { NamedMatrix { values: rows(&m), rows: m.rows, columns: m.cols } }
 

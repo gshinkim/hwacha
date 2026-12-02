@@ -196,7 +196,7 @@ impl Workspace for Stochastic {
         if let Some(e) = &self.error {
             Callout::new(CalloutTone::Danger).title("Stochastic run failed").body(e.clone()).tinted().show(ui, |_| {});
         }
-        let dark = ui.visuals().dark_mode;
+        let dark = crate::workspaces::plot_dark(ui.ctx());
         // an X Axis variable picked after the run is not in it yet: time until the next run
         let x = self.result.as_ref().and_then(|tc| tc.column_names.iter().find(|c| **c == ctx.x_axis)).map_or("time", |c| c.as_str());
         let mut series = self.result.as_ref().map_or(vec![], |tc| series(tc, x, Show { traces: self.traces, mean: self.show_mean, sd: self.show_sd, steps: self.events }, dark));

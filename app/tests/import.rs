@@ -1,7 +1,9 @@
-//! SBML import end to end (file -> Antimony project -> time course) and the BioModels dialog.
+//! SBML import end to end (file -> Antimony project -> time course), the BioModels dialog and toolbar box.
 //! `UPDATE_SNAPSHOTS=true cargo test --test import` rewrites tests/snapshots/biomodels_*.png.
+use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 use hwacha::biomodels::BioModels;
+use hwacha_sbml_import::biomodels;
 use hwacha::{HwachaApp, ModelStatus};
 
 fn harness(tag: &str, light: bool) -> Harness<'static, HwachaApp> {
@@ -78,8 +80,8 @@ fn dropped_file_imports() {
 
 fn dialog(light: bool) {
     let t = if light { "light" } else { "dark" };
-    let recorded = include_str!("../../engine/features/sbmlimport/tests/fixtures/biomodels-search-goldbeter.json");
-    let hits = hwacha_sbml_import::biomodels::parse_search(recorded).unwrap();
+    let recorded = include_str!("../../engine/features/sbmlimport/tests/fixtures/biomodels-index.json");
+    let hits = biomodels::filter(&biomodels::parse_index(recorded).unwrap(), "Goldbeter", 50);
     let mut h = harness(&format!("bm-{t}"), light);
     settle(&mut h);
     h.state_mut().show_biomodels(BioModels::with_results("Goldbeter", hits));
@@ -92,3 +94,17 @@ fn biomodels_dialog_dark() { dialog(false) }
 
 #[test]
 fn biomodels_dialog_light() { dialog(true) }
+
+#[test]
+fn biomodels_toolbar_box_lists_matches() {
+    biomodels::set_index(biomodels::parse_index(include_str!("../../engine/features/sbmlimport/tests/fixtures/biomodels-index.json")).unwrap());
+    let mut h = harness("bm-bar", false);
+    settle(&mut h);
+    h.get_by(|n| n.placeholder() == Some("Search BioModels")).click();
+    h.run_steps(2);
+    h.event(egui::Event::Text("repressilator".into()));
+    h.run_steps(4);
+    h.snapshot("biomodels_toolbar");
+    assert!(h.query_by_label("BIOMD0000000012  Elowitz2000 - Repressilator").is_some(), "the match drops down under the box");
+    assert!(h.query_by_label_contains("Goldbeter").is_none(), "only matches are listed");
+}
