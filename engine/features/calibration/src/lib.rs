@@ -31,6 +31,7 @@ pub const FINE_POINTS: usize = 201;
 /// Every method runs on the engine's fitting core (src/nitro.rs).
 pub const METHODS: [&str; 10] = ["trf", "lm", "lbfgsb", "nelder", "de", "multistart", "hybrid", "ultra", "pso", "shade"];
 pub const OBJECTIVES: [&str; 3] = ["sse", "wlsq", "gauss_nll"];
+pub const WEIGHTINGS: [&str; 5] = ["uniform", "mean", "meansq", "sd", "estimate"];
 
 pub fn handlers() -> Vec<(&'static str, Handler)> {
     vec![("calib.parseData", data::parse_data), ("calib.suggestMapping", data::suggest_mapping),
@@ -106,6 +107,47 @@ fn arr(v: &Value) -> Result<Vec<f64>, String> {
 
 fn obj(v: &Value) -> Vec<(&String, &Value)> { v.as_object().map_or(vec![], |o| o.iter().collect()) }
 
+// ---------------------------------------------------------------- weighting
+
+/// An experiment's weighting: its own, else what the old top-level `objective` meant (`sse` uniform, `wlsq` the
+/// imported sd, internally "imported"; `gauss_nll` estimate), else relative to the mean.
+fn weighting<'a>(problem: &'a Value, e: &'a Value) -> &'a str {
+    e["weighting"].as_str().unwrap_or(match problem["objective"].as_str() {
+        Some("sse") => "uniform", Some("wlsq") => "imported", Some("gauss_nll") => "estimate", _ => "mean" })
+}
+
+fn multiplier(e: &Value) -> f64 { e["multiplier"].as_f64().unwrap_or(1.0) }
+
+/// Per-point sigma of one observable: the imported sd if given, else from the weighting over the observed values
+/// (a zero or undefined mean or SD falls back to 1), divided by sqrt(multiplier). None: estimated in the fit.
+fn sigma_of(w: &str, mult: f64, y: &[f64], sd: Option<&Vec<f64>>) -> Option<Vec<f64>> {
+    if let Some(sd) = sd { return Some(sd.iter().map(|s| s / mult.sqrt()).collect()); }
+    let v: Vec<f64> = y.iter().copied().filter(|v| v.is_finite()).collect();
+    let n = v.len() as f64;
+    let mean = v.iter().sum::<f64>() / n;
+    let s = match w {
+        "estimate" => return None,
+        "mean" => v.iter().map(|x| x.abs()).sum::<f64>() / n,
+        "meansq" => (v.iter().map(|x| x * x).sum::<f64>() / n).sqrt(),
+        "sd" => (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt(),
+        _ => 1.0,
+    };
+    Some(vec![if s > 0.0 && s.is_finite() { s } else { 1.0 } / mult.sqrt(); y.len()])
+}
+
+/// Each observable's per-point sigma, experiments in order (NaN where it is estimated).
+pub fn sigmas(problem: &Value) -> Result<Vec<Vec<f64>>, String> {
+    let mut out = vec![];
+    for e in problem["experiments"].as_array().map_or(&[][..], |a| a) {
+        for (_, o) in obj(&e["observables"]) {
+            let y = arr(&o["values"])?;
+            let sd = match o.get("sd").filter(|s| !s.is_null()) { Some(s) => Some(arr(s)?), None => None };
+            out.push(sigma_of(weighting(problem, e), multiplier(e), &y, sd.as_ref()).unwrap_or(vec![f64::NAN; y.len()]));
+        }
+    }
+    Ok(out)
+}
+
 // ---------------------------------------------------------------- model ids
 
 fn model_ids(rr: &RoadRunner) -> HashMap<String, String> {
@@ -139,13 +181,18 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
     else if !METHODS.contains(&meth_s) { errors.push(format!("method {} is not one of {}", py_repr(&method), METHODS.join(", "))); }
     if exps.is_empty() { errors.push("no experiments".into()); }
     let mut seen = vec![];
-    let (mut n_points, mut missing_sd) = (0usize, false);
+    let (mut n_points, mut missing_imported, mut missing_est) = (0usize, false, false);
     let mut defaults: Vec<(String, f64)> = vec![];
     for e in &exps {
         let eid = e.get("id").cloned().unwrap_or(Value::Null);
         if !truthy(Some(&eid), false) || seen.contains(&eid) { errors.push(format!("experiment id {} is missing or duplicated", py_repr(&eid))); }
         seen.push(eid.clone());
         let eid = py_str(&eid);
+        let w = weighting(problem, e);
+        if e.get("weighting").is_some_and(|v| !v.is_null() && !v.as_str().is_some_and(|w| WEIGHTINGS.contains(&w))) {
+            errors.push(format!("{eid}: weighting {} is not one of {}", py_repr(&e["weighting"]), WEIGHTINGS.join(", ")));
+        }
+        if e.get("multiplier").is_some_and(|v| !v.is_null() && !v.as_f64().is_some_and(|m| m > 0.0 && m.is_finite())) { errors.push(format!("{eid}: multiplier must be a positive number")); }
         let t = match arr(&e["time"]) { Ok(t) => t, Err(m) => { errors.push(format!("{eid}: time: {m}")); continue; } };
         if t.is_empty() { errors.push(format!("{eid}: no time points")); }
         else if !t.iter().all(|v| v.is_finite()) || t.windows(2).any(|w| w[1] - w[0] <= 0.0) || t[0] < 0.0 {
@@ -177,7 +224,7 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
             if !vals.is_empty() && !vals.iter().any(|v| v.is_finite()) { errors.push(format!("{eid}: column '{oid}' has no values")); }
             n_points += vals.iter().filter(|v| v.is_finite()).count();
             match o.get("sd").filter(|s| !s.is_null()) {
-                None => missing_sd = true,
+                None => { missing_imported |= w == "imported"; missing_est |= w == "estimate"; }
                 Some(sd) => {
                     let sd = arr(sd).unwrap_or_default();
                     if sd.len() != t.len() { errors.push(format!("{eid}/{oid}: sd length {} != {}", sd.len(), t.len())); }
@@ -188,12 +235,12 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
             }
         }
     }
-    if obj_s == "wlsq" && missing_sd { errors.push("wlsq needs sd for every observable; use sse or gauss_nll (which estimates sigma) otherwise".into()); }
-    if obj_s == "gauss_nll" && missing_sd && (meth_s == "trf" || meth_s == "lm") {
+    if missing_imported { errors.push("wlsq needs sd for every observable; use sse or gauss_nll (which estimates sigma) otherwise".into()); }
+    if missing_est && (meth_s == "trf" || meth_s == "lm") {
         errors.push("gauss_nll with unknown sd is not a sum of squares; choose lbfgsb, nelder, de, pso or multistart/hybrid with local lbfgsb".into());
     }
     let local = problem["options"].get("local").and_then(Value::as_str);
-    if obj_s == "gauss_nll" && missing_sd && ["multistart", "hybrid", "ultra"].contains(&meth_s) && matches!(local, Some("trf" | "lm")) {
+    if missing_est && ["multistart", "hybrid", "ultra"].contains(&meth_s) && matches!(local, Some("trf" | "lm")) {
         warnings.push(format!("gauss_nll with unknown sd is not a sum of squares; local optimizer {} replaced by lbfgsb", local.unwrap()));
     }
     let pids: Vec<String> = params.iter().filter(|p| truthy(p.get("fit"), true) || p.get("value").is_some_and(|v| !v.is_null()))
@@ -248,7 +295,8 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
 
 // ---------------------------------------------------------------- compiled problem
 
-struct Obs { id: String, expr: expr::Expr, cols: Vec<usize>, y: Vec<f64>, sd: Option<Vec<f64>>, mask: Vec<bool> }
+/// `sigma`: per point (None: estimated); `rel`: the sigma is a relative weight (rescaled by the noise scale), not an imported sd
+struct Obs { id: String, expr: expr::Expr, cols: Vec<usize>, y: Vec<f64>, sigma: Option<Vec<f64>>, rel: bool, mask: Vec<bool> }
 struct Exp { id: String, cond: Vec<(String, f64)>, t: Vec<f64>, obs: Vec<Obs>, sel: Vec<String> }
 
 /// residuals (sim - data at observed points) per observable, in experiment order (PENALTY where a simulation failed)
@@ -274,7 +322,6 @@ impl Problem {
     /// `problem` must have passed validate_problem on `rr`, a model loaded from `source`.
     pub fn new(problem: &Value, source: &str, mut rr: RoadRunner) -> Result<Problem, String> {
         let ids = model_ids(&rr);
-        let objective = problem["objective"].as_str().unwrap_or("sse").to_string();
         let params = problem["parameters"].as_array().cloned().unwrap_or_default();
         let mut fixed = vec![];
         let mut fit = vec![];
@@ -294,7 +341,10 @@ impl Problem {
         rr.reset_all()?;
         let mut cond_defaults: Vec<(String, f64)> = vec![];
         let mut exps = vec![];
+        let mut estimate = false;
         for e in problem["experiments"].as_array().cloned().unwrap_or_default() {
+            let (w, mult) = (weighting(problem, &e), multiplier(&e));
+            estimate |= w == "estimate";
             let cond: Vec<(String, f64)> = obj(&e["conditions"]).into_iter().map(|(k, v)| Ok((k.clone(), float(v)?))).collect::<Result<_, String>>()?;
             for (k, _) in &cond { if !cond_defaults.iter().any(|(x, _)| x == k) { cond_defaults.push((k.clone(), rr.get_value(k)?)); } }
             let mut parsed = vec![];
@@ -303,17 +353,21 @@ impl Problem {
                 let (tree, names) = expr::parse(ex)?;
                 let y = arr(&o["values"])?;
                 let sd = match o.get("sd").filter(|s| !s.is_null()) { Some(s) => Some(arr(s)?), None => None };
-                parsed.push((oid.clone(), tree, names, y, sd));
+                let rel = sd.is_none() && w != "estimate";
+                let sigma = sigma_of(w, mult, &y, sd.as_ref());
+                parsed.push((oid.clone(), tree, names, y, sigma, rel));
             }
             let mut sel: Vec<String> = parsed.iter().flat_map(|p| p.2.iter().map(|n| ids[n].clone())).chain(["time".to_string()]).collect();
             sel.sort();
             sel.dedup();
-            let obs = parsed.into_iter().map(|(id, tree, names, y, sd)| Obs {
+            let obs = parsed.into_iter().map(|(id, tree, names, y, sigma, rel)| Obs {
                 cols: names.iter().map(|n| sel.iter().position(|s| *s == ids[n]).unwrap()).collect(),
-                mask: y.iter().map(|v| v.is_finite()).collect(), id, expr: tree, y, sd,
+                mask: y.iter().map(|v| v.is_finite()).collect(), id, expr: tree, y, sigma, rel,
             }).collect();
             exps.push(Exp { id: py_str(&e["id"]), cond, t: arr(&e["time"])?, obs, sel });
         }
+        // the objective the weights amount to: an estimated sigma, only true SDs, or relative weights
+        let objective = if estimate { "gauss_nll" } else if exps.iter().all(|e: &Exp| e.obs.iter().all(|o| !o.rel)) { "wlsq" } else { "sse" }.to_string();
         Ok(Problem { source: source.into(), objective, fixed, ids: pids, log, lo, hi, theta0, exps, cond_defaults, pool: Mutex::new(vec![rr]) })
     }
 
@@ -384,7 +438,7 @@ pub fn run_fit(problem: &Value, source: &str, rr: RoadRunner, ctx: Option<&Ctx>)
     let method = problem["method"].as_str().unwrap_or("trf");
     let opt_ = &problem["options"];
     let asked = opt_["local"].as_str().filter(|s| !s.is_empty()).unwrap_or(if prob.objective == "gauss_nll" { "lbfgsb" } else { "trf" }).to_string();
-    let nosd = prob.obs_list().any(|o| o.sd.is_none());
+    let nosd = prob.obs_list().any(|o| o.sigma.is_none());
     let local_m = if prob.objective == "gauss_nll" && nosd && (asked == "trf" || asked == "lm") { "lbfgsb".to_string() } else { asked.clone() };
     let local_m = local_m.as_str();
     let replaced = if local_m != asked && ["multistart", "hybrid", "ultra"].contains(&method) {
@@ -555,7 +609,14 @@ fn h_import_petab(_: &Ctx, payload: &Value) -> Result<Value, Error> {
 }
 
 fn h_script(ctx: &Ctx, payload: &Value) -> Result<Value, Error> {
-    let m = problem_of(payload)?["method"].as_str().unwrap_or("");
+    let problem = problem_of(payload)?;
+    let m = problem["method"].as_str().unwrap_or("");
     if m == "pso" || m == "shade" { return Err(Error::value(format!("the Python reproduction (scipy) has no {m}; export the JSON instead"))); }
+    // the script reads only `objective`: sse (sigma 1, sd ignored), wlsq (the sd) or gauss_nll (the sd, else estimated)
+    let py = match problem["objective"].as_str() { Some("wlsq") => "imported", Some("gauss_nll") => "estimate", _ => "uniform" };
+    let sd = |e: &Value| obj(&e["observables"]).iter().any(|(_, o)| o.get("sd").is_some_and(|s| !s.is_null()));
+    if problem["experiments"].as_array().map_or(&[][..], |a| a).iter().any(|e| weighting(problem, e) != py || multiplier(e) != 1.0 || (py == "uniform" && sd(e))) {
+        return Err(Error::value("the Python script cannot express relative weighting"));
+    }
     Ok(json!({"python": python_script(&ctx.source().unwrap_or_default(), problem_of(payload)?)}))
 }

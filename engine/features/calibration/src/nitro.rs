@@ -32,6 +32,8 @@ pub struct Mapped {
     at: Vec<(usize, usize, usize)>,
     /// observables whose sigma is estimated: (experiment, observable, free index)
     sigma: Vec<(usize, usize, usize)>,
+    /// measurement k has a relative sigma (rescaled by `noise_scale`), not an imported sd or an estimated one
+    rel: Vec<bool>,
     /// start: the fitted model parameters on their scales, then each estimated sigma (log10)
     x0: Vec<f64>,
 }
@@ -64,13 +66,13 @@ pub fn map(old: &Old, source: &str) -> Result<Mapped, String> {
     let conditions = old.exps.iter().map(|e| (e.id.clone(), e.cond.iter().map(|(k, v)| (base_id(k), V::Num(*v))).collect())).collect();
     // an estimated sigma starts at the residual RMS at the start values, within [1e-8, 10] x the data's largest |value|
     let raw = old.raw_many(&[old.theta0.clone()]).remove(0);
-    let (mut observables, mut measurements, mut at, mut sigma, mut x0) = (vec![], vec![], vec![], vec![], old.theta0.clone());
+    let (mut observables, mut measurements, mut at, mut sigma, mut rel, mut x0) = (vec![], vec![], vec![], vec![], vec![], old.theta0.clone());
     let mut k = 0;
     for (ei, e) in old.exps.iter().enumerate() {
         for (oi, o) in e.obs.iter().enumerate() {
             let id = format!("o{ei}_{oi}");
             let names: Vec<String> = o.cols.iter().map(|&c| e.sel[c].trim_matches(['[', ']']).to_string()).collect();
-            let est = old.objective == "gauss_nll" && o.sd.is_none();
+            let est = o.sigma.is_none();
             let sid = format!("hwacha_sigma_{id}");
             if est {
                 let scale = o.y.iter().filter(|v| v.is_finite()).fold(0.0, |a: f64, v| a.max(v.abs()));
@@ -83,29 +85,33 @@ pub fn map(old: &Old, source: &str) -> Result<Mapped, String> {
                 params.push(ParamDef { id: sid.clone(), scale: Scale::Log10, lb: lo, ub: hi, nominal: s0.clamp(lo, hi), estimate: true, prior: None });
             }
             k += 1;
-            let noise_formula = if old.objective == "sse" { "1".to_string() } else { format!("noiseParameter1_{id}") };
-            observables.push(ObservableDef { id: id.clone(), formula: formula(&o.expr, &names), noise_formula, noise: Noise::Normal, transform: Scale::Lin });
+            observables.push(ObservableDef { id: id.clone(), formula: formula(&o.expr, &names), noise_formula: format!("noiseParameter1_{id}"), noise: Noise::Normal, transform: Scale::Lin });
             for i in (0..o.y.len()).filter(|&i| o.mask[i]) {
-                let noise_parameters = match (&o.sd, old.objective.as_str()) {
-                    (_, "sse") => vec![],
-                    (Some(sd), _) => vec![V::Num(sd[i])],
-                    (None, _) => vec![V::Par(sid.clone())],
-                };
+                let noise_parameters = vec![match &o.sigma { Some(s) => V::Num(s[i]), None => V::Par(sid.clone()) }];
                 measurements.push(Measurement { condition: e.id.clone(), observable: id.clone(), time: e.t[i], value: o.y[i], noise_parameters, ..Default::default() });
                 at.push((ei, oi, i));
+                rel.push(o.rel);
             }
         }
     }
     let def = ProblemDef { sbml, params, conditions, observables, measurements, start_times: vec![] };
     let p = fit::Problem::new(def.clone())?;
-    Ok(Mapped { def, p, at, sigma, x0 })
+    Ok(Mapped { def, p, at, sigma, rel, x0 })
+}
+
+/// The noise scale sqrt(weighted SSR / (N - k)) at `theta` (all free parameters, estimated sigmas included), k the
+/// fitted model parameters; 1 when no sigma is relative. Relative sigmas are multiplied by it before `fisher`.
+pub fn noise_scale(prob: &Mapped, theta: &[f64]) -> f64 {
+    if !prob.rel.contains(&true) { return 1.0; }
+    let dof = prob.at.len().saturating_sub(prob.x0.len() - prob.sigma.len()).max(1) as f64;
+    prob.p.residual_table(theta).map_or(f64::NAN, |t| (t.iter().map(|r| r[4] * r[4]).sum::<f64>() / dof).sqrt())
 }
 
 /// Evaluation counters, progress frames and cancel for the engine's optimizers.
 struct Run<'a> { p: &'a fit::Problem, ctx: Option<&'a Ctx>, gauss: bool, c0: f64, evals: AtomicUsize, fails: AtomicUsize, best: Mutex<(f64, Instant)> }
 
 impl Run<'_> {
-    /// Hwacha's cost from the engine's objective: sse and wlsq are 2 (nllh - constant), gauss_nll is nllh.
+    /// Hwacha's cost from the engine's objective: sse and wlsq are 2 (nllh - constant) = weighted SSR, gauss_nll is nllh.
     fn h(&self, nllh: f64) -> f64 { if self.gauss { nllh } else { 2.0 * (nllh - self.c0) } }
     fn eval(&self, x: &[f64], grad: bool, res: bool) -> Option<fit::Eval> {
         self.evals.fetch_add(1, Relaxed);
@@ -177,7 +183,7 @@ pub fn run(old: &Old, mp: &Mapped, method: &str, local_m: &str, opts: &Value, ct
     let (lb, ub) = p.bounds();
     let seed = opts["seed"].as_f64().unwrap_or(0.0) as u64;
     let maxiter = opts["maxiter"].as_f64().filter(|m| *m != 0.0).map(|m| m as usize);
-    // the constant of nllh = 0.5 |res|^2 + c0 (sigma 1 for sse, the given sd for wlsq)
+    // the constant of nllh = 0.5 |res|^2 + c0 (each fixed sigma)
     let c0 = mp.def.measurements.iter().map(|m| match m.noise_parameters.first() { Some(V::Num(s)) => s.ln(), _ => 0.0 }).sum::<f64>()
         + 0.5 * mp.at.len() as f64 * std::f64::consts::TAU.ln();
     let run = Run { p, ctx, gauss: old.objective == "gauss_nll", c0, evals: AtomicUsize::new(0), fails: AtomicUsize::new(0),
@@ -262,11 +268,11 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
     }
     let n = mp.at.len();
     let col = |c: usize| table.as_ref().map(|t| t.iter().map(|r| r[c] * r[c]).sum::<f64>());
-    let sse = col(3);
-    let cost = match old.objective.as_str() { "sse" => sse, "wlsq" => col(4), _ => ev.as_ref().ok().map(|e| e.nllh) };
+    let (sse, wssr) = (col(3), col(4));
+    let cost = if old.objective == "gauss_nll" { ev.as_ref().ok().map(|e| e.nllh) } else { wssr };
     let rmse = sse.filter(|_| n > 0).map(|s| (s / n as f64).sqrt());
-    // log-likelihood the objective implies: sse estimates one pooled sigma (one more parameter)
-    let ll = match (old.objective.as_str(), sse, &ev) {
+    // log-likelihood the objective implies: relative weights (sse) estimate one pooled scale (one more parameter)
+    let ll = match (old.objective.as_str(), wssr, &ev) {
         ("sse", Some(s), _) => Some(-0.5 * n as f64 * ((std::f64::consts::TAU * (s / n as f64).max(1e-300)).ln() + 1.0)),
         (_, _, Ok(e)) if old.objective != "sse" => Some(-e.nllh),
         _ => None,
@@ -276,15 +282,27 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
     let num = |v: f64| if v.is_finite() { json!(v) } else { Value::Null };
     let sigmas: Vec<f64> = mp.sigma.iter().map(|s| 10f64.powf(x[s.2])).collect();
 
-    // Fisher intervals on the model parameters, sigma fixed at its estimate; sse scales them by the pooled sigma
-    let ci_p = if mp.sigma.is_empty() { None } else {
+    // Fisher intervals on the model parameters: estimated sigmas fixed at their estimates, relative sigmas
+    // multiplied by the noise scale (imported sds kept)
+    let scale = noise_scale(mp, x);
+    let share = table.as_ref().map(|t| {
+        let mut m = Map::new();
+        for (ei, e) in old.exps.iter().enumerate() {
+            let s: f64 = mp.at.iter().zip(t).filter(|(a, _)| a.0 == ei).map(|(_, r)| r[4] * r[4]).sum();
+            m.insert(e.id.clone(), num(100.0 * s / wssr.unwrap()));
+        }
+        m
+    });
+    let ci_p = if mp.sigma.is_empty() && scale == 1.0 { None } else {
         let mut def = mp.def.clone();
         for ((_, _, f), s) in mp.sigma.iter().zip(&sigmas) { let r = &mut def.params[np + old.fixed.len() + (f - np)]; r.estimate = false; r.nominal = *s; }
+        for (m, _) in def.measurements.iter_mut().zip(&mp.rel).filter(|(_, r)| **r) {
+            if let Some(V::Num(s)) = m.noise_parameters.first_mut() { *s *= scale; }
+        }
         fit::Problem::new(def).ok()
     };
     let cp = ci_p.as_ref().unwrap_or(p);
     let th = &x[..np];
-    let scale = if old.objective == "sse" { sse.map_or(f64::NAN, |s| (s / n.saturating_sub(np).max(1) as f64).sqrt()) } else { 1.0 };
     let (mut cond, mut ci, mut why) = (None, vec![Value::Null; np], None::<String>);
     match cp.evaluate(th, false, true) {
         Err(e) => why = Some(format!("the Jacobian could not be computed ({e})")),
@@ -299,7 +317,7 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
                 if c.is_finite() && c < COND_MAX && n > np {
                     match fisher(cp, th, 0.95) {
                         Ok(f) => for j in (0..np).filter(|&j| f.identifiable[j]) {
-                            let h = (f.upper[j] - th[j]) * scale;
+                            let h = f.upper[j] - th[j];
                             let (mut lo, mut hi) = (th.to_vec(), th.to_vec());
                             lo[j] -= h;
                             hi[j] += h;
@@ -370,7 +388,7 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
         sig.entry(e.id.clone()).or_insert_with(|| json!({}))[e.obs[*oi].id.as_str()] = json!(s);
     }
     let noise = match old.objective.as_str() {
-        "sse" => "sigma fixed to 1",
+        "sse" => "relative weights, rescaled by sqrt(weighted SSR / (N - k)) for the intervals",
         "wlsq" => "sigma = the given sd",
         _ if mp.sigma.is_empty() => "sigma = the given sd",
         _ => "sigma estimated per experiment and observable without sd (fitted jointly)",
@@ -379,7 +397,7 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
            "aic": ic.map(|c| num(c.0)), "aicc": ic.map(|c| num(c.1)), "bic": ic.map(|c| num(c.2)),
            "nEvals": run.evals.load(Relaxed), "nFailures": nf, "conditionNumber": cond, "starts": starts,
            "trajectories": traj, "residuals": resid, "nPoints": n, "objective": old.objective,
-           "sigma": sig, "noise": noise, "derivatives": "sensitivities"})
+           "sigma": sig, "noise": noise, "derivatives": "sensitivities", "share": share})
 }
 
 /// calib.importPetab: a PEtab problem (YAML; v1 or v2, read by the engine's `fit::petab::load`) as Hwacha's

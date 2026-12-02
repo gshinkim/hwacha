@@ -38,11 +38,17 @@ Time-course fields, all optional: `startTime` (0), `endTime` (20), `numberOfPoin
 Problem (sent by UI, also the JSON export format):
 ```json
 {"experiments":[{"id":"exp1","conditions":{"init([S1])":5},"time":[0,1,2],
+   "weighting":"uniform"|"mean"|"meansq"|"sd"|"estimate","multiplier":1,
    "observables":{"S1":{"expr":"S1","values":[..],"sd":[..]|null}}}],
  "parameters":[{"id":"k1","value":0.3,"lower":1e-3,"upper":10,"scale":"log10"|"lin","fit":true,"boundSource":"heuristic"|"user"}],
  "objective":"sse"|"wlsq"|"gauss_nll","method":"trf"|"lm"|"lbfgsb"|"nelder"|"de"|"multistart"|"hybrid"|"ultra"|"pso"|"shade",
  "options":{"starts":20,"sampler":"lhs"|"sobol"|"random","seed":0,"maxiter":null,"local":"trf"}}
 ```
+- Weighting (per experiment, default `mean`): each observable's sigma is its imported `sd` if given, else `mean` |y|,
+  `meansq` sqrt(mean y²), `sd` the SD of y (over the observed values; a zero mean or SD gives 1), `uniform` 1, or
+  `estimate` one fitted sigma (as `gauss_nll`); then divided by sqrt(`multiplier`, default 1). With `weighting` absent,
+  the old top-level `objective` maps: `sse` → uniform, `wlsq` → the imported sd (required), `gauss_nll` → estimate.
+  Relative sigmas (not imported, not estimated) are multiplied by sqrt(weighted SSR / (N − k)) before the intervals.
 - `calib.parseData` {text, filename?, format?:"csv"|"tsv"|"json"} → {columns, rows, cells, errors, layout:"wide"|"long", timeColumn, notes[]}
   (`rows` hold numbers or null; a cell `v +/- e` or `v±e` reads as v; `cells` [[string]] are the raw body texts, row-major, aligned
   with `rows`; `errors` [{row, column, message:"not a number: '<text>'"}] list unreadable cells in columns that also hold numbers)
@@ -53,10 +59,13 @@ Problem (sent by UI, also the JSON export format):
   `{status:"converged"|"maxiter"|"failed"|"cancelled", message, parameters:[{id,estimate,ci95:[lo,hi]|null,atBound}],
     cost, rmse, aic, aicc?, bic, nEvals, nFailures, runtimeSec, conditionNumber, starts:[{cost,status}],
     trajectories:{expId:{time:[...], obsId:[...]}}, residuals:{expId:{obsId:[...]}}, antimony:"<model with estimates>",
-    sigma?:{expId:{obsId:σ}} (estimated sigmas), noise?:"how sigma was obtained", derivatives?:"sensitivities"}`
+    sigma?:{expId:{obsId:σ}} (estimated sigmas), noise?:"how sigma was obtained", derivatives?:"sensitivities",
+    share?:{expId:percent} (each experiment's weighted SSR / total × 100), objective:"sse"|"wlsq"|"gauss_nll" (what the weights
+    amount to: relative weights, only imported sds, or an estimated sigma); cost is the weighted SSR, or the nllh for gauss_nll}`
   (the optional fields come from engine methods; `aicc` comes from every method and is null when n ≤ k+1)
 - `calib.importPetab` {path} → {problem, antimony, notes[]} (PEtab YAML via the engine's PEtab reader; refused with reasons where Hwacha's problem cannot hold it)
-- `calib.script` {problem} → {python:"..."} (standalone `tellurium_nitro` + scipy reproduction for the user to run; not for pso/shade)
+- `calib.script` {problem} → {python:"..."} (standalone `tellurium_nitro` + scipy reproduction for the user to run; not for pso/shade;
+  refused with `the Python script cannot express relative weighting` unless every experiment's weighting is what `objective` means to the script and its multiplier is 1)
 
 ### Validation (`val.*`, crate `engine/features/validation`)
 Each check is a module with a `TOOL {id, name, question, inputs:["model"|"data"], status:"prototype"|"proposed"|"port", help:["one line per check"]}`

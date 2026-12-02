@@ -1,6 +1,6 @@
 //! Port of tests/test_calibration.py (minus calib.script and the Python batch-engine parity), plus a
 //! recovery test for every method: each must recover known parameters from noise-free synthetic data.
-use hwacha_calibration::{handlers, run_fit, substitute_antimony, validate_problem, COND_MAX, FINE_POINTS};
+use hwacha_calibration::{handlers, run_fit, sigmas, substitute_antimony, validate_problem, COND_MAX, FINE_POINTS};
 use hwacha_engine::{load, serde_json::{json, Value}, Ctx, Session};
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex};
 
@@ -336,4 +336,82 @@ fn empty_column_is_validation_error() {
     e["observables"]["S1"]["values"] = json!(vec![Value::Null; t().len()]);
     let (errs, _) = validate_problem(&json!({"experiments": [e], "parameters": params(&[("k1", 0.3)]), "objective": "sse", "method": "trf"}), &mut load(ANT).unwrap());
     assert!(errs.iter().any(|m| m == "a: column 'S1' has no values"), "{errs:?}");
+}
+
+fn noisy(id: &str, amp: f64) -> Value {
+    let mut e = exp(id, &[], &["S1", "S2"], ANT, &TRUE);
+    for (j, s) in ["S1", "S2"].iter().enumerate() {
+        let v: Vec<f64> = e["observables"][s]["values"].as_array().unwrap().iter().enumerate()
+            .map(|(i, x)| x.as_f64().unwrap() + amp * (1.3 * i as f64 + j as f64).sin()).collect();
+        e["observables"][s]["values"] = json!(v);
+    }
+    e
+}
+
+fn one_obs(values: Value, extra: Value) -> Value {
+    let mut e = json!({"id": "e", "time": [0, 1, 2], "observables": {"S1": {"values": values}}});
+    for (k, v) in extra.as_object().unwrap() { e[k] = v.clone(); }
+    json!({"experiments": [e], "parameters": params(&[("k1", 0.3)])})
+}
+
+#[test]
+fn relative_mean_weights() {
+    assert_eq!(sigmas(&one_obs(json!([2, 4, 6]), json!({}))).unwrap(), vec![vec![4.0; 3]]);
+    assert_eq!(sigmas(&one_obs(json!([0, 0, null]), json!({"weighting": "mean"}))).unwrap(), vec![vec![1.0; 3]]);
+}
+
+#[test]
+fn multiplier_scales_sigma() {
+    assert_eq!(sigmas(&one_obs(json!([2, 4, 6]), json!({"multiplier": 4}))).unwrap(), vec![vec![2.0; 3]]);
+}
+
+#[test]
+fn old_objective_maps() {
+    let mut a = base();
+    a["experiments"] = json!([noisy("e1", 0.05)]);
+    let mut b = a.clone();
+    b.as_object_mut().unwrap().remove("objective");
+    b["experiments"][0]["weighting"] = json!("uniform");
+    let (ra, rb) = (fit(&a), fit(&b));
+    assert!((ra["cost"].as_f64().unwrap() - rb["cost"].as_f64().unwrap()).abs() < 1e-12, "{} {}", ra["cost"], rb["cost"]);
+    assert_eq!(sigmas(&a).unwrap(), vec![vec![1.0; 21]; 2]);
+}
+
+#[test]
+fn imported_sd_not_rescaled() {
+    // the same sigma 0.05, imported (a true SD) or as uniform weights x multiplier 400 (relative, rescaled)
+    let mut a = base();
+    let mut e = noisy("e1", 0.2);
+    for s in ["S1", "S2"] { e["observables"][s]["sd"] = json!(vec![0.05; 21]); }
+    a["experiments"] = json!([e]);
+    let mut b = base();
+    let mut e = noisy("e1", 0.2);
+    e["weighting"] = json!("uniform");
+    e["multiplier"] = json!(400);
+    b["experiments"] = json!([e]);
+    let (ra, rb) = (fit(&a), fit(&b));
+    let half = |r: &Value, j: usize| { let c = r["parameters"][j]["ci95"].as_array().unwrap(); (c[1].as_f64().unwrap() / c[0].as_f64().unwrap()).log10() };
+    let s = (rb["cost"].as_f64().unwrap() / (42.0 - 2.0)).sqrt();
+    assert!(s > 2.0, "{s}");
+    for j in 0..2 { assert!((half(&rb, j) / half(&ra, j) - s).abs() < 1e-6 * s, "{} {} {s}", half(&ra, j), half(&rb, j)); }
+}
+
+#[test]
+fn share_sums_to_100() {
+    let mut p = base();
+    p["experiments"] = json!([noisy("a", 0.05), noisy("b", 0.2)]);
+    let r = fit(&p);
+    let sh = r["share"].as_object().unwrap();
+    assert_eq!(sh.len(), 2);
+    assert!((sh.values().map(|v| v.as_f64().unwrap()).sum::<f64>() - 100.0).abs() < 1e-9, "{sh:?}");
+}
+
+#[test]
+fn script_refuses_relative() {
+    let f = handlers().into_iter().find(|h| h.0 == "calib.script").unwrap().1;
+    let mut p = base();
+    p["experiments"][0]["weighting"] = json!("mean");
+    let e = f(&Ctx::for_source(ANT).unwrap(), &json!({"problem": p})).unwrap_err();
+    assert!(e.message.contains("the Python script cannot express relative weighting"), "{}", e.message);
+    assert!(f(&Ctx::for_source(ANT).unwrap(), &json!({"problem": base()})).is_ok());
 }
