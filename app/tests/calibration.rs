@@ -550,3 +550,29 @@ fn bootstrap_cancel_returns_idle() {
     assert!(!h.get_by_label("Run fit").accesskit_node().is_disabled());
     assert!(h.query_all_by_label_contains("cancelled: only the part that finished is shown").next().is_some(), "says the result is partial");
 }
+
+/// The fit plot's y range (the shared plot helper keeps the range shown).
+fn fit_view(h: &Harness<'_, HwachaApp>) -> [f64; 2] { h.ctx.data(|d| d.get_temp::<[f64; 2]>(egui::Id::unique("cal_fit_view"))).expect("the fit plot") }
+
+/// A point's error bar counts in the autoscale: 1 ± 5 shows -4 to 6.
+#[test]
+fn error_bars_in_bounds() {
+    let mut h = pasted(false, "errbar");
+    set_cell(&mut h, "S2 (uM) row 0", "1 +/- 5");
+    steps_until(&mut h, "suggested parameters and validation", |h| h.query_by_label("Problem is valid.").is_some());
+    run_fit(&mut h);
+    let [lo, hi] = fit_view(&h);
+    assert!(lo <= -4.0 && hi >= 6.0, "y range {lo}..{hi}");
+}
+
+/// A legend click hides a series: it stays listed and the autoscale leaves it out.
+#[test]
+fn hidden_series_out_of_autoscale() {
+    let mut h = fitted("hide");
+    assert!(fit_view(&h)[1] >= 10.0, "S1 starts at 10");
+    // the fit plot's legend entry (above the residual plot's)
+    h.query_all_by_role_and_label(egui::accesskit::Role::CheckBox, "S1").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).expect("S1 legend entry").click();
+    h.run_steps(4);
+    assert!(fit_view(&h)[1] < 10.0, "hidden S1 leaves the autoscale: {:?}", fit_view(&h));
+    assert!(h.query_all_by_role_and_label(egui::accesskit::Role::CheckBox, "S1").count() >= 2, "hidden S1 stays in the legend");
+}

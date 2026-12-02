@@ -1,11 +1,25 @@
 //! Calibrate's right side: the fit plot (or the cost trace while a fit runs) over the residuals, or over the
 //! profile likelihood curves or bootstrap histograms once one has run.
 use super::{Calibrate, f, muted, s};
+use crate::panels::plot_styled;
 use crate::workspaces::{AppCtx, Series, plot, refit, reset_view_button, series_color};
 use egui::RichText;
-use egui_plot::{Bar, BarChart, HLine, Legend, Line, Plot, Points, VLine};
-use elegance::{SegmentedControl, Select, Theme};
+use egui_plot::{Bar, BarChart, Line, Plot, VLine};
+use elegance::{Checkbox, SegmentedControl, Select, Theme};
 use hwacha_engine::serde_json::Value;
+
+/// Data marks at `xs`, `ys` (missing values skipped), each with the vertical bar `bar(row, y)`.
+fn marks(name: String, xs: &Value, ys: &Value, bar: impl Fn(usize, f64) -> [f64; 2]) -> Series {
+    let (mut points, mut bars) = (vec![], vec![]);
+    for (i, (x, y)) in xs.as_array().into_iter().flatten().zip(ys.as_array().into_iter().flatten()).enumerate().filter(|(_, (_, y))| !y.is_null()) {
+        points.push([f(x), f(y)]);
+        bars.push(bar(i, f(y)));
+    }
+    Series { bars, ..Series::markers(name, points) }
+}
+
+/// One stem per residual, from the zero line to the residual.
+fn stems(name: String, xs: &Value, rs: &Value) -> Series { marks(name, xs, rs, |_, r| [0.0, r]) }
 
 pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, _ctx: &mut AppCtx) {
     let r = c.result.clone().unwrap_or(Value::Null);
@@ -16,34 +30,47 @@ pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, _ctx: &mut AppCtx) {
     let exp = c.ran.as_ref().and_then(|p| p["experiments"].as_array()?.iter().find(|x| x["id"] == e.as_str()).cloned()).unwrap_or(Value::Null);
     let dark = ui.visuals().dark_mode;
     let obs: Vec<String> = exp["observables"].as_object().map_or(vec![], |o| o.keys().cloned().collect());
-    let pts = |xs: &Value, ys: &Value| -> Vec<[f64; 2]> {
-        xs.as_array().into_iter().flatten().zip(ys.as_array().into_iter().flatten()).filter(|(_, y)| !y.is_null()).map(|(x, y)| [f(x), f(y)]).collect()
-    };
+    let name = |o: &String| s(&exp["observables"][o]["expr"]);
+    // a dose response is drawn against its swept quantity: the data's first column, the model's `dose`
+    let dose = exp["kind"] == "dose";
+    let (xl, mx) = if dose { (s(&exp["dose"]), &tr["dose"]) } else { ("time".to_string(), &tr["time"]) };
     // the window's height: this tab's may not be laid out on the first frame, and egui keeps the size
     let h = ui.ctx().content_rect().height();
     egui::Panel::bottom("cal_lower").resizable(true).default_size(h * 0.28).min_size(120.0).show(ui, |ui| {
         // egui keeps the size the content took: fill it, or the placeholder text shrinks the panel to its minimum
         ui.set_min_height(ui.available_height());
         ui.add_space(6.0);
-        match c.stats.clone() {
-            Some(st) => {
-                let mut t = c.lower_stats as usize;
-                let name = if st["kind"] == "profile" { "Profile likelihood" } else { "Bootstrap" };
-                ui.add(SegmentedControl::new(&mut t, ["Residuals (model − data)", name]).id_salt("cal_lower_view"));
-                c.lower_stats = t == 1;
-                if c.lower_stats { return stats(c, ui, &st); }
+        let mut view = false;
+        ui.horizontal_wrapped(|ui| {
+            match &c.stats {
+                Some(st) => {
+                    let mut t = c.lower_stats as usize;
+                    let label = if st["kind"] == "profile" { "Profile likelihood" } else { "Bootstrap" };
+                    ui.add(SegmentedControl::new(&mut t, ["Residuals (model − data)", label]).id_salt("cal_lower_view"));
+                    c.lower_stats = t == 1;
+                    view = c.lower_stats;
+                }
+                None => { ui.label(RichText::new("Residuals (model − data)").strong()); }
             }
-            None => { ui.label(RichText::new("Residuals (model − data)").strong()); }
-        }
-        if r.is_null() { ui.label(muted(ui, "The residuals of a fit appear here.")); return; }
-        // no legend on the short residual plot: the fit plot above names the colours
-        Plot::new("cal_res").x_axis_label("time").y_axis_label("residual").show(ui, |p| {
-            if refit(p.ctx(), "cal_res") { p.set_auto_bounds(true); }
-            p.hline(HLine::new("zero", 0.0).color(Theme::current(p.ctx()).palette.text_faint));
-            for (i, o) in obs.iter().enumerate() {
-                p.points(Points::new(s(&exp["observables"][o]["expr"]), pts(&exp["time"], &r["residuals"][&e][o])).color(series_color(i, dark)).radius(3.0));
-            }
+            if view || obs.is_empty() { return; }
+            // the menu stays open while boxes are ticked
+            let menu = egui::containers::menu::MenuButton::new("Residuals…")
+                .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside));
+            menu.ui(ui, |ui| for o in &obs {
+                let n = name(o);
+                ui.add(Checkbox::new(c.resid_show.entry(n.clone()).or_insert(true), n));
+            }).0.on_hover_text("Which observables the residual plot shows");
         });
+        if view && let Some(st) = c.stats.clone() { return stats(c, ui, &st); }
+        if r.is_null() { ui.label(muted(ui, "The residuals of a fit appear here.")); return; }
+        let res = &r["residuals"][&e];
+        let shown: Vec<(usize, &String)> = obs.iter().enumerate().filter(|(_, o)| c.resid_show.get(&name(o)).copied().unwrap_or(true)).collect();
+        let xs: Vec<f64> = exp["time"].as_array().into_iter().flatten().map(f).collect();
+        let (lo, hi) = xs.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(*x), b.max(*x)));
+        // unnamed: no legend entry for the zero line
+        let mut series = vec![Series { rgb: Some(Theme::current(ui.ctx()).palette.text_faint), width: 1.0, ..Series::line("", vec![[lo, 0.0], [hi, 0.0]]) }];
+        series.extend(shown.iter().map(|(i, o)| stems(name(o), &exp["time"], &res[o.as_str()]).styled(*i, 0)));
+        plot_styled(ui, "cal_res", &xl, "residual", &series, None);
     });
     egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
         // while a fit runs, and until its result is in, the best cost so far
@@ -57,20 +84,36 @@ pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, _ctx: &mut AppCtx) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Fitted trajectories vs data").strong());
             reset_view_button(ui);
-            if ids.len() > 1 { ui.add(Select::strings("cal_pexp", &mut c.plot_exp, ids.clone()).label("Experiment").width(160.0)); }
         });
+        // on its own row: the plot pane is narrow, a select beside the title runs off its edge
+        if ids.len() > 1 { ui.add(Select::strings("cal_pexp", &mut c.plot_exp, ids.clone()).label("Experiment").width(ui.available_width().min(240.0))); }
         if r.is_null() { ui.label(muted(ui, "No fit yet. Import data, choose parameters and run a fit on the left. The result appears here.")); return; }
         if let Some(err) = tr["error"].as_str() { ui.label(RichText::new(err).color(Theme::current(ui.ctx()).palette.red)); }
-        Plot::new("cal_fit").legend(Legend::default()).x_axis_label("time").y_axis_label("value").show(ui, |p| {
-            if refit(p.ctx(), "cal_fit") { p.set_auto_bounds(true); }
-            for (i, o) in obs.iter().enumerate() {
-                let col = series_color(i, dark);
-                let name = s(&exp["observables"][o]["expr"]);
-                p.line(Line::new(name.clone(), pts(&tr["time"], &tr[o])).color(col).width(1.5));
-                p.points(Points::new(name, pts(&exp["time"], &exp["observables"][o]["values"])).color(col).radius(3.0));
-            }
-        });
+        // model and data share a name: one legend entry, a click hides both
+        let series: Vec<Series> = obs.iter().enumerate().flat_map(|(i, o)| {
+            let ob = &exp["observables"][o];
+            let model: Vec<[f64; 2]> = mx.as_array().into_iter().flatten().zip(tr[o].as_array().into_iter().flatten())
+                .filter(|(_, y)| !y.is_null()).map(|(x, y)| [f(x), f(y)]).collect();
+            // a point without its own sd (it took the weighting's sigma) gets no bar
+            let data = marks(name(o), &exp["time"], &ob["values"], |k, y| ob["sd"][k].as_f64().map_or([f64::NAN; 2], |e| [y - e, y + e]));
+            [Series::line(name(o), model).styled(i, 0), data.styled(i, 0)]
+        }).collect();
+        plot_styled(ui, "cal_fit", &xl, "value", &series, None);
     });
+}
+
+/// The profile curve cut where it rises past `cap` (a steep walk would flatten the threshold line), so the autoscale
+/// shows the curve near its minimum. Unchanged if `cap` is not positive or the cut leaves under two points.
+fn clip(pts: Vec<[f64; 2]>, cap: f64) -> Vec<[f64; 2]> {
+    let mut cut = vec![];
+    for (k, q) in pts.iter().enumerate() {
+        if k > 0 && (pts[k - 1][1] > cap) != (q[1] > cap) {
+            let a = pts[k - 1];
+            cut.push([a[0] + (cap - a[1]) / (q[1] - a[1]) * (q[0] - a[0]), cap]);
+        }
+        if q[1] <= cap { cut.push(*q); }
+    }
+    if cap > 0.0 && cut.len() >= 2 { cut } else { pts }
 }
 
 /// Profile curves (objective − optimum against the value, with the threshold line) or bootstrap histograms (with the
@@ -88,6 +131,7 @@ fn stats(c: &Calibrate, ui: &mut egui::Ui, st: &Value) {
         if st["kind"] == "profile" {
             let (f0, thr) = (f(&st["fOpt"]), f(&st["threshold"]));
             let pts: Vec<[f64; 2]> = p["points"].as_array().into_iter().flatten().map(|q| [f(&q[0]), f(&q[1]) - f0]).collect();
+            let pts = clip(pts, 5.0 * thr);
             let (lo, hi) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q[0]), b.max(q[0])));
             let line = Series { rgb: Some(pal.text_muted), dash: 1, width: 1.0, ..Series::line("threshold", vec![[lo, thr], [hi, thr]]) };
             plot(ui, &format!("cal_prof_{id}"), &id, "Δ objective", &[Series::line(id.clone(), pts).styled(i, 0), line]);
@@ -106,4 +150,24 @@ fn stats(c: &Calibrate, ui: &mut egui::Ui, st: &Value) {
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use hwacha_engine::serde_json::json;
+
+    /// One stem per measured residual, from zero to the residual; a missing residual has none.
+    #[test]
+    fn residual_stems_drawn() {
+        let s = super::stems("S1".into(), &json!([0.0, 1.0, 2.0, 4.0]), &json!([0.5, null, -0.25, 0.1]));
+        assert_eq!(s.points, vec![[0.0, 0.5], [2.0, -0.25], [4.0, 0.1]]);
+        assert_eq!(s.bars, vec![[0.0, 0.5], [0.0, -0.25], [0.0, 0.1]]);
+    }
+
+    /// A steep profile is cut where it crosses the cap, both sides.
+    #[test]
+    fn profile_clipped_at_cap() {
+        let c = super::clip(vec![[0.0, 100.0], [1.0, 0.0], [2.0, 20.0]], 10.0);
+        assert_eq!(c, vec![[0.9, 10.0], [1.0, 0.0], [1.5, 10.0]]);
+    }
 }

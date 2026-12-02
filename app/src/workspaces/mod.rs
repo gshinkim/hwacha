@@ -141,10 +141,12 @@ pub struct Series {
     pub color: Option<usize>, pub dash: u8,
     /// a colour the user picked (overrides the palette slot); line width in points
     pub rgb: Option<egui::Color32>, pub width: f32,
+    /// one vertical bar `[from, to]` per point, drawn at its x (error bars, residual stems); empty or non-finite = none
+    pub bars: Vec<[f64; 2]>,
 }
 
 impl Series {
-    pub fn line(name: impl Into<String>, points: Vec<[f64; 2]>) -> Series { Series { name: name.into(), points, markers: false, color: None, dash: 0, rgb: None, width: 2.0 } }
+    pub fn line(name: impl Into<String>, points: Vec<[f64; 2]>) -> Series { Series { name: name.into(), points, markers: false, color: None, dash: 0, rgb: None, width: 2.0, bars: vec![] } }
     /// Points only, no line (measured data).
     pub fn markers(name: impl Into<String>, points: Vec<[f64; 2]>) -> Series { Series { markers: true, ..Series::line(name, points) } }
     /// Fixed colour slot and dash style, to group related curves (e.g. one colour per scan value).
@@ -231,6 +233,10 @@ pub fn plot_y(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series:
                 let pts: egui_plot::PlotPoints = s.points.clone().into();
                 if s.markers {
                     p.add(egui_plot::Points::new(s.name.clone(), pts).color(c).radius(2.5));
+                    // under the same name: the legend entry hides a point's bar with it, and the bars count in autoscale
+                    for (q, b) in s.points.iter().zip(&s.bars).filter(|(_, b)| b[0].is_finite() && b[1].is_finite()) {
+                        p.add(egui_plot::Line::new(s.name.clone(), vec![[q[0], b[0]], [q[0], b[1]]]).color(c).width(1.0));
+                    }
                 } else {
                     let style = [egui_plot::LineStyle::Solid, egui_plot::LineStyle::dashed_dense(), egui_plot::LineStyle::dotted_dense()][s.dash as usize % 3];
                     p.add(egui_plot::Line::new(s.name.clone(), pts).color(c).width(s.width).style(style));

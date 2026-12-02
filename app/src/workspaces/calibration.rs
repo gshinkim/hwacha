@@ -71,6 +71,8 @@ pub struct Calibrate {
     ran: Option<Value>,
     result: Option<Value>,
     plot_exp: String,
+    /// The residual plot's observables (by expression) and whether each shows; missing = shown (Residuals…).
+    resid_show: std::collections::HashMap<String, bool>,
     /// Profile likelihood or bootstrap of the last fit: the job, its last progress, and the result as
     /// `{kind:"profile"|"bootstrap", ...}` (the parameters finished so far while it runs).
     stat: Option<Job>,
@@ -92,7 +94,7 @@ impl Default for Calibrate {
             paste: String::new(), paste_open: false, cond_open: false, params: vec![], suggested: vec![], suggest: None, method: "lm".into(), polish: true, estimate: false,
             starts: "20".into(), sampler: "lhs".into(), seed: "0".into(), maxiter: String::new(), tol: String::new(), population: String::new(), note: None, validate: None, validated: (String::new(), None), fit: None,
             trace: vec![], last: None, ran: None, result: None, plot_exp: String::new(),
-            stat: None, stat_last: None, stats: None, lower_stats: false, boot_n: "200".into(), boot_kind: "nonparametric".into(), script: None, petab: None, error: None }
+            resid_show: Default::default(), stat: None, stat_last: None, stats: None, lower_stats: false, boot_n: "200".into(), boot_kind: "nonparametric".into(), script: None, petab: None, error: None }
     }
 }
 
