@@ -162,9 +162,12 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project:
                     2 => {
                         ui.horizontal(|ui| {
                             // every curve at once: a change here drops the curves' own widths
-                            if ui.add(Slider::new(&mut p.line_width, 0.5..=6.0).label("All lines").desired_width(140.0)).on_hover_text("Width of every line").changed() {
+                            // the label beside the slider, not above it, so the row's controls line up with its groove
+                            ui.label("All lines");
+                            if ui.add(Slider::new(&mut p.line_width, 0.5..=6.0).desired_width(140.0)).accessible_name("All lines").on_hover_text("Width of every line").changed() {
                                 for st in p.line_styles.values_mut() { st.width = None; }
                             }
+                            ui.add_space(24.0);
                             if ui.add(Button::new("Reset styles").outline()).on_hover_text("Every curve back to its default colour, width and style").clicked() {
                                 p.colors.clear();
                                 p.line_styles.clear();
