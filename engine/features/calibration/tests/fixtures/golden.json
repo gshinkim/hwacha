@@ -1410,8 +1410,7 @@
      "errors": [],
      "warnings": [
       "k1: start value 20 is outside [0.001, 10] and will be clipped",
-      "k1: bounds [0.001, 10] are a heuristic guess, not prior knowledge",
-      "lm ignores bounds; estimates may leave them"
+      "k1: bounds [0.001, 10] are a heuristic guess, not prior knowledge"
      ]
     }
    },
@@ -1528,7 +1527,7 @@
     "result": {
      "ok": false,
      "errors": [
-      "gauss_nll with unknown sd is not a sum of squares; choose lbfgsb, nelder, de, dual_annealing or multistart/hybrid with local lbfgsb"
+      "gauss_nll with unknown sd is not a sum of squares; choose lbfgsb, nelder, de, pso or multistart/hybrid with local lbfgsb"
      ],
      "warnings": []
     }
@@ -2165,7 +2164,7 @@
      "ok": false,
      "errors": [
       "objective 'x' is not one of sse, wlsq, gauss_nll",
-      "method 'magic' is not one of trf, lm, lbfgsb, nelder, de, dual_annealing, multistart, hybrid, ultra, pso, shade",
+      "method 'magic' is not one of trf, lm, lbfgsb, nelder, de, multistart, hybrid, ultra, pso, shade",
       "parameter 'nope' is not in the model",
       "k1: log10 scale needs lower > 0"
      ],

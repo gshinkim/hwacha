@@ -1,18 +1,20 @@
 //! calib.fit on the engine's fitting core (`roadrunner_nitro::fit`): exact forward sensitivities, its trust-region
-//! reflective least squares, L-BFGS-B, DE / PSO / SHADE, Latin hypercube, Fisher intervals, information criteria,
-//! residual table and simulated measurements. `map` turns a compiled Hwacha problem into the engine's `Problem`;
-//! what the engine cannot express comes back as Err with the reason, and the caller runs Hwacha's own
-//! finite-difference path instead (docs/CALIBRATION.md, "Engine fitting core").
+//! reflective least squares, Levenberg-Marquardt, Nelder-Mead, L-BFGS-B, DE / PSO / SHADE, Latin hypercube, Fisher
+//! intervals, information criteria, residual table and simulated measurements. `map` turns a compiled Hwacha problem
+//! into the engine's `Problem`; what the engine cannot express comes back as Err with the reason, and the fit fails
+//! with it (docs/CALIBRATION.md, "Engine fitting core").
 //!
 //! The local and multistart loops call the engine's optimizers directly with their `cancel` hooks rather than
 //! `fit::fit`, whose progress callback fires only when a whole start ends (one long local fit could not be
-//! stopped). ponytail: drop `Run`'s Lsq / Nll wrappers and the loops for `fit::fit` once its callback fires per
+//! stopped). ponytail: drop `Run`'s Lsq / Nll / Scalar wrappers and the loops for `fit::fit` once its callback fires per
 //! evaluation (engine PR #5).
 use super::{base_id, expr::Expr, fmt_g, sample, Problem as Old, COND_MAX, FINE_POINTS};
 use hwacha_engine::roadrunner_nitro::fit::{
     self, fisher,
     global::{minimize, Cost, Global, GlobalOptions},
     lbfgsb::{lbfgsb, LbfgsbOptions, LbfgsbStatus, Objective},
+    lm::lm,
+    nm::{nelder_mead, NmOptions},
     optimize::{information_criteria, latin_hypercube},
     trf::{trf, Residuals, Status, TrfOptions},
     Measurement, Noise, ObservableDef, ParamDef, ProblemDef, Scale, Value as V,
@@ -61,7 +63,7 @@ pub fn map(old: &Old, source: &str) -> Result<Mapped, String> {
     params.extend(old.fixed.iter().map(|(id, v)| ParamDef { id: id.clone(), scale: Scale::Lin, lb: f64::NAN, ub: f64::NAN, nominal: *v, estimate: false, prior: None }));
     let conditions = old.exps.iter().map(|e| (e.id.clone(), e.cond.iter().map(|(k, v)| (base_id(k), V::Num(*v))).collect())).collect();
     // an estimated sigma starts at the residual RMS at the start values, within [1e-8, 10] x the data's largest |value|
-    let raw = old.raw_many(&[old.theta0.clone()]).ok().map(|mut r| r.remove(0));
+    let raw = old.raw_many(&[old.theta0.clone()]).remove(0);
     let (mut observables, mut measurements, mut at, mut sigma, mut x0) = (vec![], vec![], vec![], vec![], old.theta0.clone());
     let mut k = 0;
     for (ei, e) in old.exps.iter().enumerate() {
@@ -73,7 +75,7 @@ pub fn map(old: &Old, source: &str) -> Result<Mapped, String> {
             if est {
                 let scale = o.y.iter().filter(|v| v.is_finite()).fold(0.0, |a: f64, v| a.max(v.abs()));
                 let scale = if scale > 0.0 { scale } else { 1.0 };
-                let r = raw.as_ref().map(|r| &r.r[k]).filter(|r| !r.is_empty());
+                let r = Some(&raw.r[k]).filter(|r| !r.is_empty());
                 let s0 = r.map(|r| (r.iter().map(|v| v * v).sum::<f64>() / r.len() as f64).sqrt()).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(0.1 * scale);
                 let (lo, hi) = (1e-8 * scale, 10.0 * scale);
                 sigma.push((ei, oi, x0.len()));
@@ -137,19 +139,25 @@ impl Objective for Nll<'_> {
     fn eval(&self, x: &[f64]) -> Option<(f64, Vec<f64>)> { self.0.eval(x, true, false).map(|e| (e.nllh, e.grad)) }
     fn cancel(&self, _: usize, f: f64) -> bool { self.0.tick(self.0.h(f), self.1) }
 }
-impl Cost for Run<'_> {
-    fn f(&self, x: &[f64]) -> Option<f64> { self.eval(x, false, false).map(|e| e.nllh) }
-    fn cancel(&self, _: usize, best: f64) -> bool { self.tick(self.h(best), None) }
+struct Scalar<'a>(&'a Run<'a>, Option<usize>);
+impl Cost for Scalar<'_> {
+    fn f(&self, x: &[f64]) -> Option<f64> { self.0.eval(x, false, false).map(|e| e.nllh) }
+    fn cancel(&self, _: usize, best: f64) -> bool { self.0.tick(self.0.h(best), self.1) }
 }
 
 fn status(s: Status) -> &'static str {
     if s.converged() { "converged" } else { match s { Status::MaxEval => "maxiter", Status::Cancelled => "cancelled", _ => "failed" } }
 }
 
-/// One engine local run (trf or lbfgsb) -> (x, status, why it stopped).
+/// One engine local run (trf, lm, nelder or lbfgsb) -> (x, status, why it stopped).
 fn local(run: &Run, m: &str, x0: &[f64], lb: &[f64], ub: &[f64], maxiter: Option<usize>, start: Option<usize>) -> (Vec<f64>, &'static str, &'static str) {
-    if m == "trf" {
-        let r = trf(&Lsq(run, start), x0, lb, ub, &TrfOptions { max_nfev: maxiter.unwrap_or(0), ..Default::default() });
+    if m == "trf" || m == "lm" {
+        let o = TrfOptions { max_nfev: maxiter.unwrap_or(0), ..Default::default() };
+        let r = if m == "trf" { trf(&Lsq(run, start), x0, lb, ub, &o) } else { lm(&Lsq(run, start), x0, lb, ub, &o) };
+        return (r.x, status(r.status), r.status.message());
+    }
+    if m == "nelder" {
+        let r = nelder_mead(&Scalar(run, start), x0, lb, ub, &NmOptions { max_nfev: maxiter.unwrap_or(0), ..Default::default() });
         return (r.x, status(r.status), r.status.message());
     }
     // scipy's stopping rules, as Hwacha's lbfgsb always had (the engine's own defaults, ftol 1e-12 and gtol 1e-8,
@@ -163,7 +171,7 @@ fn local(run: &Run, m: &str, x0: &[f64], lb: &[f64], ub: &[f64], maxiter: Option
     (r.x, status(s), s.message())
 }
 
-/// Fit on the engine. `local_m`: trf or lbfgsb (multistart, hybrid, ultra).
+/// Fit on the engine. `local_m`: trf, lm, nelder or lbfgsb (multistart, hybrid, ultra).
 pub fn run(old: &Old, mp: &Mapped, method: &str, local_m: &str, opts: &Value, ctx: Option<&Ctx>, t0: Instant) -> Result<Value, String> {
     let p = &mp.p;
     let (lb, ub) = p.bounds();
@@ -178,7 +186,7 @@ pub fn run(old: &Old, mp: &Mapped, method: &str, local_m: &str, opts: &Value, ct
     let full = |th: &[f64]| th.iter().chain(&mp.x0[np..]).copied().collect::<Vec<f64>>();
     let mut starts: Vec<Value> = vec![];
     let (x, mut st, mut message) = match method {
-        "trf" | "lbfgsb" => {
+        "trf" | "lm" | "nelder" | "lbfgsb" => {
             let (x, st, why) = local(&run, method, &mp.x0, &lb, &ub, maxiter, None);
             starts.push(json!({"cost": run.cost(&x), "status": st}));
             (x, st, why.to_string())
@@ -199,18 +207,13 @@ pub fn run(old: &Old, mp: &Mapped, method: &str, local_m: &str, opts: &Value, ct
             (res[b].0.clone(), res[b].1, format!("best of {} {local_m} starts ({same} reached the same cost; starts: {sampled}); global optimality not guaranteed", res.len()))
         }
         "ultra" => {
-            // engine DE; Hwacha's dual annealing (the engine has none; RoadRunner, finite differences); k Sobol starts
-            // and the 5 best distinct candidates refined with the engine's local method
+            // engine DE, k Sobol starts and the 5 best distinct candidates refined with the engine's local method
             let o = GlobalOptions { max_evals: Global::De.default_population(lb.len()) * maxiter.unwrap_or(1000), ..Default::default() };
-            let gr = minimize(&run, Global::De, &lb, &ub, &[mp.x0.clone()], seed, &o)?;
+            let gr = minimize(&Scalar(&run, None), Global::De, &lb, &ub, &[mp.x0.clone()], seed, &o)?;
             let mut cands: Vec<(Vec<f64>, f64, &'static str, String)> = vec![(gr.x.clone(), run.h(gr.f), status(gr.status), "de".into())];
-            if let Ok((th, st, _)) = super::global(old, seed + 1, maxiter, Some(1)) {
-                let x = full(&th);
-                cands.push((x.clone(), run.cost(&x), if st == "maxiter" { "maxiter" } else { "converged" }, "dual_annealing".into()));
-            }
             let k = (opts["starts"].as_f64().filter(|s| *s != 0.0).unwrap_or(128.0) as usize).max(8);
             let pts = sample(old, k, "sobol", seed);
-            let res: Vec<_> = pts.par_iter().enumerate().map(|(i, t)| local(&run, local_m, &full(t), &lb, &ub, maxiter, Some(i + 2))).collect();
+            let res: Vec<_> = pts.par_iter().enumerate().map(|(i, t)| local(&run, local_m, &full(t), &lb, &ub, maxiter, Some(i + 1))).collect();
             cands.extend(res.into_iter().map(|(x, st, _)| { let c = run.cost(&x); (x, c, st, "sobol".to_string()) }));
             let mut order: Vec<usize> = (0..cands.len()).collect();
             order.sort_by(|a, b| cands[*a].1.total_cmp(&cands[*b].1));
@@ -225,13 +228,13 @@ pub fn run(old: &Old, mp: &Mapped, method: &str, local_m: &str, opts: &Value, ct
             let b = (0..cands.len()).fold(0, |b, i| if cands[i].1 < cands[b].1 { i } else { b });
             let same = cands.iter().filter(|c| (c.1 - cands[b].1).abs() <= 1e-6 * cands[b].1.abs().max(1.0)).count();
             for c in cands.iter().filter(|c| c.2 != "cancelled") { starts.push(json!({"cost": c.1, "status": c.2, "stage": c.3, "estimate": c.0[..np]})); }
-            (cands[b].0.clone(), cands[b].2, format!("ultra: differential evolution (engine) + dual annealing (Hwacha's) + {k} Sobol {local_m} starts, top {} refined; \
+            (cands[b].0.clone(), cands[b].2, format!("ultra: differential evolution (engine) + {k} Sobol {local_m} starts, top {} refined; \
                 best found by {} ({same} of {} candidates reached it); global optimality not guaranteed", picked.len(), cands[b].3, cands.len()))
         }
         _ => { // de, pso, shade; hybrid = de then a local fit from its best member
             let g = Global::parse(if method == "hybrid" { "de" } else { method })?;
             let o = GlobalOptions { max_evals: g.default_population(lb.len()) * maxiter.unwrap_or(1000), ..Default::default() };
-            let gr = minimize(&run, g, &lb, &ub, &[mp.x0.clone()], seed, &o)?;
+            let gr = minimize(&Scalar(&run, None), g, &lb, &ub, &[mp.x0.clone()], seed, &o)?;
             let gst = status(gr.status);
             starts.push(json!({"cost": run.h(gr.f), "status": gst, "stage": g.name()}));
             let what = format!("{} ({}; {} generations, {} evaluations)", match g { Global::De => "differential evolution (engine DE/rand/1/bin)",

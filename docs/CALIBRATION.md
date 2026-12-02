@@ -5,11 +5,10 @@ result shapes are in `docs/CONTRACTS.md`. `calib.parseData` and `calib.suggestMa
 Check: `cargo test -p hwacha-calibration --release`.
 
 ## Engine fitting core
-`trf`, `lbfgsb`, `de`, `pso`, `shade`, `multistart`, `hybrid` and `ultra` run on `roadrunner_nitro::fit` (pinned
-rev 909d069), in `src/nitro.rs`. That core gives exact forward sensitivities, its own trf, L-BFGS-B, DE, PSO and
-SHADE, a Latin hypercube, Fisher intervals, information criteria, a residual table and simulated measurements.
-`lm`, `nelder` and `dual_annealing` have no engine equivalent. They stay Hwacha's own (`src/opt.rs`: RoadRunner
-simulations, finite differences), as does the dual-annealing stage of `ultra`.
+Every method runs on `roadrunner_nitro::fit`, in `src/nitro.rs`. That core gives exact forward sensitivities, its
+own trf, Levenberg-Marquardt, Nelder-Mead, L-BFGS-B, DE, PSO and SHADE, a Latin hypercube, Fisher intervals,
+information criteria, a residual table and simulated measurements. `src/opt.rs` holds only Hwacha's Sobol and
+random samplers. `dual_annealing` was removed (the engine has none); validation refuses it.
 
 The mapping (`nitro::map`):
 - The Antimony model is converted to SBML.
@@ -22,12 +21,10 @@ The mapping (`nitro::map`):
 
 Not expressible, so refused with the reason: models with species that have only substance units (their engine
 observable is an amount, Hwacha's a concentration), delays, algebraic rules, events with a delay or assigning
-parameters or compartments, and estimated compartment sizes that hold species. These problems fit with `lm`,
-`nelder` or `dual_annealing`.
+parameters or compartments, and estimated compartment sizes that hold species. These problems cannot be fitted.
 
 Simulation accuracy: the engine integrates at rtol 1e-8 and atol 1e-12, where RoadRunner's default is rtol 1e-6.
-Fits therefore reproduce data made at the default accuracy only to about 1e-6 relative. On the same data, with
-both simulations accurate, the engine's trf and Hwacha's lm agree to 2e-8 (`parity.rs`).
+Fits therefore reproduce data made at the default accuracy only to about 1e-6 relative.
 
 Progress and cancel: the local and multistart loops call the engine's `trf`, `lbfgsb` and `global::minimize`
 directly. Their `cancel` hooks send the progress frames and read the cancel flag, every iteration or generation.
@@ -74,14 +71,13 @@ that combination, and multistart/hybrid then use `lbfgsb` for their local step.
 | `de` | engine `fit::global::minimize(De)` | DE/rand/1/bin, F 0.5, CR 0.9 (the old one was scipy's best/1/bin) |
 | `pso` | engine `minimize(Pso)` | SPSO-2011 |
 | `shade` | engine `minimize(Shade)` | SHADE |
-| `multistart` | engine local method per start | start 0 is the user's values. The rest come from the engine's Latin hypercube (`sampler: "lhs"`) or Hwacha's Sobol / random samplers. With `local` set to `lm` or `nelder`, it runs Hwacha's own path. |
-| `hybrid` | engine DE, then the engine local method | |
-| `ultra` | engine DE + Hwacha's dual annealing + k Sobol starts and the top 5 refined with the engine local method | |
-| `lm` | Hwacha's own | Levenberg-Marquardt, unbounded (validation warns) |
-| `nelder` | Hwacha's own | Nelder-Mead with bounds |
-| `dual_annealing` | Hwacha's own | seeded, from the given values |
+| `multistart` | engine local method per start | start 0 is the user's values. The rest come from the engine's Latin hypercube (`sampler: "lhs"`) or Hwacha's Sobol / random samplers. `local` may be trf, lbfgsb, lm or nelder. |
+| `hybrid` | engine DE, then the engine local method (trf, lbfgsb or lm) | |
+| `ultra` | engine DE + k Sobol starts and the top 5 refined with the engine local method (trf, lbfgsb or lm) | |
+| `lm` | engine `fit::lm::lm` | Levenberg-Marquardt with bounds, exact Jacobian |
+| `nelder` | engine `fit::nm::nelder_mead` | adaptive Nelder-Mead with bounds and restarts |
 
-`options.maxiter` is the residual-evaluation budget for trf and the iteration limit for L-BFGS-B. For the global
+`options.maxiter` is the evaluation budget for trf, lm and nelder and the iteration limit for L-BFGS-B. For the global
 methods it is the generation limit (the evaluation budget is the population times maxiter).
 
 The engine never claims to have found the global optimum. Global methods and multistart say
@@ -90,8 +86,7 @@ The engine never claims to have found the global optimum. Global methods and mul
 ## Uncertainty and statistics
 - **Jacobian.** Engine methods: the exact sensitivity Jacobian of the residuals divided by sigma, in scaled
   (log10 or linear) space. Intervals come from `fit::fisher` (z = 1.95996). For `sse` they are scaled by the
-  pooled sigma √(SSE/(n−p)). For `gauss_nll` without sd, sigma is held at its estimate. Hwacha's own methods use a
-  central finite-difference Jacobian with the same sigmas and z = 1.96.
+  pooled sigma √(SSE/(n−p)). For `gauss_nll` without sd, sigma is held at its estimate.
 - **Covariance.** Cov = (JᵀJ)⁻¹. `conditionNumber` = cond(JᵀJ).
 - **When CIs are reported.** `ci95` is θ ± 1.96·se, transformed back to the original scale, so it is
   asymmetric on log10 scale. It is reported only when all of these hold:

@@ -19,20 +19,17 @@ pub mod expr;
 mod nitro;
 pub mod opt;
 
-use hwacha_engine::{serde_json::{json, Map, Value}, Ctx, Error, Handler, RoadRunner};
-use opt::{Status, Stop, R};
+use hwacha_engine::{serde_json::{json, Value}, Ctx, Error, Handler, RoadRunner};
 use rayon::prelude::*;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::Instant;
 
 pub const PENALTY: f64 = 1e5;
 pub const COND_MAX: f64 = 1e8;
 pub const FINE_POINTS: usize = 201;
-/// trf, lbfgsb, de, pso, shade, multistart and hybrid (local trf / lbfgsb) run on the engine's fitting core (src/nitro.rs);
-/// lm, nelder, dual_annealing and ultra are Hwacha's own implementations (src/opt.rs, finite differences).
-pub const METHODS: [&str; 11] = ["trf", "lm", "lbfgsb", "nelder", "de", "dual_annealing", "multistart", "hybrid", "ultra", "pso", "shade"];
+/// Every method runs on the engine's fitting core (src/nitro.rs).
+pub const METHODS: [&str; 10] = ["trf", "lm", "lbfgsb", "nelder", "de", "multistart", "hybrid", "ultra", "pso", "shade"];
 pub const OBJECTIVES: [&str; 3] = ["sse", "wlsq", "gauss_nll"];
 
 pub fn handlers() -> Vec<(&'static str, Handler)> {
@@ -138,7 +135,8 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
     let method = problem.get("method").cloned().unwrap_or(json!("trf"));
     let (obj_s, meth_s) = (objective.as_str().unwrap_or(""), method.as_str().unwrap_or(""));
     if !OBJECTIVES.contains(&obj_s) { errors.push(format!("objective {} is not one of {}", py_repr(&objective), OBJECTIVES.join(", "))); }
-    if !METHODS.contains(&meth_s) { errors.push(format!("method {} is not one of {}", py_repr(&method), METHODS.join(", "))); }
+    if meth_s == "dual_annealing" { errors.push("dual_annealing was removed; use de or pso".into()); }
+    else if !METHODS.contains(&meth_s) { errors.push(format!("method {} is not one of {}", py_repr(&method), METHODS.join(", "))); }
     if exps.is_empty() { errors.push("no experiments".into()); }
     let mut seen = vec![];
     let (mut n_points, mut missing_sd) = (0usize, false);
@@ -191,7 +189,7 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
     }
     if obj_s == "wlsq" && missing_sd { errors.push("wlsq needs sd for every observable; use sse or gauss_nll (which estimates sigma) otherwise".into()); }
     if obj_s == "gauss_nll" && missing_sd && (meth_s == "trf" || meth_s == "lm") {
-        errors.push("gauss_nll with unknown sd is not a sum of squares; choose lbfgsb, nelder, de, dual_annealing or multistart/hybrid with local lbfgsb".into());
+        errors.push("gauss_nll with unknown sd is not a sum of squares; choose lbfgsb, nelder, de, pso or multistart/hybrid with local lbfgsb".into());
     }
     let local = problem["options"].get("local").and_then(Value::as_str);
     if obj_s == "gauss_nll" && missing_sd && ["multistart", "hybrid", "ultra"].contains(&meth_s) && matches!(local, Some("trf" | "lm")) {
@@ -242,7 +240,6 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
     if !params.is_empty() && n_fit == 0 { errors.push("no parameter has fit: true".into()); }
     if params.is_empty() { errors.push("no parameters".into()); }
     if n_fit > 0 && n_points > 0 && n_points <= n_fit { errors.push(format!("{n_points} data points for {n_fit} fitted parameters: underdetermined")); }
-    if meth_s == "lm" { warnings.push("lm ignores bounds; estimates may leave them".into()); }
     for (k, v) in defaults { let _ = rr.set_value(&k, v); }
     let _ = rr.reset_all();
     (errors, warnings)
@@ -253,15 +250,13 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
 struct Obs { id: String, expr: expr::Expr, cols: Vec<usize>, y: Vec<f64>, sd: Option<Vec<f64>>, mask: Vec<bool> }
 struct Exp { id: String, cond: Vec<(String, f64)>, t: Vec<f64>, obs: Vec<Obs>, sel: Vec<String> }
 
-/// residuals (sim - data at observed points) per observable, in experiment order; `fails` failed simulations
-struct Raw { r: Vec<Vec<f64>>, fails: usize }
+/// residuals (sim - data at observed points) per observable, in experiment order (PENALTY where a simulation failed)
+struct Raw { r: Vec<Vec<f64>> }
 
 /// theta (fitted parameters in scaled space) -> observables / residuals. Simulations run on private
 /// RoadRunners (one per worker thread, from a pool), so batches of points run in parallel.
-pub struct Problem<'a> {
+pub struct Problem {
     source: String,
-    ctx: Option<&'a Ctx>,
-    live: AtomicBool,
     objective: String,
     fixed: Vec<(String, f64)>,
     ids: Vec<String>,
@@ -271,16 +266,12 @@ pub struct Problem<'a> {
     theta0: Vec<f64>,
     exps: Vec<Exp>,
     cond_defaults: Vec<(String, f64)>,
-    n: usize,
     pool: Mutex<Vec<RoadRunner>>,
-    n_evals: AtomicUsize,
-    n_failures: AtomicUsize,
-    best: Mutex<(f64, Vec<f64>, Instant)>,
 }
 
-impl<'a> Problem<'a> {
+impl Problem {
     /// `problem` must have passed validate_problem on `rr`, a model loaded from `source`.
-    pub fn new(problem: &Value, source: &str, mut rr: RoadRunner, ctx: Option<&'a Ctx>) -> Result<Problem<'a>, String> {
+    pub fn new(problem: &Value, source: &str, mut rr: RoadRunner) -> Result<Problem, String> {
         let ids = model_ids(&rr);
         let objective = problem["objective"].as_str().unwrap_or("sse").to_string();
         let params = problem["parameters"].as_array().cloned().unwrap_or_default();
@@ -322,10 +313,7 @@ impl<'a> Problem<'a> {
             }).collect();
             exps.push(Exp { id: py_str(&e["id"]), cond, t: arr(&e["time"])?, obs, sel });
         }
-        let n = exps.iter().flat_map(|e| &e.obs).map(|o| o.mask.iter().filter(|m| **m).count()).sum();
-        let best = Mutex::new((f64::INFINITY, theta0.clone(), Instant::now() - std::time::Duration::from_secs(1)));
-        Ok(Problem { source: source.into(), ctx, live: AtomicBool::new(true), objective, fixed, ids: pids, log, lo, hi, theta0, exps,
-                     cond_defaults, n, pool: Mutex::new(vec![rr]), n_evals: AtomicUsize::new(0), n_failures: AtomicUsize::new(0), best })
+        Ok(Problem { source: source.into(), objective, fixed, ids: pids, log, lo, hi, theta0, exps, cond_defaults, pool: Mutex::new(vec![rr]) })
     }
 
     pub fn to_x(&self, theta: &[f64]) -> Vec<f64> { theta.iter().zip(&self.log).map(|(t, &l)| if l { 10f64.powf(*t) } else { *t }).collect() }
@@ -359,93 +347,23 @@ impl<'a> Problem<'a> {
         }).collect()
     }
 
-    fn raw_many(&self, thetas: &[Vec<f64>]) -> R<Vec<Raw>> {
-        if self.live.load(Relaxed) && self.ctx.is_some_and(|c| c.cancelled()) { return Err(Stop); }
-        self.n_evals.fetch_add(thetas.len(), Relaxed);
-        let out: Vec<Raw> = thetas.par_iter().map(|th| {
-            let mut raw = Raw { r: vec![], fails: 0 };
+    fn raw_many(&self, thetas: &[Vec<f64>]) -> Vec<Raw> {
+        thetas.par_iter().map(|th| {
+            let mut raw = Raw { r: vec![] };
             for e in &self.exps {
                 match self.simulate(th, e, None) {
                     Ok(sim) => for (o, s) in e.obs.iter().zip(sim) { raw.r.push((0..s.len()).filter(|&i| o.mask[i]).map(|i| s[i] - o.y[i]).collect()); },
-                    Err(_) => { raw.fails += 1; for o in &e.obs { raw.r.push(vec![PENALTY; o.mask.iter().filter(|m| **m).count()]); } }
+                    Err(_) => for o in &e.obs { raw.r.push(vec![PENALTY; o.mask.iter().filter(|m| **m).count()]); },
                 }
             }
             raw
-        }).collect();
-        self.n_failures.fetch_add(out.iter().map(|r| r.fails).sum(), Relaxed);
-        Ok(out)
+        }).collect()
     }
 
     fn obs_list(&self) -> impl Iterator<Item = &Obs> { self.exps.iter().flat_map(|e| &e.obs) }
-    fn sd_masked(o: &Obs) -> Option<Vec<f64>> { o.sd.as_ref().map(|sd| (0..sd.len()).filter(|&i| o.mask[i]).map(|i| sd[i]).collect()) }
-
-    fn cost_of(&self, raw: &Raw) -> f64 {
-        let ss = |r: &[f64]| r.iter().map(|x| x * x).sum::<f64>();
-        match self.objective.as_str() {
-            "sse" => raw.r.iter().map(|r| ss(r)).sum(),
-            "wlsq" => self.obs_list().zip(&raw.r).map(|(o, r)| { let sd = Self::sd_masked(o).unwrap(); r.iter().zip(&sd).map(|(a, s)| (a / s).powi(2)).sum::<f64>() }).sum(),
-            _ => self.obs_list().zip(&raw.r).filter(|(_, r)| !r.is_empty()).map(|(o, r)| {
-                let m = r.len() as f64;
-                match Self::sd_masked(o) {
-                    Some(sd) => 0.5 * r.iter().zip(&sd).map(|(a, s)| (a / s).powi(2)).sum::<f64>() + sd.iter().map(|s| s.ln()).sum::<f64>() + 0.5 * m * std::f64::consts::TAU.ln(),
-                    None => 0.5 * m * ((std::f64::consts::TAU * (ss(r) / m).max(1e-300)).ln() + 1.0),
-                }
-            }).sum(),
-        }
-    }
-
-    fn track(&self, theta: &[f64], cost: f64, start: Option<usize>) {
-        let mut b = self.best.lock().unwrap();
-        if cost < b.0 { b.0 = cost; b.1 = theta.to_vec(); }
-        if let Some(ctx) = self.ctx.filter(|_| self.live.load(Relaxed)) {
-            if b.2.elapsed().as_secs_f64() > 0.2 {
-                b.2 = Instant::now();
-                let ev = self.n_evals.load(Relaxed);
-                let mut msg = json!({"iter": ev, "best": b.0, "evals": ev});
-                if let Some(s) = start { msg["start"] = json!(s); }
-                ctx.progress(msg);
-            }
-        }
-    }
-
-    fn residual_many(&self, thetas: &[Vec<f64>], start: Option<usize>) -> R<Vec<Vec<f64>>> {
-        Ok(thetas.iter().zip(self.raw_many(thetas)?).map(|(th, raw)| {
-            self.track(th, self.cost_of(&raw), start);
-            self.obs_list().zip(raw.r).flat_map(|(o, r)| match Self::sd_masked(o) {
-                Some(sd) if self.objective != "sse" => r.iter().zip(&sd).map(|(a, s)| a / s).collect::<Vec<_>>(),
-                _ => r,
-            }).collect()
-        }).collect())
-    }
-
-    fn cost_many(&self, thetas: &[Vec<f64>], start: Option<usize>) -> R<Vec<f64>> {
-        Ok(thetas.iter().zip(self.raw_many(thetas)?).map(|(th, raw)| { let c = self.cost_of(&raw); self.track(th, c, start); c }).collect())
-    }
-
-    /// (cost, failed) at theta: a point where a simulation failed is never "converged".
-    fn checked(&self, theta: &[f64], status: &str) -> R<(f64, String)> {
-        let raw = self.raw_many(&[theta.to_vec()])?.remove(0);
-        let c = self.cost_of(&raw);
-        self.track(theta, c, None);
-        Ok((c, if raw.fails > 0 && (status == "converged" || status == "maxiter") { "failed".into() } else { status.into() }))
-    }
-
-    /// Residuals divided by their sigma (given sd, else its estimate): the basis of J^T J.
-    fn weighted_for_ci(&self, raw: &Raw, p: usize) -> Vec<f64> {
-        let pooled = |o: &Obs| o.sd.is_none() || self.objective == "sse";
-        let (mut sse_all, mut n_nosd) = (0.0, 0usize);
-        for (o, r) in self.obs_list().zip(&raw.r) { if pooled(o) { sse_all += r.iter().map(|x| x * x).sum::<f64>(); n_nosd += r.len(); } }
-        self.obs_list().zip(&raw.r).flat_map(|(o, r)| -> Vec<f64> {
-            if !pooled(o) { let sd = Self::sd_masked(o).unwrap(); r.iter().zip(&sd).map(|(a, s)| a / s).collect() }
-            else if self.objective == "gauss_nll" { let s = (r.iter().map(|x| x * x).sum::<f64>() / r.len().max(1) as f64).sqrt().max(1e-300); r.iter().map(|a| a / s).collect() }
-            else { let s = (sse_all / n_nosd.saturating_sub(p).max(1) as f64).sqrt().max(1e-300); r.iter().map(|a| a / s).collect() }
-        }).collect()
-    }
 }
 
 // ---------------------------------------------------------------- optimizers on the problem
-
-fn status_str(s: Status) -> &'static str { match s { Status::Converged => "converged", Status::MaxIter => "maxiter", Status::Failed => "failed" } }
 
 fn sample(prob: &Problem, k: usize, sampler: &str, seed: u64) -> Vec<Vec<f64>> {
     let d = prob.ids.len();
@@ -458,53 +376,12 @@ fn sample(prob: &Problem, k: usize, sampler: &str, seed: u64) -> Vec<Vec<f64>> {
     u.into_iter().map(|u| (0..d).map(|j| prob.lo[j] + u[j] * (prob.hi[j] - prob.lo[j])).collect()).collect()
 }
 
-/// One local run -> (theta, status, message).
-fn local(prob: &Problem, method: &str, x0: &[f64], maxiter: Option<usize>, start: Option<usize>) -> R<(Vec<f64>, String, String)> {
-    let res = |t: &[Vec<f64>]| prob.residual_many(t, start);
-    let cost = |t: &[Vec<f64>]| prob.cost_many(t, start);
-    let o = if method == "lm" { opt::lm(&res, x0, maxiter)? } else { opt::nelder(&cost, x0, &prob.lo, &prob.hi, maxiter)? };
-    Ok((o.x, status_str(o.status).into(), o.message))
-}
-
-/// Local runs from each point in parallel -> ([(theta, cost, status) or None if cancelled], cancelled).
-type Done = (Vec<f64>, f64, String);
-fn locals(prob: &Problem, method: &str, pts: &[Vec<f64>], maxiter: Option<usize>, first: usize) -> (Vec<Option<Done>>, bool) {
-    let out: Vec<R<Done>> = pts.par_iter().enumerate().map(|(i, x0)| {
-        let (th, st, _) = local(prob, method, x0, maxiter, Some(first + i))?;
-        let (c, st) = prob.checked(&th, &st)?;
-        Ok((th, c, st))
-    }).collect();
-    let stop = out.iter().any(|r| r.is_err());
-    (out.into_iter().map(Result::ok).collect(), stop)
-}
-
-/// Hwacha's dual annealing (the engine has none).
-fn global(prob: &Problem, seed: u64, maxiter: Option<usize>, start: Option<usize>) -> R<(Vec<f64>, String, String)> {
-    let cost = |t: &[Vec<f64>]| prob.cost_many(t, start);
-    let it = maxiter.unwrap_or(1000);
-    let o = opt::dual_annealing(&cost, &prob.theta0, &prob.lo, &prob.hi, seed, it)?;
-    let hit = o.message.to_lowercase().contains("maximum");
-    Ok((o.x, if hit { "maxiter" } else if o.status == Status::Failed { "failed" } else { "converged" }.into(), o.message))
-}
-
-fn close_count(starts: &[Value], best: f64) -> usize {
-    starts.iter().filter(|s| (s["cost"].as_f64().unwrap_or(f64::INFINITY) - best).abs() <= 1e-6 * best.abs().max(1.0)).count()
-}
-
-fn best_of(starts: &[Value]) -> usize {
-    (0..starts.len()).fold(0, |b, i| if starts[i]["cost"].as_f64().unwrap_or(f64::INFINITY) < starts[b]["cost"].as_f64().unwrap_or(f64::INFINITY) { i } else { b })
-}
-
-fn theta_of(s: &Value) -> Vec<f64> { s["estimate"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect() }
-
-/// Fit a validated problem. Returns the calib.fit result without `antimony`.
+/// Fit a validated problem on the engine's fitting core. Returns the calib.fit result without `antimony`.
 pub fn run_fit(problem: &Value, source: &str, rr: RoadRunner, ctx: Option<&Ctx>) -> Result<Value, String> {
     let t0 = Instant::now();
-    let prob = Problem::new(problem, source, rr, ctx)?;
+    let prob = Problem::new(problem, source, rr)?;
     let method = problem["method"].as_str().unwrap_or("trf");
     let opt_ = &problem["options"];
-    let seed = opt_["seed"].as_f64().unwrap_or(0.0) as u64;
-    let maxiter = opt_["maxiter"].as_f64().filter(|m| *m != 0.0).map(|m| m as usize);
     let asked = opt_["local"].as_str().filter(|s| !s.is_empty()).unwrap_or(if prob.objective == "gauss_nll" { "lbfgsb" } else { "trf" }).to_string();
     let nosd = prob.obs_list().any(|o| o.sd.is_none());
     let local_m = if prob.objective == "gauss_nll" && nosd && (asked == "trf" || asked == "lm") { "lbfgsb".to_string() } else { asked.clone() };
@@ -512,159 +389,13 @@ pub fn run_fit(problem: &Value, source: &str, rr: RoadRunner, ctx: Option<&Ctx>)
     let replaced = if local_m != asked && ["multistart", "hybrid", "ultra"].contains(&method) {
         format!("; local {asked} replaced by lbfgsb (gauss_nll with unknown sd is not a sum of squares)")
     } else { String::new() };
-    // everything but lm, nelder and dual_annealing (and multistart with those as its local method) runs on the
-    // engine's fitting core; a problem it cannot express is refused with the reason
-    if !matches!(method, "lm" | "nelder" | "dual_annealing") && !(method == "multistart" && matches!(local_m, "lm" | "nelder")) {
-        if !matches!(local_m, "trf" | "lbfgsb") && matches!(method, "hybrid" | "ultra") {
-            return Err(format!("{method}'s local stage runs on the engine: local must be trf or lbfgsb"));
-        }
-        let mp = nitro::map(&prob, source).map_err(|e| format!("{method} runs on the engine's fitting core, which cannot express this problem: {e}. \
-            Hwacha's own lm, nelder and dual_annealing (RoadRunner, finite differences) can fit it"))?;
-        let mut r = nitro::run(&prob, &mp, method, local_m, opt_, ctx, t0)?;
-        r["message"] = json!(format!("{}{replaced}", r["message"].as_str().unwrap_or("")));
-        return Ok(r);
+    if !matches!(local_m, "trf" | "lbfgsb" | "lm") && matches!(method, "hybrid" | "ultra") {
+        return Err(format!("{method}'s local stage must be trf, lbfgsb or lm"));
     }
-    let mut starts: Vec<Value> = vec![];
-    let run = |starts: &mut Vec<Value>| -> R<(Vec<f64>, String, String)> {
-        match method {
-            "lm" | "nelder" => {
-                let (th, st, msg) = local(&prob, method, &prob.theta0, maxiter, None)?;
-                let (c, st) = prob.checked(&th, &st)?;
-                starts.push(json!({"cost": c, "status": st}));
-                Ok((th, st, msg))
-            }
-            "dual_annealing" => {
-                let (th, st, msg) = global(&prob, seed, maxiter, None)?;
-                let (c, st) = prob.checked(&th, &st)?;
-                starts.push(json!({"cost": c, "status": st}));
-                Ok((th, st, msg + " (stochastic global search; global optimality not guaranteed)"))
-            }
-            _ => { // multistart with local lm or nelder
-                let k = (opt_["starts"].as_f64().filter(|s| *s != 0.0).unwrap_or(20.0) as usize).max(1);
-                let mut pts = vec![prob.theta0.clone()];
-                if k > 1 { pts.extend(sample(&prob, k - 1, opt_["sampler"].as_str().unwrap_or("lhs"), seed)); }
-                let (res, stop) = locals(&prob, local_m, &pts, maxiter, 0);
-                for (x0, r) in pts.iter().zip(&res) {
-                    if let Some((th, c, st)) = r { starts.push(json!({"cost": c, "status": st, "start": x0, "estimate": th})); }
-                }
-                if stop { return Err(Stop); }
-                let b = best_of(starts);
-                let bc = starts[b]["cost"].as_f64().unwrap_or(f64::INFINITY);
-                Ok((theta_of(&starts[b]), starts[b]["status"].as_str().unwrap().into(),
-                    format!("best of {} {local_m} starts ({} reached the same cost); global optimality not guaranteed", starts.len(), close_count(starts, bc))))
-            }
-        }
-    };
-    let (theta, status, mut message) = run(&mut starts).unwrap_or_else(|Stop| {
-        (prob.best.lock().unwrap().1.clone(), "cancelled".into(), "cancelled; returning best parameters evaluated so far".into())
-    });
-    message += &replaced;
-    prob.live.store(false, Relaxed); // final evaluations are never cancelled
-    Ok(summarize(&prob, &theta, status, message, starts, t0.elapsed().as_secs_f64()))
-}
-
-fn summarize(prob: &Problem, theta: &[f64], mut status: String, mut message: String, starts: Vec<Value>, runtime: f64) -> Value {
-    let stop = |_| unreachable!("not live");
-    let raw = prob.raw_many(&[theta.to_vec()]).unwrap_or_else(stop).remove(0);
-    let failed_here = raw.fails;
-    if failed_here > 0 && (status == "converged" || status == "maxiter") {
-        status = "failed".into();
-        message += &format!("; {failed_here} experiment simulation(s) fail at the returned estimate, so it is not a valid fit");
-    }
-    let cost = prob.cost_of(&raw);
-    let (n, p) = (prob.n, prob.ids.len());
-    let ss = |r: &[f64]| r.iter().map(|x| x * x).sum::<f64>();
-    let rmse = (n > 0).then(|| (raw.r.iter().map(|r| ss(r)).sum::<f64>() / n as f64).sqrt());
-    // Gaussian log-likelihood for AIC/BIC; an estimated sigma counts as a parameter
-    let (mut k, mut nll) = (p, 0.0);
-    let ln2pi = std::f64::consts::TAU.ln();
-    let pooled = |o: &Obs| o.sd.is_none() || prob.objective == "sse";
-    for (o, r) in prob.obs_list().zip(&raw.r) {
-        if !pooled(o) { let sd = Problem::sd_masked(o).unwrap(); nll += 0.5 * r.iter().zip(&sd).map(|(a, s)| (a / s).powi(2)).sum::<f64>() + sd.iter().map(|s| s.ln()).sum::<f64>() + 0.5 * r.len() as f64 * ln2pi; }
-    }
-    let nosd: Vec<&Vec<f64>> = prob.obs_list().zip(&raw.r).filter(|(o, _)| pooled(o)).map(|(_, r)| r).collect();
-    if !nosd.is_empty() {
-        if prob.objective == "gauss_nll" {
-            for r in &nosd { let m = r.len() as f64; nll += 0.5 * m * ((std::f64::consts::TAU * (ss(r) / m).max(1e-300)).ln() + 1.0); k += 1; }
-        } else {
-            let m: f64 = nosd.iter().map(|r| r.len() as f64).sum();
-            nll += 0.5 * m * ((std::f64::consts::TAU * (nosd.iter().map(|r| ss(r)).sum::<f64>() / m).max(1e-300)).ln() + 1.0);
-            k += 1;
-        }
-    }
-    let ic = (n > 0).then(|| hwacha_engine::roadrunner_nitro::fit::optimize::information_criteria(-nll, k, n));
-    let (aic, bic) = (ic.map(|c| c.0), ic.map(|c| c.2));
-    let aicc = ic.map(|c| c.1).filter(|v| v.is_finite());
-
-    // central finite-difference Jacobian of sigma-weighted residuals in scaled space
-    let (mut cond, mut ci, mut why): (Option<f64>, Vec<Value>, Option<String>) = (None, vec![Value::Null; p], None);
-    let f0 = prob.weighted_for_ci(&raw, p);
-    let mut pts = vec![];
-    let hs: Vec<f64> = theta.iter().map(|t| 1e-5 * t.abs().max(1.0)).collect();
-    for j in 0..p { for s in [1.0, -1.0] { let mut t = theta.to_vec(); t[j] += s * hs[j]; pts.push(t); } }
-    let raws = prob.raw_many(&pts).unwrap_or_else(stop);
-    let fd_ok = raws.iter().all(|r| r.fails == 0);
-    let cols: Vec<Vec<f64>> = (0..p).map(|j| {
-        let (a, b) = (prob.weighted_for_ci(&raws[2 * j], p), prob.weighted_for_ci(&raws[2 * j + 1], p));
-        a.iter().zip(&b).map(|(x, y)| (x - y) / (2.0 * hs[j])).collect()
-    }).collect();
-    let jm = nalgebra::DMatrix::from_fn(f0.len(), p, |i, j| cols[j][i]);
-    if !jm.iter().all(|v| v.is_finite()) { why = Some("the Jacobian is not finite".into()); }
-    else {
-        if jm.iter().all(|v| *v == 0.0) { why = Some("the Jacobian is zero (residuals do not change with any parameter)".into()); }
-        let jtj = jm.transpose() * &jm;
-        let sv = jtj.clone().svd(false, false).singular_values;
-        let c = sv.max() / sv.min();
-        cond = Some(c);
-        if fd_ok && c.is_finite() && c < COND_MAX && n > p {
-            match jtj.try_inverse() {
-                Some(inv) => for j in 0..p {
-                    let se = inv[(j, j)].sqrt();
-                    let (mut tl, mut th) = (theta.to_vec(), theta.to_vec());
-                    tl[j] -= 1.96 * se;
-                    th[j] += 1.96 * se;
-                    ci[j] = json!([prob.to_x(&tl)[j], prob.to_x(&th)[j]]);
-                },
-                None => { cond = None; why = Some("the Jacobian could not be computed (LinAlgError: Singular matrix)".into()); }
-            }
-        }
-    }
-    if cond.is_some_and(|c| !c.is_finite()) { cond = None; why = why.or(Some("J^T J is singular (condition number not finite)".into())); }
-    let x = prob.to_x(theta);
-    let params: Vec<Value> = prob.ids.iter().enumerate().map(|(j, pid)| {
-        let span = prob.hi[j] - prob.lo[j];
-        json!({"id": pid, "estimate": x[j], "ci95": ci[j], "atBound": theta[j] - prob.lo[j] <= 1e-3 * span || prob.hi[j] - theta[j] <= 1e-3 * span})
-    }).collect();
-    if failed_here > 0 { message += "; confidence intervals withheld: simulations failed at the estimate"; }
-    else if let Some(c) = cond {
-        if c >= COND_MAX { message += &format!("; confidence intervals withheld: J^T J is ill-conditioned (cond {} >= {}; parameters not locally identifiable)", fmt_g(c, 3), fmt_g(COND_MAX, 6)); }
-        else if !fd_ok { message += "; confidence intervals withheld: simulations failed near the estimate"; }
-    } else { message += &format!("; confidence intervals withheld: {}", why.as_deref().unwrap_or("no condition number")); }
-
-    let (mut traj, mut resid) = (Map::new(), Map::new());
-    for e in &prob.exps {
-        let tmax = *e.t.last().unwrap();
-        let grid: Vec<f64> = if tmax > 0.0 {
-            let mut g: Vec<f64> = (0..FINE_POINTS).map(|i| tmax * i as f64 / (FINE_POINTS - 1) as f64).chain(e.t.iter().copied()).collect();
-            g.sort_by(f64::total_cmp);
-            g.dedup();
-            g
-        } else { e.t.clone() };
-        traj.insert(e.id.clone(), match prob.simulate(theta, e, Some(&grid)) {
-            Ok(sim) => { let mut m = Map::new(); m.insert("time".into(), json!(grid)); for (o, v) in e.obs.iter().zip(sim) { m.insert(o.id.clone(), json!(v)); } Value::Object(m) }
-            Err(ex) => json!({"time": [], "error": ex}),
-        });
-        let sim = prob.simulate(theta, e, None);
-        resid.insert(e.id.clone(), Value::Object(e.obs.iter().enumerate().map(|(i, o)| (o.id.clone(), match &sim {
-            Ok(s) => json!((0..o.y.len()).map(|t| if o.mask[t] { json!(s[i][t] - o.y[t]) } else { Value::Null }).collect::<Vec<_>>()),
-            Err(_) => json!(vec![Value::Null; o.y.len()]),
-        })).collect()));
-    }
-    let nf = prob.n_failures.load(Relaxed);
-    if nf > 0 { message += &format!("; {nf} simulation(s) failed and were penalized"); }
-    json!({"status": status, "message": message, "parameters": params, "cost": cost, "rmse": rmse, "aic": aic, "aicc": aicc, "bic": bic,
-           "nEvals": prob.n_evals.load(Relaxed), "nFailures": nf, "runtimeSec": runtime, "conditionNumber": cond, "starts": starts,
-           "trajectories": traj, "residuals": resid, "nPoints": n, "objective": prob.objective})
+    let mp = nitro::map(&prob, source).map_err(|e| format!("the engine's fitting core cannot express this problem: {e}"))?;
+    let mut r = nitro::run(&prob, &mp, method, local_m, opt_, ctx, t0)?;
+    r["message"] = json!(format!("{}{replaced}", r["message"].as_str().unwrap_or("")));
+    Ok(r)
 }
 
 // ---------------------------------------------------------------- antimony substitution

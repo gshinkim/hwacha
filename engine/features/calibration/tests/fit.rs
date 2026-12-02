@@ -79,7 +79,7 @@ fn every_method_recovers_known_parameters() {
         let r = fit(&p);
         assert!(close(&r, &TRUE, 1e-2), "{m}: {:?} {}", est(&r), r["message"]);
     }
-    for (m, opts) in [("de", json!({"seed": 1})), ("pso", json!({"seed": 1})), ("shade", json!({"seed": 1})), ("dual_annealing", json!({"seed": 1, "maxiter": 50})), ("hybrid", json!({"seed": 0, "maxiter": 60})),
+    for (m, opts) in [("de", json!({"seed": 1})), ("pso", json!({"seed": 1})), ("shade", json!({"seed": 1})), ("hybrid", json!({"seed": 0, "maxiter": 60})),
                       ("multistart", json!({"starts": 8, "sampler": "lhs", "seed": 2})), ("multistart", json!({"starts": 8, "sampler": "random", "seed": 2}))] {
         let mut p = base();
         p["parameters"] = params(&[("k1", 8.0), ("k2", 0.002)]);
@@ -122,15 +122,15 @@ fn non_identifiable_product_gets_no_ci() {
 }
 
 #[test]
-fn failures_are_counted_and_penalized() {
+fn failures_are_counted_and_rejected() {
     let mut p = base();
     p["experiments"][0]["observables"] = json!({"x": {"expr": "1/(S1-10)", "values": vec![1.0; 21], "sd": null}});
-    let r = fit(&p);
-    // the engine rejects points it cannot evaluate (Hwacha's own path penalized them)
-    assert!(r["nFailures"].as_u64().unwrap() > 0 && r["message"].as_str().unwrap().contains("failed (simulation error or undefined observable) and were rejected"), "{}", r["message"]);
-    p["method"] = json!("nelder");
-    let r = fit(&p);
-    assert!(r["nFailures"].as_u64().unwrap() > 0 && r["message"].as_str().unwrap().contains("failed and were penalized"), "{}", r["message"]);
+    // the engine rejects points it cannot evaluate, derivative-free nelder too
+    for m in ["trf", "nelder"] {
+        p["method"] = json!(m);
+        let r = fit(&p);
+        assert!(r["nFailures"].as_u64().unwrap() > 0 && r["message"].as_str().unwrap().contains("failed (simulation error or undefined observable) and were rejected"), "{m}: {}", r["message"]);
+    }
 }
 
 #[test]
@@ -169,8 +169,6 @@ fn review_fixes() {
     bad["observables"]["S1"]["expr"] = json!("log(S1-100)");
     let r = fit(&json!({"experiments": [bad], "parameters": pk2, "objective": "sse", "method": "trf"}));
     assert!(r["status"] == "failed" && !r["message"].as_str().unwrap().contains("identifiable"), "{}", r["message"]);
-    let r = fit(&json!({"experiments": [eb.clone()], "parameters": pk2, "objective": "sse", "method": "dual_annealing", "options": {"maxiter": 20}}));
-    assert_eq!(r["status"], "maxiter");
     // sse with sd still reports CIs
     let mut esd = exp("a", &[], &["S1"], ANT, &TRUE);
     let v: Vec<f64> = esd["observables"]["S1"]["values"].as_array().unwrap().iter().enumerate().map(|(i, x)| x.as_f64().unwrap() + 0.05 * (1.3 * i as f64).sin()).collect();
@@ -272,4 +270,36 @@ fn petab_import() {
     let r = fit_ctx(pr, &ctx);
     assert!(close(&r, &[("k1", 0.5), ("k2", 0.2)], 5e-2) && !r["sigma"]["c1"]["obsB"].is_null(), "{:?} {}", est(&r), r["message"]);
     println!("petab fit: {:?} cost {} sigma {} aicc {} | {}", est(&r), r["cost"], r["sigma"], r["aicc"], r["message"]);
+}
+
+#[test]
+fn lm_and_nelder_run_on_engine() {
+    let trf = est(&fit(&base()));
+    let want: Vec<(&str, f64)> = trf.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+    for m in ["lm", "nelder"] {
+        let mut p = base();
+        p["method"] = json!(m);
+        let r = fit(&p);
+        assert!(r["status"] == "converged" && close(&r, &want, 1e-3), "{m}: {:?} {}", est(&r), r["message"]);
+        if m == "lm" { assert_eq!(r["derivatives"], "sensitivities"); }
+    }
+}
+
+#[test]
+fn dual_annealing_refused() {
+    let f = handlers().into_iter().find(|h| h.0 == "calib.validate").unwrap().1;
+    let mut p = base();
+    p["method"] = json!("dual_annealing");
+    let r = f(&Ctx::for_source(ANT).unwrap(), &json!({"problem": p})).unwrap();
+    assert!(r["ok"] == false && r["errors"].as_array().unwrap().iter().any(|e| e == "dual_annealing was removed; use de or pso"), "{r}");
+}
+
+#[test]
+fn hybrid_polishes_with_lm() {
+    let mut p = base();
+    p["parameters"] = params(&[("k1", 8.0), ("k2", 0.002)]);
+    p["method"] = json!("hybrid");
+    p["options"] = json!({"seed": 0, "maxiter": 60, "local": "lm"});
+    let r = fit(&p);
+    assert!(r["status"] == "converged" && close(&r, &TRUE, 1e-3), "{:?} {}", est(&r), r["message"]);
 }

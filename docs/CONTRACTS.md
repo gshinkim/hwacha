@@ -40,7 +40,7 @@ Problem (sent by UI, also the JSON export format):
 {"experiments":[{"id":"exp1","conditions":{"init([S1])":5},"time":[0,1,2],
    "observables":{"S1":{"expr":"S1","values":[..],"sd":[..]|null}}}],
  "parameters":[{"id":"k1","value":0.3,"lower":1e-3,"upper":10,"scale":"log10"|"lin","fit":true,"boundSource":"heuristic"|"user"}],
- "objective":"sse"|"wlsq"|"gauss_nll","method":"trf"|"lm"|"lbfgsb"|"nelder"|"de"|"dual_annealing"|"multistart"|"hybrid"|"ultra"|"pso"|"shade",
+ "objective":"sse"|"wlsq"|"gauss_nll","method":"trf"|"lm"|"lbfgsb"|"nelder"|"de"|"multistart"|"hybrid"|"ultra"|"pso"|"shade",
  "options":{"starts":20,"sampler":"lhs"|"sobol"|"random","seed":0,"maxiter":null,"local":"trf"}}
 ```
 - `calib.parseData` {text, filename?, format?:"csv"|"tsv"|"json"} → {columns, rows, layout:"wide"|"long", timeColumn, notes[]}
