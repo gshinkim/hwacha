@@ -88,7 +88,7 @@ pub struct Calibrate {
     result: Option<Value>,
     plot_exp: String,
     /// The residual plot's observables (by expression) and whether each shows; missing = shown (Residuals…).
-    resid_show: std::collections::HashMap<String, bool>,
+    resid_show: std::collections::BTreeMap<String, bool>,
     /// Profile likelihood or bootstrap of the last fit: the job, its last progress, and the result as
     /// `{kind:"profile"|"bootstrap", ...}` (the parameters finished so far while it runs).
     stat: Option<Job>,
@@ -485,5 +485,21 @@ impl Workspace for Calibrate {
             });
         });
         egui::CentralPanel::default().frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 4))).show(ui, |ui| plots::show(self, ui, ctx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Calibrate, Workspace};
+
+    /// The residual plot's choices save in a fixed (sorted) order: an unchanged project writes the same file.
+    #[test]
+    fn resid_show_saves_sorted() {
+        let mut c = Calibrate::default();
+        for k in ["S2", "S1", "B", "A", "Z", "M"] { c.resid_show.insert(k.into(), true); }
+        let keys: Vec<String> = c.state().unwrap()["resid_show"].as_object().unwrap().keys().cloned().collect();
+        let mut sorted = keys.clone();
+        sorted.sort();
+        assert_eq!(keys, sorted);
     }
 }
