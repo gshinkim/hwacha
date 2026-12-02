@@ -34,7 +34,7 @@ pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
     let e = c.plot_exp.clone();
     let tr = &r["trajectories"][&e];
     let exp = c.ran.as_ref().and_then(|p| p["experiments"].as_array()?.iter().find(|x| x["id"] == e.as_str()).cloned()).unwrap_or(Value::Null);
-    let dark = ui.visuals().dark_mode;
+    let dark = crate::workspaces::plot_dark(ui.ctx());
     let obs: Vec<String> = exp["observables"].as_object().map_or(vec![], |o| o.keys().cloned().collect());
     let name = |o: &String| s(&exp["observables"][o]["expr"]);
     // a dose response is drawn against its swept quantity: the data's first column, the model's `dose`
@@ -86,8 +86,8 @@ pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         if c.fit.is_some() || (c.result.is_none() && !c.trace.is_empty()) {
             ui.label(RichText::new("Best cost so far").strong());
             let col = series_color(0, dark);
-            Plot::new("cal_trace").x_axis_label("evaluations").y_axis_label("best cost")
-                .show(ui, |p| { if refit(p.ctx(), "cal_trace") { p.set_auto_bounds(true); } p.line(Line::new("best cost", c.trace.clone()).color(col).width(1.5)) });
+            crate::workspaces::on_plot_bg(ui, |ui| Plot::new("cal_trace").x_axis_label("evaluations").y_axis_label("best cost")
+                .show(ui, |p| { if refit(p.ctx(), "cal_trace") { p.set_auto_bounds(true); } p.line(Line::new("best cost", c.trace.clone()).color(col).width(1.5)) }));
             return;
         }
         ui.horizontal(|ui| {
@@ -136,7 +136,7 @@ fn stats(c: &Calibrate, ui: &mut egui::Ui, st: &Value) {
     for v in super::results::verdicts(st) { ui.label(RichText::new(v).monospace()); }
     let ps = st["params"].as_array().cloned().unwrap_or_default();
     if ps.is_empty() { ui.label(muted(ui, if c.stat.is_some() { "Results appear here as each parameter finishes." } else { "Nothing finished." })); return; }
-    let dark = ui.visuals().dark_mode;
+    let dark = crate::workspaces::plot_dark(ui.ctx());
     // ponytail: one column per parameter; many parameters get narrow plots, a parameter picker if that bites
     ui.columns(ps.len(), |cols| for (i, (ui, p)) in cols.iter_mut().zip(&ps).enumerate() {
         let id = s(&p["id"]);
@@ -159,11 +159,11 @@ fn stats(c: &Calibrate, ui: &mut egui::Ui, st: &Value) {
             for x in &xs { count[(((x - lo) / w) as usize).min(nb - 1)] += 1.0; }
             let bars = count.iter().enumerate().filter(|(_, n)| **n > 0.0).map(|(k, n)| Bar::new(lo + (k as f64 + 0.5) * w, *n).width(w)).collect();
             let text = format!("{} replicates in {} bars", xs.len(), count.iter().filter(|n| **n > 0.0).count());
-            let resp = Plot::new(format!("cal_boot_{id}")).x_axis_label(id.clone()).y_axis_label("replicates").show(ui, |pl| {
+            let resp = crate::workspaces::on_plot_bg(ui, |ui| Plot::new(format!("cal_boot_{id}")).x_axis_label(id.clone()).y_axis_label("replicates").show(ui, |pl| {
                 if refit(pl.ctx(), &format!("cal_boot_{id}")) { pl.set_auto_bounds(true); }
                 pl.bar_chart(BarChart::new(id.clone(), bars).color(series_color(i, dark)));
                 for k in ["lower", "upper"] { if let Some(x) = p[k].as_f64() { pl.vline(VLine::new("95% interval", x).color(pal.text_muted)); } }
-            }).response;
+            })).response;
             resp.widget_info(|| egui::WidgetInfo { current_text_value: Some(text.clone()), ..egui::WidgetInfo::labeled(egui::accesskit::Role::Image, true, format!("Bootstrap histogram: {id}")) });
         }
     });

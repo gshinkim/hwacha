@@ -119,7 +119,7 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, anchor: egui::Pos2, p: 
     let mut load = false;
     if open {
         // a non-modal window, not a popover: each colour picker opens its own popover, which would close an outer one
-        let dark = ui.visuals().dark_mode;
+        let dark = crate::workspaces::plot_dark(ui.ctx());
         let pos = anchor + egui::vec2(0.0, 4.0);
         let view: Option<[f64; 2]> = ui.data(|d| d.get_temp(egui::Id::unique(format!("{id}_view"))));
         let max_h = (ui.ctx().content_rect().bottom() - pos.y - 12.0).max(160.0);
