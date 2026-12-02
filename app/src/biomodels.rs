@@ -88,7 +88,7 @@ impl BioModels {
                                     ui.add_sized([150.0, 18.0], egui::Label::new(RichText::new(&h.id).monospace().color(if sel { pal.text } else { pal.text_muted })).selectable(false));
                                     ui.add(egui::Label::new(RichText::new(&h.name).color(pal.text)).truncate().selectable(false));
                                 }).response;
-                                let r = ui.interact(r.rect.expand2(egui::vec2(4.0, 1.0)), egui::Id::new(("bm-row", i)), egui::Sense::click());
+                                let r = ui.interact(r.rect.expand2(egui::vec2(4.0, 1.0)), egui::Id::unique(("bm-row", i)), egui::Sense::click());
                                 if sel || r.hovered() {
                                     let fill = if sel { pal.focus.gamma_multiply(0.22) } else { pal.text.gamma_multiply(0.05) };
                                     ui.painter().set(bg, egui::Shape::rect_filled(r.rect, 4.0, fill));

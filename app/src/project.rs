@@ -51,14 +51,15 @@ pub struct Project {
     pub data: Option<(String, serde_json::Value)>,
     /// parameters whose slider the user removed: not given one again when the model reloads
     pub no_slider: Vec<String>,
-    /// The Calibrate workspace as the user left it (`Workspace::state`); None = never opened
-    pub calibration: Option<serde_json::Value>,
+    /// Each workspace as the user left it (`Workspace::state`), at the top level under its name ("calibration"); absent = none
+    #[serde(flatten)]
+    pub workspaces: std::collections::BTreeMap<String, serde_json::Value>,
 }
 impl Default for Project {
     fn default() -> Self {
         Project { id: String::new(), name: String::new(), created: 0, updated: 0, model: STARTER.into(), time_course: Default::default(),
                   scan: Default::default(), selection: vec![], x_axis: "time".into(), sliders: vec![], history: vec![],
-                  line_width: 2.0, colors: Default::default(), y_fixed: false, y_min: 0.0, y_max: 1.0, grid: true, grid_strength: 1.0, scan_colors: 0, data: None, no_slider: vec![], calibration: None }
+                  line_width: 2.0, colors: Default::default(), y_fixed: false, y_min: 0.0, y_max: 1.0, grid: true, grid_strength: 1.0, scan_colors: 0, data: None, no_slider: vec![], workspaces: Default::default() }
     }
 }
 impl Project {
@@ -81,9 +82,11 @@ pub struct Settings {
     pub text_font: f32,
     /// Assistant conversation card height (points) the user dragged it to; 0 = automatic.
     pub chat_height: f32,
+    /// Splitter positions: each resizable panel's size (points) by panel id ("cal_left"); absent = the panel's default.
+    pub splitters: std::collections::BTreeMap<String, f32>,
 }
 impl Default for Settings {
-    fn default() -> Self { Settings { light: false, last_project: None, show_sliders: false, editor_font: 13.0, auto_simulate: false, text_font: 13.0, chat_height: 0.0 } }
+    fn default() -> Self { Settings { light: false, last_project: None, show_sliders: false, editor_font: 13.0, auto_simulate: false, text_font: 13.0, chat_height: 0.0, splitters: Default::default() } }
 }
 
 /// Summary row for the start screen.
@@ -223,6 +226,14 @@ mod tests {
         s.save_settings(&set).unwrap();
         assert_eq!(s.settings(), set);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Workspace blocks sit at the top level under the workspace's name, as "calibration" always has.
+    #[test]
+    fn workspace_blocks_by_name() {
+        let p: Project = serde_json::from_str(r#"{"id":"a","calibration":{"seed":"7"}}"#).unwrap();
+        assert_eq!(p.workspaces["calibration"]["seed"], "7");
+        assert_eq!(serde_json::to_value(&p).unwrap()["calibration"]["seed"], "7");
     }
 
     #[test]
