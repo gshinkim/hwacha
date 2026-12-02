@@ -9,7 +9,7 @@ fn harness(tag: &str, light: bool) -> Harness<'static, HwachaApp> {
     let ctx = egui::Context::default();
     let mut app = HwachaApp::new(ctx, Some(dir));
     app.set_light(light);
-    Harness::builder().with_size(egui::vec2(1360.0, 860.0)).with_pixels_per_point(1.0).wgpu()
+    Harness::builder().with_size(egui::vec2(1360.0, 860.0)).with_pixels_per_point(1.0)
         .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app)
 }
 
@@ -282,6 +282,123 @@ fn reset_button_restarts_from_initial_conditions() {
     assert!(!h.state_mut().project_mut().unwrap().time_course.reset, "Reset does not tick Always reset");
 }
 
+#[test]
+fn history_restores_slider_values_and_repeats_the_ode_run() {
+    let mut h = harness("history-slider", false);
+    settle(&mut h);
+    h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = 10\nB = 0\n");
+    settle(&mut h);
+    h.get_by_label("Show sliders").click();
+    h.run_steps(4);
+    let set_slider = |h: &mut Harness<'_, HwachaApp>, text: &str| {
+        h.get_by_label("k value").focus();
+        h.run_steps(2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.get_by_label("k value").type_text(text);
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        settle(h);
+    };
+    let points = |h: &Harness<'_, HwachaApp>| h.state().plotted().into_iter().find(|s| s.name == "A").unwrap().points;
+    h.state_mut().project_mut().unwrap().time_course.end = 13.0;
+    set_slider(&mut h, "0.7");
+    let original = points(&h);
+    let summary = h.state_mut().project_mut().unwrap().history[0].summary();
+    assert!(summary.contains("0-13"));
+
+    h.state_mut().project_mut().unwrap().time_course.end = 6.0;
+    set_slider(&mut h, "1.1");
+    assert_ne!(points(&h), original);
+    h.get_by_label("History").click();
+    h.run_steps(4);
+    h.get_by_label_contains(&summary).click();
+    settle(&mut h);
+    assert!(h.state().shows(Tab::Plot));
+    assert_eq!(points(&h), original);
+    let p = h.state_mut().project_mut().unwrap();
+    assert_eq!(p.sliders.iter().find(|s| s.name == "k").unwrap().value, 0.7);
+    assert_eq!(p.time_course.end, 13.0);
+    h.get_by_label("Simulate").click();
+    settle(&mut h);
+    assert_eq!(points(&h), original);
+}
+
+#[test]
+fn history_replays_a_continued_ode_run() {
+    let mut h = harness("history-continued", false);
+    settle(&mut h);
+    h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = 10\nB = 0\n");
+    settle(&mut h);
+    h.get_by_label("Simulate").click();
+    settle(&mut h);
+    let p = h.state_mut().project_mut().unwrap();
+    p.time_course.reset = false;
+    p.time_course.end = 17.0;
+    h.get_by_label("Simulate").click();
+    settle(&mut h);
+    let points = |h: &Harness<'_, HwachaApp>| h.state().plotted().into_iter().find(|s| s.name == "A").unwrap().points;
+    let original = points(&h);
+    assert!(original[0][1] < 1.0);
+    h.get_by_label("Simulate").click();
+    settle(&mut h);
+    assert_ne!(points(&h), original);
+    h.get_by_label("History").click();
+    h.run_steps(4);
+    h.query_all_by_label_contains("Time Course, ODE, 0-17").last().unwrap().click();
+    settle(&mut h);
+    h.get_by_label("Simulate").click();
+    settle(&mut h);
+    assert_eq!(points(&h), original);
+}
+
+#[test]
+fn history_restores_scan_and_steady_state_results() {
+    let mut h = harness("history-scan-steady", false);
+    settle(&mut h);
+    h.state_mut().set_editor_text("A -> B; k*A\nB -> A; kr*B\nk = 0.5\nkr = 0.2\nA = 10\nB = 0\n");
+    settle(&mut h);
+    let p = h.state_mut().project_mut().unwrap();
+    p.scan.parameter = "k".into();
+    p.scan.use_list = true;
+    p.scan.list = "0.2, 0.8".into();
+    h.state_mut().run_task(Task::Scan);
+    settle(&mut h);
+    let scan_points = |h: &Harness<'_, HwachaApp>| {
+        h.state().plotted().into_iter().map(|s| s.points).collect::<Vec<_>>()
+    };
+    let scan = scan_points(&h);
+    assert!(!scan.is_empty());
+
+    h.state_mut().run_task(Task::Steady);
+    settle(&mut h);
+    let steady = h.state().steady_state().unwrap().concentrations[0].value;
+    let p = h.state_mut().project_mut().unwrap();
+    p.scan.list = "1.1, 1.4".into();
+    p.sliders.iter_mut().find(|s| s.name == "k").unwrap().value = 1.3;
+    h.state_mut().run_task(Task::Steady);
+    settle(&mut h);
+    assert_ne!(h.state().steady_state().unwrap().concentrations[0].value, steady);
+
+    h.get_by_label("History").click();
+    h.run_steps(4);
+    h.query_all_by_label_contains("Steady State, ODE").last().unwrap().click();
+    settle(&mut h);
+    assert!(h.state().shows(Tab::Steady));
+    assert!(h.query_by_label("Compute").is_some());
+    assert_eq!(h.state().steady_state().unwrap().concentrations[0].value, steady);
+
+    h.get_by_label("History").click();
+    h.run_steps(4);
+    h.get_by_label_contains("Parameter Scan, ODE").click();
+    settle(&mut h);
+    assert!(h.state().shows(Tab::Plot));
+    assert_eq!(scan_points(&h), scan);
+    assert_eq!(h.state_mut().project_mut().unwrap().scan.list, "0.2, 0.8");
+    h.get_by_label("Run Scan").click();
+    settle(&mut h);
+    assert_eq!(scan_points(&h), scan);
+}
+
 /// #10: the slider panel starts closed, and the user picks which parameters have a slider.
 #[test]
 fn sliders_closed_by_default_and_chosen() {
@@ -336,11 +453,12 @@ fn plot_style_width_and_colour() {
     assert!(h.state().plotted().iter().all(|s| s.width >= 2.0 && s.rgb.is_none()));
     h.get_by_label("Graph options").click();
     h.run_steps(2);
-    assert!(h.query_by_role_and_label(egui::accesskit::Role::Slider, "Line width").is_some());
-    // B's colour swatch (the wide one; the panel and legend check boxes are named B too) opens its picker
+    h.get_by_label("Lines").click();
+    h.run_steps(2);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Slider, "All lines").is_some());
     let inputs = |h: &Harness<'_, HwachaApp>| h.query_all_by_role(egui::accesskit::Role::TextInput).count();
     let before = inputs(&h);
-    h.query_all_by_label("B").find(|n| n.rect().width() > 60.0).unwrap().click();
+    h.get_by_role_and_label(egui::accesskit::Role::ColorWell, "B").click();
     h.run_steps(3);
     assert_eq!(inputs(&h), before + 1, "the picker's hex box is open");
     h.state_mut().hide_run_time();
@@ -525,6 +643,8 @@ fn show_grid_toggle() {
     assert!(h.state_mut().project_mut().unwrap().grid, "on by default");
     h.get_by_label("Graph options").click();
     h.run_steps(3);
+    h.get_by_label("Grid").click();
+    h.run_steps(3);
     h.get_by_label("Show grid").click();
     h.run_steps(3);
     assert!(!h.state_mut().project_mut().unwrap().grid);
@@ -545,12 +665,14 @@ fn graph_options_many_series() {
     settle(&mut h);
     assert!(h.state().plotted().len() >= 10);
     h.get_by_label("Graph options").click();
+    h.run_steps(3);
+    h.get_by_label("Lines").click();
     h.state_mut().hide_run_time();
     h.run_steps(6);
     h.snapshot_options("graph_options_dark", &SnapshotOptions::new().max_failed_pixels(400));
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
-    assert!(h.query_by_label("Fix y-axis").is_none(), "Escape closes the pane");
+    assert!(h.query_by_label("All lines").is_none(), "Escape closes the pane");
 }
 
 /// Measured data over the plot: a column named like a curve is drawn in exactly that curve's colour,
@@ -564,22 +686,24 @@ fn data_overlay_matches_curve_colours() {
     h.state_mut().run_task(Task::TimeCourse);
     settle(&mut h);
     let d = hwacha_engine::serde_json::json!({"time": [0.0, 1.0, 2.0], "series": {"B": [0.0, null, 6.3], "C": [1.0, 2.0, 3.0]}});
-    h.state_mut().project_mut().unwrap().data = Some(("obs.csv".into(), d));
+    h.state_mut().project_mut().unwrap().datasets.push(hwacha::project::Dataset { file: "obs.csv".into(), data: d, ..Default::default() });
     let colour = |h: &Harness<'_, HwachaApp>, name: &str| {
         let s = h.state().plotted();
         let i = s.iter().position(|s| s.name == name).unwrap_or_else(|| panic!("{name} not plotted"));
         hwacha::workspaces::color_of(&s[i], i, true)
     };
-    let b = h.state().plotted().into_iter().find(|s| s.name == "B (data)").unwrap();
+    let b = h.state().plotted().into_iter().find(|s| s.name == "B (obs.csv)").unwrap();
     assert!(b.markers && b.points == [[0.0, 0.0], [2.0, 6.3]], "markers, missing cell skipped: {:?}", b.points);
-    assert_eq!(colour(&h, "B (data)"), colour(&h, "B"));
-    assert_eq!(colour(&h, "C (data)"), hwacha::workspaces::series_color(2, true), "unmatched: next palette colour");
+    assert_eq!(colour(&h, "B (obs.csv)"), colour(&h, "B"));
+    assert_eq!(colour(&h, "C (obs.csv)"), hwacha::workspaces::series_color(2, true), "unmatched: next palette colour");
     h.state_mut().project_mut().unwrap().colors.insert("B".into(), [255, 0, 0]);
-    assert_eq!(colour(&h, "B (data)"), egui::Color32::from_rgb(255, 0, 0));
-    assert_eq!(colour(&h, "B (data)"), colour(&h, "B"));
+    assert_eq!(colour(&h, "B (obs.csv)"), egui::Color32::from_rgb(255, 0, 0));
+    assert_eq!(colour(&h, "B (obs.csv)"), colour(&h, "B"));
     h.get_by_label("Graph options").click();
     h.run_steps(3);
-    h.get_by_label("Show table").click();
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "Data").click();
+    h.run_steps(3);
+    h.get_by_label("Table").click();
     h.state_mut().hide_run_time();
     h.run_steps(4);
     h.snapshot_options("graph_data_dark", &SnapshotOptions::new().max_failed_pixels(400));

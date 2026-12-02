@@ -1,4 +1,4 @@
-//! Workspaces: analyses beside the built-in ones (Bifurcation, Calibrate, Validate, Pathway, Stochastic).
+//! Workspaces: analyses beside the built-in ones (Bifurcation, Calibrate, Validate, Pathway, Interaction).
 //!
 //! The window keeps Iridium's left-to-right workflow for every analysis: control panel, Model
 //! editor, output. A workspace is picked on the toolbar (or by its output tab); its
@@ -89,7 +89,6 @@ pub fn registered() -> Vec<Box<dyn Workspace>> {
         Box::new(calibration::Calibrate::default()),
         Box::new(validation::Validate::default()),
         Box::new(pathway::Pathway::default()),
-        Box::new(stochastic::Stochastic::default()),
         Box::new(interaction::Interaction::default()),
     ]
 }
@@ -104,20 +103,12 @@ pub struct AppCtx<'a> {
     pub(crate) theme: &'a Theme,
     pub(crate) proposal: &'a mut Option<Proposal>,
     pub(crate) runner: &'a Runner,
-    /// The Time Course panel's request (variables with the X Axis one, slider values) and its X Axis
+    /// The Time Course panel's request (variables with the X Axis one, slider values).
     pub(crate) time_course: hwacha_engine::TimeCourseRequest,
-    pub(crate) x_axis: String,
-    /// The project's Graph options, for a plot that shares the Plotting tab's (Stochastic); None without a project
-    pub(crate) graph: Option<Graph<'a>>,
+    /// The project's Graph options, available to workspace plots.
+    pub(crate) graph: Option<&'a mut crate::project::Project>,
     /// Set by [`AppCtx::edit_model`]: bring the Model editor to the front after this frame.
     pub(crate) edit_model: bool,
-}
-
-/// What the Graph options pane edits: the project's plot settings, its number boxes, the table font.
-pub(crate) struct Graph<'a> {
-    pub(crate) project: &'a mut crate::project::Project,
-    pub(crate) fields: &'a mut std::collections::HashMap<String, crate::app::NumField>,
-    pub(crate) font: f32,
 }
 
 impl AppCtx<'_> {

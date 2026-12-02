@@ -519,7 +519,7 @@ mod tests {
         c.stats = Some(json!({"kind": "profile", "params": [{"id": "k1"}]}));
         c.stat = Some(runner.spawn(|_| Err(hwacha_engine::Error::runtime("boom"))));
         let (theme, mut proposal) = (elegance::Theme::current(&runner.egui), None);
-        let mut ctx = AppCtx { antimony: "", theme: &theme, proposal: &mut proposal, runner: &runner, time_course: Default::default(), x_axis: String::new(), graph: None, edit_model: false };
+        let mut ctx = AppCtx { antimony: "", theme: &theme, proposal: &mut proposal, runner: &runner, time_course: Default::default(), graph: None, edit_model: false };
         while c.stat.is_some() { c.poll(&mut ctx); std::thread::sleep(std::time::Duration::from_millis(5)); }
         assert_eq!(c.stats.expect("stats kept")["params"][0]["id"], "k1");
     }

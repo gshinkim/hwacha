@@ -76,7 +76,7 @@ pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         let mut series = vec![Series { rgb: Some(Theme::current(ui.ctx()).palette.text_faint), width: 1.0, ..Series::line("", zero) }];
         series.extend(shown.iter().map(|(i, o)| stems(String::new(), &exp["time"], &res[o.as_str()]).styled(*i, 0)));
         // the project's Graph options without its fixed y range (that is for values): grid and grid strength only
-        let mut g = ctx.graph.as_mut().map(|g| &mut *g.project);
+        let mut g = ctx.graph.as_deref_mut();
         let fixed = g.as_mut().map(|p| std::mem::replace(&mut p.y_fixed, false));
         // residuals are signed: never on a log y axis
         let log_y = g.as_mut().map(|p| std::mem::replace(&mut p.log_y, false));
@@ -111,7 +111,7 @@ pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         }).collect();
         // the chart's text alternative: its axes and each observable's model and data point counts
         let text = series.chunks(2).map(|m| format!("{}: model {} points, data {} points", m[0].name, m[0].points.len(), m[1].points.len())).collect::<Vec<_>>().join("; ");
-        let resp = plot_styled(ui, "cal_fit", &xl, "value", &series, ctx.graph.as_ref().map(|g| &*g.project)).response;
+        let resp = plot_styled(ui, "cal_fit", &xl, "value", &series, ctx.graph.as_deref()).response;
         resp.widget_info(|| egui::WidgetInfo { current_text_value: Some(text.clone()), ..egui::WidgetInfo::labeled(egui::accesskit::Role::Image, true, format!("Fit plot: value against {xl}")) });
     });
 }

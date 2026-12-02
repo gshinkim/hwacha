@@ -1,16 +1,20 @@
 //! Stochastic workspace: Gillespie SSA, one run or an ensemble, kept apart from the deterministic
 //! time course because its settings differ. The engine does the runs (`gillespie_with_progress`, all
-//! cores) and the per-time-point mean and standard deviation; this tab only asks and plots.
+//! cores) and the per-time-point mean and standard deviation.
 //! Variables, X Axis and slider values are the Time Course panel's (its Y Axis list sits under these controls).
-use super::{AppCtx, Job, Series, Workspace, series_color};
-use elegance::{Accent, Button, Callout, CalloutTone, Checkbox, ProgressBar, TextInput};
+use super::{Series, series_color};
+use crate::project::{StochasticRunSettings, TimeCourseSettings};
+use elegance::{Checkbox, TextInput};
 use hwacha_engine::serde_json::json;
 use hwacha_engine::{Ctx, Error, Stochastic as Ssa, TimeCourse, TimeCourseRequest};
+use serde::{Deserialize, Serialize};
 
 /// ponytail: runs kept and drawn one by one; past ~50 they are a smear, a density plot if more are wanted
 pub const TRACES: usize = 50;
 
-pub struct Stochastic {
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
     start: String,
     end: String,
     points: String,
@@ -23,22 +27,16 @@ pub struct Stochastic {
     traces: bool,
     show_mean: bool,
     show_sd: bool,
-    /// the shown result is at reaction events (Fixed grid was off when it ran)
-    events: bool,
-    job: Option<Job<TimeCourse>>,
-    done: (u64, u64),
-    result: Option<TimeCourse>,
-    error: Option<String>,
 }
 
-impl Default for Stochastic {
+impl Default for Settings {
     fn default() -> Self {
-        Stochastic { start: "0".into(), end: "20".into(), points: "201".into(), runs: "100".into(), seed: String::new(), random: true,
-                     fixed_grid: true, traces: true, show_mean: true, show_sd: true, events: false, job: None, done: (0, 0), result: None, error: None }
+        Settings { start: "0".into(), end: "20".into(), points: "201".into(), runs: "100".into(), seed: String::new(), random: true,
+                   fixed_grid: true, traces: true, show_mean: true, show_sd: true }
     }
 }
 
-/// The request the tab sends: every floating species (empty selection), `runs` replicates from `seed`.
+/// The request for `runs` replicates from `seed`, with every floating species selected by default.
 pub fn request(start: f64, end: f64, points: usize, runs: usize, seed: u64) -> TimeCourseRequest {
     TimeCourseRequest { start_time: start, end_time: end, number_of_points: points,
                         stochastic: Some(Ssa { replicates: runs, seed }), ..Default::default() }
@@ -51,9 +49,8 @@ pub fn run(ctx: &Ctx, source: &str, mut req: TimeCourseRequest, traces: usize, e
     hwacha_engine::gillespie_with_progress(source, &req, traces, event_times, ctx.cancel_flag(), &|d, n| ctx.progress(json!({"done": d, "total": n})))
 }
 
-impl Stochastic {
-    /// The tab's times, runs and seed on the Time Course panel's request (variables, slider values).
-    fn parsed(&self, tc: &TimeCourseRequest) -> Result<TimeCourseRequest, String> {
+impl Settings {
+    pub(crate) fn run_settings(&self) -> Result<(TimeCourseSettings, StochasticRunSettings), String> {
         let f = |s: &str, what: &str| s.trim().parse::<f64>().ok().filter(|v| v.is_finite()).ok_or(format!("{what} is not a number"));
         let (start, end) = (f(&self.start, "Start time")?, f(&self.end, "End time")?);
         if start >= end { return Err("End time must be after Start time".into()); }
@@ -64,18 +61,21 @@ impl Stochastic {
         } else {
             self.seed.trim().parse::<u64>().map_err(|_| "Seed must be a whole number (or tick Random seed)")?
         };
-        // Gillespie always starts from the initial conditions (with slider values applied)
-        Ok(TimeCourseRequest { selection_list: tc.selection_list.clone(), variable_values: tc.variable_values.clone(), ..request(start, end, points, runs, seed) })
+        Ok((TimeCourseSettings { start, end, points, reset: true }, StochasticRunSettings { repeats: runs, fixed_grid: self.fixed_grid, seed }))
     }
 
-    fn poll(&mut self) {
-        let Some(job) = &mut self.job else { return };
-        for p in job.progress.try_iter() { self.done = (p["done"].as_u64().unwrap_or(0), p["total"].as_u64().unwrap_or(0)); }
-        match job.take() {
-            None => {}
-            Some(Ok(tc)) => { self.result = Some(tc); self.job = None; }
-            Some(Err(e)) => { self.error = Some(e); self.job = None; }
-        }
+    pub(crate) fn restore(&mut self, time: &TimeCourseSettings, run: &StochasticRunSettings) {
+        self.start = time.start.to_string();
+        self.end = time.end.to_string();
+        self.points = time.points.to_string();
+        self.runs = run.repeats.to_string();
+        self.fixed_grid = run.fixed_grid;
+        self.seed = run.seed.to_string();
+        self.random = false;
+    }
+
+    pub(crate) fn display(&self, steps: bool) -> Show {
+        Show { traces: self.traces, mean: self.show_mean, sd: self.show_sd, steps }
     }
 }
 
@@ -121,7 +121,7 @@ pub fn series(tc: &TimeCourse, x: &str, show: Show, dark: bool) -> Vec<Series> {
 pub(crate) fn style(series: &mut [Series], p: &crate::project::Project) -> Vec<Series> {
     let mut rows: Vec<Series> = vec![];
     for s in series {
-        let name = s.name.trim_start_matches('[').split(']').next().unwrap_or_default().to_string();
+        let name = variable(s).to_string();
         let c = p.colors.get(&name).map(|c| egui::Color32::from_rgb(c[0], c[1], c[2]));
         // a run is "[A]", faint as in `series`
         if let Some(c) = c { s.rgb = Some(if s.name.ends_with(']') { c.gamma_multiply(0.35) } else { c }); }
@@ -134,13 +134,12 @@ pub(crate) fn style(series: &mut [Series], p: &crate::project::Project) -> Vec<S
     rows
 }
 
-impl Workspace for Stochastic {
-    fn name(&self) -> &'static str { "stochastic" }
-    fn tab_label(&self) -> &str { "Stochastic" }
+pub(crate) fn variable(s: &Series) -> &str {
+    s.name.strip_prefix('[').and_then(|name| name.rsplit_once(']')).map_or(&s.name, |(name, _)| name)
+}
 
-    fn controls(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
-        self.poll();
-        let running = self.job.is_some();
+impl Settings {
+    pub(crate) fn controls(&mut self, ui: &mut egui::Ui, running: bool, last_seed: Option<u64>) {
         // two rows, so the fields fit the control panel
         ui.horizontal(|ui| {
             for (v, label, id) in [(&mut self.start, "Start time", "ssa_start"), (&mut self.end, "End time", "ssa_end"), (&mut self.points, "Points", "ssa_points")] {
@@ -158,7 +157,7 @@ impl Workspace for Stochastic {
             .on_hover_text("On: every run on the Points grid. Off: each run at its own reaction events, as a staircase (no mean or SD).");
         if ui.add(Checkbox::new(&mut self.random, "Random seed")).changed() && !self.random && self.seed.trim().is_empty() {
             // start from the last run's seed, so unticking reproduces what is on screen
-            self.seed = self.result.as_ref().and_then(|t| t.seed).unwrap_or(0).to_string();
+            self.seed = last_seed.unwrap_or(0).to_string();
         }
         ui.add(Checkbox::new(&mut self.traces, "Show individual trajectories"))
             .on_hover_text(format!("Each run thin and faint under the mean (the first {TRACES})"));
@@ -167,57 +166,5 @@ impl Workspace for Stochastic {
             let r = ui.add_enabled(self.fixed_grid, Checkbox::new(v, label));
             if !self.fixed_grid { r.on_disabled_hover_text("Needs Fixed grid"); }
         }
-        ui.horizontal_wrapped(|ui| {
-            if let Some(job) = &self.job {
-                if crate::jobs::stop_clicked(&ui.add(Button::new("Stop").accent(Accent::Red))) { job.cancel(); }
-                let (d, n) = self.done;
-                ui.add(ProgressBar::new(if n > 0 { d as f32 / n as f32 } else { 0.0 }).desired_width(200.0));
-                ui.label(format!("{d} of {n} runs"));
-            } else {
-                let p = self.parsed(&ctx.time_course);
-                let why = p.as_ref().err().cloned();
-                if ui.add(Button::new("Run stochastic").accent(Accent::Green).enabled(why.is_none()).disabled_reason(why)).clicked() {
-                    if let Ok(req) = p {
-                        let src = ctx.antimony().to_string();
-                        self.done = (0, req.stochastic.as_ref().map_or(1, |s| s.replicates) as u64);
-                        (self.result, self.error) = (None, None);
-                        let events = !self.fixed_grid;
-                        self.events = events;
-                        self.job = Some(ctx.runner.spawn(move |c| run(c, &src, req, TRACES, events)));
-                    }
-                }
-            }
-            if let Some(tc) = &self.result {
-                let k = tc.replicates.unwrap_or(1);
-                ui.label(format!("{k} run{}, seed {}{}{}", if k == 1 { "" } else { "s" }, tc.seed.unwrap_or(0),
-                                 if k > 1 && !self.events { ": mean ± 1 sd" } else { "" }, if tc.cancelled == Some(true) { " (stopped early)" } else { "" }));
-            }
-        });
-    }
-
-    fn output(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
-        if let Some(e) = &self.error {
-            Callout::new(CalloutTone::Danger).title("Stochastic run failed").body(e.clone()).tinted().show(ui, |_| {});
-        }
-        let dark = crate::workspaces::plot_dark(ui.ctx());
-        // an X Axis variable picked after the run is not in it yet: time until the next run
-        let x = self.result.as_ref().and_then(|tc| tc.column_names.iter().find(|c| **c == ctx.x_axis)).map_or("time", |c| c.as_str());
-        let mut series = self.result.as_ref().map_or(vec![], |tc| series(tc, x, Show { traces: self.traces, mean: self.show_mean, sd: self.show_sd, steps: self.events }, dark));
-        // the Plotting tab's Graph options: one colour row per species, measured data over the runs
-        let mut rows = vec![];
-        if let Some(g) = &ctx.graph {
-            rows = style(&mut series, g.project);
-            if x == "time" && !g.project.datasets.is_empty() {
-                crate::panels::data_series(&mut rows, &g.project.datasets);
-                series.extend(rows.iter().filter(|r| r.markers).cloned());
-            }
-        }
-        if !series.is_empty() {
-            ui.horizontal(|ui| { super::reset_view_button(ui); crate::panels::graph_options_button(ui, "stochastic_plot") });
-            if let Some(g) = &mut ctx.graph && let Err(e) = crate::panels::graph_options(ui, "stochastic_plot", g.project, g.fields, g.font, &rows, false) {
-                ctx.error(e);
-            }
-        }
-        crate::panels::plot_styled(ui, "stochastic_plot", x, "molecules", &series, ctx.graph.as_ref().map(|g| &*g.project));
     }
 }
