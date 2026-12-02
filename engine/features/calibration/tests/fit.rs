@@ -383,6 +383,7 @@ fn imported_sd_not_rescaled() {
     let mut a = base();
     let mut e = noisy("e1", 0.2);
     for s in ["S1", "S2"] { e["observables"][s]["sd"] = json!(vec![0.05; 21]); }
+    e["weighting"] = json!("uniform"); // explicit: imported sd takes precedence (an old sse payload ignores it)
     a["experiments"] = json!([e]);
     let mut b = base();
     let mut e = noisy("e1", 0.2);
@@ -414,4 +415,16 @@ fn script_refuses_relative() {
     let e = f(&Ctx::for_source(ANT).unwrap(), &json!({"problem": p})).unwrap_err();
     assert!(e.message.contains("the Python script cannot express relative weighting"), "{}", e.message);
     assert!(f(&Ctx::for_source(ANT).unwrap(), &json!({"problem": base()})).is_ok());
+}
+
+#[test]
+fn old_sse_ignores_sd() {
+    let mut a = base();
+    let mut e = noisy("e1", 0.05);
+    a["experiments"] = json!([e.clone()]);
+    for s in ["S1", "S2"] { e["observables"][s]["sd"] = json!(vec![0.01; 21]); }
+    let mut b = base();
+    b["experiments"] = json!([e]);
+    let (ra, rb) = (fit(&a), fit(&b));
+    assert!(ra["cost"] == rb["cost"] && rb["objective"] == "sse", "{} {} {}", ra["cost"], rb["cost"], rb["objective"]);
 }

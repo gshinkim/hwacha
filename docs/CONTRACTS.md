@@ -47,7 +47,7 @@ Problem (sent by UI, also the JSON export format):
 - Weighting (per experiment, default `mean`): each observable's sigma is its imported `sd` if given, else `mean` |y|,
   `meansq` sqrt(mean y²), `sd` the SD of y (over the observed values; a zero mean or SD gives 1), `uniform` 1, or
   `estimate` one fitted sigma (as `gauss_nll`); then divided by sqrt(`multiplier`, default 1). With `weighting` absent,
-  the old top-level `objective` maps: `sse` → uniform, `wlsq` → the imported sd (required), `gauss_nll` → estimate.
+  the old top-level `objective` maps: `sse` → uniform (imported sd ignored, as before), `wlsq` → the imported sd (required), `gauss_nll` → estimate.
   Relative sigmas (not imported, not estimated) are multiplied by sqrt(weighted SSR / (N − k)) before the intervals.
 - `calib.parseData` {text, filename?, format?:"csv"|"tsv"|"json"} → {columns, rows, cells, errors, layout:"wide"|"long", timeColumn, notes[]}
   (`rows` hold numbers or null; a cell `v +/- e` or `v±e` reads as v; `cells` [[string]] are the raw body texts, row-major, aligned

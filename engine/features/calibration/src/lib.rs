@@ -116,6 +116,9 @@ fn weighting<'a>(problem: &'a Value, e: &'a Value) -> &'a str {
         Some("sse") => "uniform", Some("wlsq") => "imported", Some("gauss_nll") => "estimate", _ => "mean" })
 }
 
+/// An old `objective:"sse"` payload (no `weighting`): uniform weights that ignore any imported sd, as before.
+fn ignores_sd(problem: &Value, e: &Value) -> bool { e["weighting"].as_str().is_none() && problem["objective"] == "sse" }
+
 fn multiplier(e: &Value) -> f64 { e["multiplier"].as_f64().unwrap_or(1.0) }
 
 /// Per-point sigma of one observable: the imported sd if given, else from the weighting over the observed values
@@ -141,7 +144,7 @@ pub fn sigmas(problem: &Value) -> Result<Vec<Vec<f64>>, String> {
     for e in problem["experiments"].as_array().map_or(&[][..], |a| a) {
         for (_, o) in obj(&e["observables"]) {
             let y = arr(&o["values"])?;
-            let sd = match o.get("sd").filter(|s| !s.is_null()) { Some(s) => Some(arr(s)?), None => None };
+            let sd = match o.get("sd").filter(|s| !s.is_null() && !ignores_sd(problem, e)) { Some(s) => Some(arr(s)?), None => None };
             out.push(sigma_of(weighting(problem, e), multiplier(e), &y, sd.as_ref()).unwrap_or(vec![f64::NAN; y.len()]));
         }
     }
@@ -352,7 +355,7 @@ impl Problem {
                 let ex = o.get("expr").filter(|x| truthy(Some(x), false)).and_then(Value::as_str).unwrap_or(oid);
                 let (tree, names) = expr::parse(ex)?;
                 let y = arr(&o["values"])?;
-                let sd = match o.get("sd").filter(|s| !s.is_null()) { Some(s) => Some(arr(s)?), None => None };
+                let sd = match o.get("sd").filter(|s| !s.is_null() && !ignores_sd(problem, &e)) { Some(s) => Some(arr(s)?), None => None };
                 let rel = sd.is_none() && w != "estimate";
                 let sigma = sigma_of(w, mult, &y, sd.as_ref());
                 parsed.push((oid.clone(), tree, names, y, sigma, rel));
@@ -615,7 +618,7 @@ fn h_script(ctx: &Ctx, payload: &Value) -> Result<Value, Error> {
     // the script reads only `objective`: sse (sigma 1, sd ignored), wlsq (the sd) or gauss_nll (the sd, else estimated)
     let py = match problem["objective"].as_str() { Some("wlsq") => "imported", Some("gauss_nll") => "estimate", _ => "uniform" };
     let sd = |e: &Value| obj(&e["observables"]).iter().any(|(_, o)| o.get("sd").is_some_and(|s| !s.is_null()));
-    if problem["experiments"].as_array().map_or(&[][..], |a| a).iter().any(|e| weighting(problem, e) != py || multiplier(e) != 1.0 || (py == "uniform" && sd(e))) {
+    if problem["experiments"].as_array().map_or(&[][..], |a| a).iter().any(|e| weighting(problem, e) != py || multiplier(e) != 1.0 || (py == "uniform" && sd(e) && !ignores_sd(problem, e))) {
         return Err(Error::value("the Python script cannot express relative weighting"));
     }
     Ok(json!({"python": python_script(&ctx.source().unwrap_or_default(), problem_of(payload)?)}))
