@@ -492,6 +492,16 @@ fn chi2_over_imported_sd_only() {
     assert!((got - want).abs() <= 1e-9 * want, "{got} {want}");
 }
 
+/// A negative start on a log10 parameter (log10 is NaN) starts at the lower bound, as a start of 0 (log10 -inf) does.
+#[test]
+fn negative_log10_start_takes_lower() {
+    let mut p = base();
+    p["parameters"][0]["value"] = json!(-1.0);
+    let r = fit(&p);
+    let init = r["parameters"][0]["initial"].as_f64().unwrap_or_else(|| panic!("initial {}", r["parameters"][0]["initial"]));
+    assert!((init - 1e-3).abs() < 1e-12, "{init}");
+}
+
 const DOSE: &str = "$X -> S; Vm*X/(Km+X); S -> ; kd*S; Vm=2; Km=1; kd=1; X=1; S=0";
 
 fn dose_problem(doses: &[f64], vm: f64) -> Value {

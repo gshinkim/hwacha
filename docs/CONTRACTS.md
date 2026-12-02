@@ -47,6 +47,8 @@ Problem (sent by UI, also the JSON export format):
 - Options: `global` is hybrid's first stage (default `de`; FMX "Particle Swarm, polished with Levenberg-Marquardt" is
   `method:"hybrid", global:"pso", local:"lm"`). `tol` sets the local methods' ftol and xtol (trf, lm, nelder; null: the
   engine's 1e-8). `population` sets the members of de, pso, shade and hybrid's global stage (null: the method's default).
+- Start: a parameter's `value` (null: the model's value) on its scale, clamped into [lower, upper]; on a log10 parameter a
+  start ≤ 0 (log10 -inf or NaN) starts at the lower bound.
 - Weighting (per experiment, default `mean`): each observable's sigma is its imported `sd` if given, else `mean` |y|,
   `meansq` sqrt(mean y²), `sd` the SD of y (over the observed values; a zero mean or SD gives 1), `uniform` 1, or
   `estimate` one fitted sigma (as `gauss_nll`); then divided by sqrt(`multiplier`, default 1). With `weighting` absent,

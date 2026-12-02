@@ -394,7 +394,8 @@ impl Problem {
                 None if cpars.contains(&pids[j]) => (lo[j] + hi[j]) / 2.0, // no model value to start from
                 None => to_t(rr.get_value(&pids[j])?, log[j]),
             };
-            theta0.push(t.clamp(lo[j], hi[j]));
+            // a start of 0 on log10 (-inf) clamps to the lower bound; a negative one (NaN) goes there too
+            theta0.push(if t.is_nan() { lo[j] } else { t.clamp(lo[j], hi[j]) });
         }
         rr.reset_all()?;
         let mut cond_defaults: Vec<(String, f64)> = vec![];
