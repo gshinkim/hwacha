@@ -141,7 +141,10 @@ fn corr_grid(ui: &mut egui::Ui, r: &Value) {
 /// The report as text (FMX 11.2): statistics, per observable, the correlation matrix, then any profile or bootstrap.
 fn report_text(c: &Calibrate, r: &Value) -> String {
     let v = |k: &str| r[k].as_f64().map(num);
-    let rows = [("SSR", v("ssr")), ("chi-square", v("chi2")), ("RMSE", v("rmse")), ("R²", v("r2")), ("AIC", v("ssr_aic")), ("AICc", v("ssr_aicc")),
+    // chi-square only with imported sds (null otherwise); estimated noise has no SSR AIC, so the likelihood's AIC, AICc, BIC
+    let lik = r["objective"] == "gauss_nll";
+    let [aic, aicc] = if lik { [("AIC (lik.)", v("aic")), ("AICc (lik.)", v("aicc"))] } else { [("AIC", v("ssr_aic")), ("AICc", v("ssr_aicc"))] };
+    let rows = [("SSR", v("ssr")), ("chi-square", v("chi2")), ("RMSE", v("rmse")), ("R²", v("r2")), aic, aicc, ("BIC (lik.)", v("bic").filter(|_| lik)),
         ("iterations", r["iterations"].as_u64().map(|n| n.to_string())), ("converged", r["converged"].as_bool().map(|b| if b { "yes" } else { "no" }.into())),
         ("evaluations", r["nEvals"].as_u64().map(|n| n.to_string())), ("runtime", r["runtimeSec"].as_f64().map(|t| format!("{t:.2} s"))),
         ("condition no.", v("conditionNumber")), ("noise", r["noise"].as_str().map(String::from))];
@@ -210,6 +213,14 @@ pub(super) fn verdicts(st: &Value) -> Vec<String> {
 mod tests {
     use egui_kittest::{Harness, kittest::Queryable};
     use hwacha_engine::serde_json::json;
+
+    /// Estimated noise (gauss_nll): the engine has no SSR AIC there, so the report gives the likelihood's AIC, AICc and BIC.
+    #[test]
+    fn gauss_nll_report_uses_likelihood_aic() {
+        let r = json!({"objective": "gauss_nll", "ssr": 22.0, "ssr_aic": null, "ssr_aicc": null, "aic": -40.5, "aicc": -39.25, "bic": -36.75, "parameters": []});
+        let t = super::report_text(&super::super::Calibrate::default(), &r);
+        for l in ["AIC (lik.)    -40.5", "AICc (lik.)   -39.25", "BIC (lik.)    -36.75"] { assert!(t.contains(l), "{l} is missing:\n{t}"); }
+    }
 
     /// No correlation matrix from the engine (its fisher failed): the grid says so. A real fit seldom gets here (the
     /// Jacobian at the estimate must be non-finite), so the result is built by hand.

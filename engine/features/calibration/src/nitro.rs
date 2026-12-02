@@ -485,8 +485,9 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
             by_obs.insert(e.id.clone(), Value::Object(m));
         }
     }
-    // N ln(SSR/N) + 2K is the AIC of the Gaussian log-likelihood -N/2 ln(SSR/N) (constants dropped), K = np + 1
-    let fmx = wssr.filter(|s| *s > 0.0 && n > 0).map(|s| information_criteria(-0.5 * n as f64 * (s / n as f64).ln(), np + 1, n));
+    // N ln(SSR/N) + 2K is the AIC of the Gaussian log-likelihood -N/2 ln(SSR/N) (constants dropped), K = np + 1.
+    // None for gauss_nll: the weighted SSR is N at the sigma estimates, so it would be 2K whatever the fit.
+    let fmx = wssr.filter(|s| *s > 0.0 && n > 0 && old.objective != "gauss_nll").map(|s| information_criteria(-0.5 * n as f64 * (s / n as f64).ln(), np + 1, n));
 
     // trajectories: the observables on a fine grid, from the engine (sigma fixed, no objective)
     let mut tdef = mp.def.clone();

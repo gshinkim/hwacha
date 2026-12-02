@@ -108,6 +108,8 @@ fn multi_experiment_hybrid_gauss_nll() {
                    "parameters": params(&[("k1", 1.0), ("k2", 1.0)]), "objective": "gauss_nll", "method": "hybrid", "options": {"seed": 0, "maxiter": 60}});
     let r = fit(&p);
     assert!(close(&r, &TRUE, 1e-2) && !r["aic"].is_null(), "{:?} {}", est(&r), r["message"]);
+    // the weighted SSR is N at the sigma estimates, so its AIC is 2K whatever the fit: only the likelihood's AIC is kept
+    assert!(r["ssr_aic"].is_null() && r["ssr_aicc"].is_null(), "{} {}", r["ssr_aic"], r["ssr_aicc"]);
     assert_eq!(r["residuals"].as_object().unwrap().keys().collect::<Vec<_>>(), ["e1", "e2"]);
 }
 

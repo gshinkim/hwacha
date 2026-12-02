@@ -80,7 +80,8 @@ Problem (sent by UI, also the JSON export format):
     ssr (weighted SSR), chi2 (sum of squared sd-weighted residuals over the imported-sd measurements only, a true chi-square; null when no
     measurement has an imported sd), r2, byObservable:{expId:{obsId:{r2,rmse}}}
     (r2 and rmse on raw residuals; overall r2 pools every measurement), ssr_aic (N ln(SSR/N) + 2K, K = fitted parameters + 1,
-    N = measurements; null when SSR = 0), ssr_aicc (ssr_aic + 2K(K+1)/(N-K-1); null when N ≤ K+1 or SSR = 0),
+    N = measurements; null when SSR = 0 or for gauss_nll, where the weighted SSR is N at the sigma estimates: use aic, aicc,
+    bic there), ssr_aicc (ssr_aic + 2K(K+1)/(N-K-1); null when N ≤ K+1, SSR = 0 or for gauss_nll),
     iterations (of the run that returned the estimate; global: generations, hybrid: generations + local iterations), converged:bool,
     cov, corr (row-major over the fitted ids, on the fit scales (log10 for log parameters), from the engine's fisher with the
     relative sigmas rescaled; null when the Jacobian or fisher fails), se (model units: sd, or value ln(10) sd_log10 for log10)}`
