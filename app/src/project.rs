@@ -28,6 +28,15 @@ impl Default for ScanSettings {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct SliderState { pub name: String, pub label: String, pub value: f64, pub min: f64, pub max: f64, pub model_value: f64 }
 
+/// One measured data file over the plot: its name, `parse_data` output (null = missing), whether it is drawn, and its
+/// marker (index into `workspaces::MARKERS`) and marker size (radius, points).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Dataset { pub file: String, pub data: serde_json::Value, pub shown: bool, pub marker: u8, pub size: f32 }
+impl Default for Dataset {
+    fn default() -> Self { Dataset { file: String::new(), data: serde_json::Value::Null, shown: true, marker: 0, size: 2.5 } }
+}
+
 /// One curve's own style in Graph options: None keeps the shared line width / the curve's usual dash.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -56,7 +65,11 @@ pub struct Project {
     pub grid_x: bool, pub grid_y: bool, pub grid_minor_x: bool, pub grid_minor_y: bool,
     /// Graph options: gradient a time-course scan's curves run through (index into `workspaces::SCAN_GRADIENTS`)
     pub scan_colors: usize,
-    /// measured data drawn over the plot: (file name, `parse_data` output; null = missing)
+    /// measured data drawn over the plot, one entry per file (Graph options, Data)
+    pub datasets: Vec<Dataset>,
+    /// before `datasets`: the one data file, (file name, `parse_data` output); read from old projects and moved
+    /// into `datasets` when the project opens, never written
+    #[serde(skip_serializing)]
     pub data: Option<(String, serde_json::Value)>,
     /// parameters whose slider the user removed: not given one again when the model reloads
     pub no_slider: Vec<String>,
@@ -68,7 +81,7 @@ impl Default for Project {
     fn default() -> Self {
         Project { id: String::new(), name: String::new(), created: 0, updated: 0, model: STARTER.into(), time_course: Default::default(),
                   scan: Default::default(), selection: vec![], x_axis: "time".into(), sliders: vec![], history: vec![],
-                  line_width: 2.0, colors: Default::default(), line_styles: Default::default(), y_fixed: false, y_min: 0.0, y_max: 1.0, grid: true, grid_strength: 1.0, grid_x: true, grid_y: true, grid_minor_x: true, grid_minor_y: true, scan_colors: 0, data: None, no_slider: vec![], workspaces: Default::default() }
+                  line_width: 2.0, colors: Default::default(), line_styles: Default::default(), y_fixed: false, y_min: 0.0, y_max: 1.0, grid: true, grid_strength: 1.0, grid_x: true, grid_y: true, grid_minor_x: true, grid_minor_y: true, scan_colors: 0, datasets: vec![], data: None, no_slider: vec![], workspaces: Default::default() }
     }
 }
 impl Project {

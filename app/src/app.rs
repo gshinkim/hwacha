@@ -370,6 +370,8 @@ impl State {
 
     fn open(&mut self, mut p: Project) {
         self.save_now();
+        // a project from before data sets: its one data file becomes the first
+        if let Some((file, data)) = p.data.take() { p.datasets.insert(0, project::Dataset { file, data, ..Default::default() }); }
         self.settings.last_project = Some(p.id.clone());
         let _ = self.store.save_settings(&self.settings);
         self.editor = Editor::new(p.model.clone());

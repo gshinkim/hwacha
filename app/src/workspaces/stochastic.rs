@@ -207,8 +207,8 @@ impl Workspace for Stochastic {
         let mut rows = vec![];
         if let Some(g) = &ctx.graph {
             rows = style(&mut series, g.project);
-            if x == "time" && let Some((_, d)) = &g.project.data {
-                crate::panels::data_series(&mut rows, d);
+            if x == "time" && !g.project.datasets.is_empty() {
+                crate::panels::data_series(&mut rows, &g.project.datasets);
                 series.extend(rows.iter().filter(|r| r.markers).cloned());
             }
         }
