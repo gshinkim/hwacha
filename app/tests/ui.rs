@@ -291,6 +291,13 @@ fn sliders_closed_by_default_and_chosen() {
     h.state_mut().set_editor_text("A -> B; k*A + j\nk = 0.5\nj = 0\nA = 10\nB = 0\n");
     settle(&mut h);
     assert_eq!(sliders(&mut h), ["k", "j"]);
+    // #40: one button removes them all, and they stay off on reload
+    h.get_by_label("Remove All").click();
+    settle(&mut h);
+    assert!(sliders(&mut h).is_empty());
+    h.state_mut().set_editor_text("A -> B; k*A + j\nk = 0.5\nj = 0\nA = 9\nB = 0\n");
+    settle(&mut h);
+    assert!(sliders(&mut h).is_empty(), "removed sliders stay removed");
     h.get_by_label("Hide sliders").click();
     h.run_steps(2);
     assert!(h.query_by_label("Copy Slider Values to Model").is_none());

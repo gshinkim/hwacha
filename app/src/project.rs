@@ -51,6 +51,14 @@ impl Default for Project {
                   line_width: 2.0, colors: Default::default(), no_slider: vec![] }
     }
 }
+impl Project {
+    /// Remove the slider at `i` and keep it off on reload; true if it was moved off its model value (the run is stale).
+    pub fn remove_slider(&mut self, i: usize) -> bool {
+        let s = self.sliders.remove(i);
+        if !self.no_slider.contains(&s.name) { self.no_slider.push(s.name); }
+        s.value != s.model_value
+    }
+}
 
 /// App-wide settings (not per project).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -200,6 +208,16 @@ mod tests {
         s.save_settings(&set).unwrap();
         assert_eq!(s.settings(), set);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn remove_all_sliders() {
+        let sl = |n: &str, v| SliderState { name: n.into(), label: n.into(), value: v, min: 0.1, max: 10.0, model_value: 1.0 };
+        let mut p = Project { sliders: vec![sl("a", 1.0), sl("b", 2.0)], no_slider: vec!["a".into()], ..Default::default() };
+        let mut moved = false;
+        while !p.sliders.is_empty() { moved |= p.remove_slider(0); }
+        assert!(moved);
+        assert_eq!(p.no_slider, ["a", "b"]);
     }
 
     #[test]
