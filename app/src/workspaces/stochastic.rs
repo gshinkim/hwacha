@@ -58,7 +58,7 @@ impl Stochastic {
         let (start, end) = (f(&self.start, "Start time")?, f(&self.end, "End time")?);
         if start >= end { return Err("End time must be after Start time".into()); }
         let points = self.points.trim().parse::<usize>().ok().filter(|p| *p >= 2).ok_or("Points must be a whole number, 2 or more")?;
-        let runs = self.runs.trim().parse::<usize>().ok().filter(|r| (1..=1000).contains(r)).ok_or("Repeats must be a whole number from 1 to 1000")?;
+        let runs = self.runs.trim().parse::<usize>().ok().filter(|r| *r >= 1).ok_or("Repeats must be a whole number, 1 or more")?;
         let seed = if self.random {
             web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() as u64 % 1_000_000)
         } else {

@@ -110,7 +110,10 @@ fn gillespie() {
     }
     let e = s.time_course(None, &TimeCourseRequest { reset_initial_conditions: false, ..sto(2, 1) }, &NO).unwrap_err();
     assert!(e.message.contains("Reset initial conditions"), "{e}");
-    assert_eq!(s.time_course(None, &sto(0, 1), &NO).unwrap_err().to_string(), "ValueError: Replicates must be between 1 and 1000.");
+    assert_eq!(s.time_course(None, &sto(0, 1), &NO).unwrap_err().to_string(), "ValueError: Replicates must be at least 1.");
+    // no upper cap: past the old 1000, keeping only the asked-for traces
+    let many = hwacha_engine::gillespie_with_progress(SSA, &sto(5000, 1), 3, false, &NO, &|_, _| {}).unwrap();
+    assert_eq!((many.replicates, many.runs.len()), (Some(5000), 3));
     // cancel: before the first replicate -> error; from another thread mid-run -> partial result
     let yes = AtomicBool::new(true);
     assert_eq!(s.time_course(None, &sto(5, 1), &yes).unwrap_err().to_string(), "RuntimeError: Cancelled before the first replicate finished.");

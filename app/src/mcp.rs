@@ -528,7 +528,7 @@ fn tools(reg: &Registry) -> Vec<Tool> {
                        "description": "Ids to record: species (concentration), reaction (flux), parameter, \"S1'\" rate. Default: all floating species."},
         "values": values_s, "reset": {"type": "boolean", "default": true},
         "stochastic": {"type": "boolean", "default": false, "description": "Gillespie SSA instead of ODE."},
-        "replicates": {"type": "integer", "default": 1, "minimum": 1, "maximum": 1000, "description": "Stochastic: >1 returns mean and mean ± sd columns."},
+        "replicates": {"type": "integer", "default": 1, "minimum": 1, "description": "Stochastic: >1 returns mean and mean ± sd columns."},
         "seed": {"type": "integer", "default": 0, "description": "Stochastic: replicate i uses seed + i."},
         "csv": {"type": "string", "description": "Also write the full result as CSV to this path under the root (Export CSV); returns written."}}), &[]),
         Box::new(|s, a, c| s.simulate(a, c)));

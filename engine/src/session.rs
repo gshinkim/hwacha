@@ -279,7 +279,7 @@ pub fn gillespie_with_progress(source: &str, p: &TimeCourseRequest, traces: usiz
                                progress: &dyn Fn(usize, usize)) -> Result<TimeCourse, Error> {
     let st = p.stochastic.clone().unwrap_or_default();
     let (n, seed) = (st.replicates, st.seed);
-    if !(1..=1000).contains(&n) { return Err(Error::value("Replicates must be between 1 and 1000.")); }
+    if n == 0 { return Err(Error::value("Replicates must be at least 1.")); }
     if !p.reset_initial_conditions {
         return Err(Error::value("Stochastic runs start from the initial conditions; turn on 'Reset initial conditions'."));
     }
@@ -302,20 +302,31 @@ pub fn gillespie_with_progress(source: &str, p: &TimeCourseRequest, traces: usiz
     // (the engine's run_seed), gillespie_runs from base + i.
     let (chunk, base) = (std::thread::available_parallelism().map_or(1, |c| c.get()), seed.wrapping_add(0x9E37_79B9_7F4A_7C15));
     let (nrow, ncol) = (p.number_of_points, sel.len());
-    let mut runs: Vec<Vec<Vec<f64>>> = vec![];
-    while runs.len() < n && !cancel.load(Ordering::Relaxed) {
-        let m = chunk.min(n - runs.len());
-        let y = g.gillespie_runs(m, p.start_time, p.end_time, nrow, Some(base.wrapping_add(runs.len() as u64)))?;
+    // Mean and sd stream in (Welford), so memory is the kept traces, not the replicate count.
+    let (mut runs, mut k): (Vec<Vec<Vec<f64>>>, usize) = (vec![], 0);
+    let (mut mean, mut m2) = (vec![vec![0.0; ncol]; nrow], vec![vec![0.0; ncol]; nrow]);
+    while k < n && !cancel.load(Ordering::Relaxed) {
+        let m = chunk.min(n - k);
+        let y = g.gillespie_runs(m, p.start_time, p.end_time, nrow, Some(base.wrapping_add(k as u64)))?;
         if y.iter().any(|v| v.is_nan()) {
             return Err(Error::runtime(format!("A run was stopped: it fired more than {MAX_FIRINGS_PER_INTERVAL} reactions in one output \
                 interval (a species grows without bound) or a rate went non-finite. Try a shorter End time, or check the rate laws.")));
         }
-        runs.extend(y.chunks(nrow * ncol).map(|r| r.chunks(ncol).map(<[f64]>::to_vec).collect()));
-        progress(runs.len(), n);
+        for run in y.chunks(nrow * ncol) {
+            k += 1;
+            for (r, row) in run.chunks(ncol).enumerate() {
+                for (c, &x) in row.iter().enumerate() {
+                    let d = x - mean[r][c];
+                    mean[r][c] += d / k as f64;
+                    m2[r][c] += d * (x - mean[r][c]);
+                }
+            }
+            if runs.len() < traces { runs.push(run.chunks(ncol).map(<[f64]>::to_vec).collect()); }
+        }
+        progress(k, n);
     }
-    if runs.is_empty() { return Err(Error::runtime("Cancelled before the first replicate finished.")); }
-    let (k, sp) = (runs.len(), species(&g));
-    let mean: Vec<Vec<f64>> = (0..nrow).map(|r| (0..ncol).map(|c| runs.iter().map(|x| x[r][c]).sum::<f64>() / k as f64).collect()).collect();
+    if k == 0 { return Err(Error::runtime("Cancelled before the first replicate finished.")); }
+    let sp = species(&g);
     let mut cols = sel.clone();
     let mut out = mean.clone();
     if k > 1 {
@@ -323,15 +334,11 @@ pub fn gillespie_with_progress(source: &str, p: &TimeCourseRequest, traces: usiz
         cols.extend(idx.iter().map(|&c| format!("{} + sd", sel[c])));
         cols.extend(idx.iter().map(|&c| format!("{} - sd", sel[c])));
         for (r, row) in out.iter_mut().enumerate() {
-            let sd: Vec<f64> = idx.iter().map(|&c| {
-                let m = mean[r][c];
-                (runs.iter().map(|x| (x[r][c] - m).powi(2)).sum::<f64>() / (k - 1) as f64).sqrt()
-            }).collect();
+            let sd: Vec<f64> = idx.iter().map(|&c| (m2[r][c] / (k - 1) as f64).sqrt()).collect();
             row.extend(idx.iter().zip(&sd).map(|(&c, s)| mean[r][c] + s));
             row.extend(idx.iter().zip(&sd).map(|(&c, s)| mean[r][c] - s));
         }
     }
-    runs.truncate(traces);
     if event_times {
         // run i again with the engine's own seeding: rr.gillespie after set_seed(seed + i) draws from base + i
         for (i, r) in runs.iter_mut().enumerate() {
