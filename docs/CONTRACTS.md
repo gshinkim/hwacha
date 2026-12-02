@@ -61,6 +61,8 @@ Problem (sent by UI, also the JSON export format):
   parameter it sweeps and `time` holds the dose values (finite, any order). Each row is one engine condition (the
   experiment's `conditions` plus `{dose: value}`) measured at steady state (time `inf`). A row without a steady state at
   the start values fails the fit with `<exp>: no steady state at <dose> = <value>`. Weighting applies unchanged.
+  Experiment ids containing `__dose` or `__curve` are refused (`experiment id '<id>' contains '__dose' or '__curve', reserved
+  for dose-response rows`): the engine names dose rows `<exp>__dose<i>` and curve points `<exp>__curve<i>`.
 - Condition parameters (FMX level 3, an unknown condition): a `conditions` value may be a string naming a parameter in
   `parameters` (e.g. `{"init([S1])":"b_S1"}`). That parameter need not be in the model; it needs `fit: true` or a numeric
   `value`, and bounds like any parameter. A fitted one is estimated per condition (engine `Par`) and listed in the result like

@@ -596,6 +596,17 @@ fn dose_curve_log_grid() {
     assert!(d.len() == 200 && d[0] == 0.01 && d[199] == 10.0 && d.windows(2).all(|w| (w[1] / w[0] - q).abs() < 1e-9), "{:?}", &d[..3]);
 }
 
+/// An experiment id with `__dose` / `__curve` could clash with a dose row's engine condition `<exp>__dose<i>`: refused.
+#[test]
+fn dose_reserved_experiment_id() {
+    let mut p = dose_problem(&[1.0, 2.0], 3.0);
+    let mut e = p["experiments"][0].clone();
+    e["id"] = json!("d__dose0");
+    p["experiments"].as_array_mut().unwrap().push(e);
+    let (errs, _) = validate_problem(&p, &mut load(DOSE).unwrap());
+    assert!(errs.iter().any(|m| m == "experiment id 'd__dose0' contains '__dose' or '__curve', reserved for dose-response rows"), "{errs:?}");
+}
+
 #[test]
 fn dose_no_steady_state_names_dose() {
     // the sink saturates at Vm = 2: no steady state once the inflow X exceeds it

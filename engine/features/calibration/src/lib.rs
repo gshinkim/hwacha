@@ -211,6 +211,8 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
         if !truthy(Some(&eid), false) || seen.contains(&eid) { errors.push(format!("experiment id {} is missing or duplicated", py_repr(&eid))); }
         seen.push(eid.clone());
         let eid = py_str(&eid);
+        // the engine names dose rows <exp>__dose<i> and curve points <exp>__curve<i>
+        if eid.contains("__dose") || eid.contains("__curve") { errors.push(format!("experiment id '{eid}' contains '__dose' or '__curve', reserved for dose-response rows")); }
         let w = weighting(problem, e);
         if e.get("weighting").is_some_and(|v| !v.is_null() && !v.as_str().is_some_and(|w| WEIGHTINGS.contains(&w))) {
             errors.push(format!("{eid}: weighting {} is not one of {}", py_repr(&e["weighting"]), WEIGHTINGS.join(", ")));
