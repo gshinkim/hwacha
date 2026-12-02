@@ -1,42 +1,111 @@
-//! Stochastic tab's engine path: ensemble mean tracks the ODE, sd > 0, progress reaches the total,
-//! and a fixed seed repeats the same single trajectory.
-use hwacha::workspaces::stochastic::{request, run, series};
-use hwacha_engine::{Ctx, Session, TimeCourseRequest};
+//! Stochastic tab (#29): engine path (ensemble mean and sd, kept runs, seeds), what the plot draws, and
+//! the panel end to end with a wgpu snapshot. `UPDATE_SNAPSHOTS=true cargo test --test stochastic`.
+use egui_kittest::kittest::Queryable;
+use egui_kittest::{Harness, SnapshotOptions};
+use hwacha::HwachaApp;
+use hwacha::workspaces::stochastic::{Show, TRACES, request, run, series};
+use hwacha_engine::{Ctx, Session, TimeCourse};
 use std::sync::{Arc, Mutex};
 
-/// Immigration-death: d[S1]/dt = 10 - 0.1 S1, so S1(t) = 100 (1 - e^(-t/10)), Poisson at every t.
-const MODEL: &str = "J1: -> S1; k1\nJ2: S1 -> ; k2*S1\nk1 = 10; k2 = 0.1; S1 = 0\n";
+/// The reference screenshot's model: A decays as 50 e^(-0.35 t) (binomial), C rises toward 50.
+const MODEL: &str = "A -> B; k1*A\nB -> C; k2*B\nk1 = 0.35; k2 = 0.2; A = 50\n";
 
-#[test]
-fn ensemble_mean_matches_ode_and_seed_repeats() {
-    let seen = Arc::new(Mutex::new(vec![]));
-    let s2 = seen.clone();
+fn ctx(seen: Arc<Mutex<Vec<hwacha_engine::serde_json::Value>>>) -> Ctx {
     let mut session = Session::new();
     session.model(Some(MODEL)).unwrap();
-    let ctx = Ctx::new(Arc::new(Mutex::new(session)), move |v| s2.lock().unwrap().push(v), Arc::default());
+    Ctx::new(Arc::new(Mutex::new(session)), move |v| seen.lock().unwrap().push(v), Arc::default())
+}
 
-    let tc = run(&ctx, MODEL, request(0.0, 20.0, 21, 200, 7)).unwrap();
-    assert_eq!(tc.column_names, ["time", "S1", "S1 + sd", "S1 - sd"]);
-    assert_eq!(tc.replicates, Some(200));
+#[test]
+fn ensemble_mean_sd_and_seeds() {
+    let seen = Arc::new(Mutex::new(vec![]));
+    let ctx = ctx(seen.clone());
+    let tc = run(&ctx, MODEL, request(0.0, 20.0, 201, 100, 7), TRACES, false).unwrap();
+    assert_eq!(tc.column_names, ["time", "A", "B", "C", "A + sd", "B + sd", "C + sd", "A - sd", "B - sd", "C - sd"]);
+    assert_eq!((tc.replicates, tc.runs.len()), (Some(100), TRACES));
     let last = seen.lock().unwrap().last().cloned().unwrap();
-    assert_eq!((last["done"].as_u64(), last["total"].as_u64()), (Some(200), Some(200)));
+    assert_eq!((last["done"].as_u64(), last["total"].as_u64()), (Some(100), Some(100)));
+    // t = 0: every run starts at 50 molecules, sd 0
+    assert_eq!((tc.rows[0][1], tc.rows[0][4] - tc.rows[0][1]), (50.0, 0.0));
+    // t = 2: A ~ Binomial(50, e^-0.7), sd of the mean of 100 runs ~0.35
+    let (t, a, sd) = (tc.rows[20][0], tc.rows[20][1], tc.rows[20][4] - tc.rows[20][1]);
+    let ode = 50.0 * (-0.35f64 * 2.0).exp();
+    assert!((t - 2.0).abs() < 1e-9 && (a - ode).abs() < 4.0 * 3.54 / 10.0, "A mean {a} vs {ode}");
+    assert!((sd - 3.54).abs() < 1.0, "A sd {sd}");
+    // C rises toward 50 (36 at t = 10, 46 at t = 20)
+    assert!(tc.rows[100][3] > 30.0 && tc.rows[200][3] > tc.rows[100][3] && tc.rows[200][3] <= 50.0);
 
-    let ode = Session::new().time_course(Some(MODEL), &TimeCourseRequest { start_time: 0.0, end_time: 20.0, number_of_points: 21,
-        selection_list: vec!["S1".into()], ..Default::default() }, &Default::default()).unwrap();
-    for (r, o) in tc.rows.iter().zip(&ode.rows).skip(5) {
-        let (mean, sd, det) = (r[1], r[2] - r[1], o[1]);
-        assert!((mean - det).abs() < 0.05 * det + 1.0, "t={}: mean {mean} vs ODE {det}", r[0]);
-        assert!(sd > 0.0, "t={}: sd {sd}", r[0]);
+    // same seed, same runs; another seed, other runs
+    let a = run(&ctx, MODEL, request(0.0, 20.0, 21, 3, 42), TRACES, false).unwrap();
+    assert_eq!(a.runs, run(&ctx, MODEL, request(0.0, 20.0, 21, 3, 42), TRACES, false).unwrap().runs);
+    assert_ne!(a.runs, run(&ctx, MODEL, request(0.0, 20.0, 21, 3, 43), TRACES, false).unwrap().runs);
+    // without the grid: each run at its own reaction events, A + B + C = 50 throughout
+    let e = run(&ctx, MODEL, request(0.0, 20.0, 21, 3, 42), TRACES, true).unwrap();
+    assert!(e.runs.iter().all(|r| r.len() > 21 && r.iter().all(|x| x[1] + x[2] + x[3] == 50.0)));
+    assert_ne!(e.runs[0].len(), e.runs[1].len());
+}
+
+fn names(s: &[hwacha::workspaces::Series]) -> Vec<String> {
+    let mut n: Vec<String> = s.iter().map(|s| s.name.clone()).collect();
+    n.dedup();
+    n
+}
+
+#[test]
+fn plot_draws_what_is_ticked() {
+    let ctx = ctx(Arc::default());
+    let tc: TimeCourse = run(&ctx, MODEL, request(0.0, 10.0, 11, 4, 1), TRACES, false).unwrap();
+    let all = Show { traces: true, mean: true, sd: true, steps: false };
+    let s = series(&tc, "time", all, true);
+    // runs under the band under the mean, one colour per species
+    assert_eq!(names(&s), ["[A]", "[B]", "[C]", "[A] mean", "[B] mean", "[C] mean", "[A] ± SD", "[B] ± SD", "[C] ± SD", "[A] ± SD", "[B] ± SD", "[C] ± SD"]);
+    assert_eq!(s.iter().filter(|s| s.name == "[A]").count(), 4);
+    assert!(s.iter().filter(|s| s.name.starts_with("[B]")).all(|s| s.color == Some(1)));
+    assert!(s.iter().find(|s| s.name == "[A]").unwrap().rgb.unwrap().a() < 255, "runs are faint");
+    // traces off: the mean and band only; mean and sd off: the runs only
+    assert!(names(&series(&tc, "time", Show { traces: false, ..all }, true)).iter().all(|n| n.contains("mean") || n.contains("SD")));
+    assert_eq!(names(&series(&tc, "time", Show { mean: false, sd: false, ..all }, true)), ["[A]", "[B]", "[C]"]);
+    // X Axis A: A is not plotted against itself, B's mean is drawn over A's mean
+    let x = series(&tc, "A", all, true);
+    assert!(!names(&x).iter().any(|n| n.starts_with("[A]")));
+    let bm = x.iter().find(|s| s.name == "[B] mean").unwrap();
+    assert_eq!(bm.points.iter().map(|p| p[0]).collect::<Vec<_>>(), tc.rows.iter().map(|r| r[1]).collect::<Vec<_>>());
+    // event times: staircases, no mean or band
+    let e = run(&ctx, MODEL, request(0.0, 10.0, 11, 2, 1), TRACES, true).unwrap();
+    let st = series(&e, "time", Show { steps: true, ..all }, true);
+    assert_eq!(names(&st), ["[A]", "[B]", "[C]"]);
+    assert_eq!(st[0].points.len(), 2 * e.runs[0].len() - 1, "a step per event");
+}
+
+fn steps_until(h: &mut Harness<'_, HwachaApp>, what: &str, done: impl Fn(&Harness<'_, HwachaApp>) -> bool) {
+    for _ in 0..3000 {
+        h.step();
+        if done(h) { h.run_steps(4); return; }
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    // plot toggles (#29): sd band off leaves the mean, an unticked species leaves nothing
-    assert_eq!(series(&tc, &[], true).len(), 3);
-    assert_eq!(series(&tc, &[], false).iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["S1"]);
-    assert!(series(&tc, &["S1".into()], true).is_empty());
+    panic!("timed out waiting for {what}");
+}
 
-    let a = run(&ctx, MODEL, request(0.0, 20.0, 21, 1, 42)).unwrap();
-    let b = run(&ctx, MODEL, request(0.0, 20.0, 21, 1, 42)).unwrap();
-    let c = run(&ctx, MODEL, request(0.0, 20.0, 21, 1, 43)).unwrap();
-    assert_eq!(a.column_names, ["time", "S1"]);
-    assert_eq!(a.rows, b.rows);
-    assert_ne!(a.rows, c.rows);
+/// The panel: Time Course's Y Axis list under the Gillespie settings, a seeded 100-run ensemble plotted.
+#[test]
+fn panel_snapshot() {
+    let dir = std::env::temp_dir().join(format!("hwacha-ssa-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let app = HwachaApp::new(egui::Context::default(), Some(dir.clone()));
+    let mut h = Harness::builder().with_size(egui::vec2(1360.0, 860.0)).with_pixels_per_point(1.0).wgpu()
+        .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app);
+    steps_until(&mut h, "start", |h| h.query_by_label("View").is_some());
+    h.state_mut().set_editor_text(MODEL);
+    steps_until(&mut h, "load", |h| h.state().status() == &hwacha::ModelStatus::Loaded);
+    h.query_all_by_label("Stochastic").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
+    steps_until(&mut h, "the panel", |h| h.query_by_label("Run stochastic").is_some());
+    for l in ["Fixed grid", "Random seed", "Show individual trajectories", "Show mean", "Show +/- SD", "Select All", "Unselect All", "X Axis"] {
+        assert!(h.query_all_by_label_contains(l).next().is_some(), "no {l} in the Stochastic panel");
+    }
+    h.get_by_label("Random seed").click();
+    steps_until(&mut h, "the seed field", |h| h.query_all_by_label("Seed").next().is_some());
+    h.get_by_label("Run stochastic").click();
+    steps_until(&mut h, "the ensemble", |h| h.query_by_label_contains("100 runs, seed 0").is_some());
+    h.snapshot_options("stochastic_dark", &SnapshotOptions::new().max_failed_pixels(400));
+    let _ = std::fs::remove_dir_all(&dir);
 }

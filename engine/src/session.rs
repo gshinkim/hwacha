@@ -73,6 +73,9 @@ pub struct TimeCourse {
     pub seed: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cancelled: Option<bool>,
+    /// Gillespie only, when asked for: the first runs one by one, rows in the columns before the sd ones
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<Vec<Vec<f64>>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -258,14 +261,17 @@ fn time_first(names: &[String]) -> Vec<String> {
     std::iter::once("time".to_string()).chain(names.iter().filter(|s| *s != "time").cloned()).collect()
 }
 
-/// Gillespie SSA on a fixed grid, by the engine's ensemble (`gillespie_runs`). n > 1 returns the mean plus
+/// Gillespie SSA on a fixed grid, by the engine's ensemble (`gillespie_runs`); species in amounts. n > 1 returns the mean plus
 /// "X + sd" / "X - sd" species columns. On cancel it stops and returns the replicates done so far.
 pub fn gillespie(source: &str, p: &TimeCourseRequest, cancel: &AtomicBool) -> Result<TimeCourse, Error> {
-    gillespie_with_progress(source, p, cancel, &|_, _| {})
+    gillespie_with_progress(source, p, 0, false, cancel, &|_, _| {})
 }
 
-/// [`gillespie`], calling `progress(done, total)` after each batch of replicates.
-pub fn gillespie_with_progress(source: &str, p: &TimeCourseRequest, cancel: &AtomicBool, progress: &dyn Fn(usize, usize)) -> Result<TimeCourse, Error> {
+/// [`gillespie`], calling `progress(done, total)` after each batch of replicates, and keeping the first
+/// `traces` runs in `runs`: on the grid, or with `event_times` a row per reaction firing (the engine's
+/// variable-step Gillespie on the same seeds; the mean stays on the grid).
+pub fn gillespie_with_progress(source: &str, p: &TimeCourseRequest, traces: usize, event_times: bool, cancel: &AtomicBool,
+                               progress: &dyn Fn(usize, usize)) -> Result<TimeCourse, Error> {
     let st = p.stochastic.clone().unwrap_or_default();
     let (n, seed) = (st.replicates, st.seed);
     if !(1..=1000).contains(&n) { return Err(Error::value("Replicates must be between 1 and 1000.")); }
@@ -276,7 +282,9 @@ pub fn gillespie_with_progress(source: &str, p: &TimeCourseRequest, cancel: &Ato
     let mut g = load(source)?;
     apply(&mut g, &p.variable_values, &p.parameter_scan_options)?;
     g.reset()?; // init(...) values into the state
-    let s = selectors(&g, &sel);
+    // species as amounts (molecule counts), what Gillespie counts: a bare id is the amount, [S1] the concentration
+    let s: Vec<String> = selectors(&g, &sel).into_iter()
+        .map(|x| x.strip_prefix('[').and_then(|y| y.strip_suffix(']')).map_or(x.clone(), str::to_string)).collect();
     g.set_selections(&s)?;
     // The engine's ensemble (run i: seed + i, all cores) has no cancel hook: call it a core-count
     // chunk at a time and check between chunks.
@@ -310,5 +318,14 @@ pub fn gillespie_with_progress(source: &str, p: &TimeCourseRequest, cancel: &Ato
             row.extend(idx.iter().zip(&sd).map(|(&c, s)| mean[r][c] - s));
         }
     }
-    Ok(TimeCourse { column_names: cols, rows: out, replicates: Some(k), seed: Some(seed), cancelled: Some(k < n) })
+    runs.truncate(traces);
+    if event_times {
+        // run i again with the engine's own seeding: rr.gillespie after set_seed(seed + i) draws from base + i
+        for (i, r) in runs.iter_mut().enumerate() {
+            g.reset()?;
+            g.set_seed(seed.wrapping_add(i as u64))?;
+            *r = rows(g.gillespie(p.start_time, p.end_time, None)?);
+        }
+    }
+    Ok(TimeCourse { column_names: cols, rows: out, replicates: Some(k), seed: Some(seed), cancelled: Some(k < n), runs })
 }
