@@ -268,7 +268,9 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
                     if sd.len() != t.len() { errors.push(format!("{eid}/{oid}: sd length {} != {}", sd.len(), t.len())); }
                     // a null sd (NaN) takes the weighting's sigma; imported and estimated weighting have none to give
                     else if (0..sd.len()).any(|i| vals[i].is_finite() && !(sd[i] > 0.0 && sd[i].is_finite()) && !(sd[i].is_nan() && !["imported", "estimate"].contains(&w))) {
-                        errors.push(format!("{eid}/{oid}: sd must be positive wherever a value is given"));
+                        // only null sds wrong under estimate: some points have an sd, the rest none
+                        let partial = w == "estimate" && (0..sd.len()).all(|i| !vals[i].is_finite() || sd[i].is_nan() || (sd[i] > 0.0 && sd[i].is_finite()));
+                        errors.push(if partial { format!("{eid}/{oid}: Estimate noise needs every point's sd or none") } else { format!("{eid}/{oid}: sd must be positive wherever a value is given") });
                     }
                 }
             }

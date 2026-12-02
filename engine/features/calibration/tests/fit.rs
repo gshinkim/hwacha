@@ -389,6 +389,15 @@ fn partial_sd_falls_back_to_weighting() {
     assert!(r["errors"].as_array().unwrap().iter().any(|e| e.as_str().unwrap().contains("sd must be positive")), "{r}");
 }
 
+/// Estimate noise with sd on some points only: its own message, not the positive-sd one.
+#[test]
+fn estimate_partial_sd_message() {
+    let mut p = one_obs(json!([2, 4, 6]), json!({"weighting": "estimate"}));
+    p["experiments"][0]["observables"]["S1"]["sd"] = json!([0.5, null, null]);
+    let r = call("calib.validate", &Ctx::for_source(ANT).unwrap(), json!({"problem": p}));
+    assert!(r["errors"].as_array().unwrap().iter().any(|e| e == "e/S1: Estimate noise needs every point's sd or none"), "{r}");
+}
+
 #[test]
 fn multiplier_scales_sigma() {
     assert_eq!(sigmas(&one_obs(json!([2, 4, 6]), json!({"multiplier": 4}))).unwrap(), vec![vec![2.0; 3]]);

@@ -53,7 +53,8 @@ Problem (sent by UI, also the JSON export format):
   `meansq` sqrt(mean y²), `sd` the SD of y (over the observed values; a zero mean or SD gives 1), `uniform` 1, or
   `estimate` one fitted sigma (as `gauss_nll`); then divided by sqrt(`multiplier`, default 1). With `weighting` absent,
   the old top-level `objective` maps: `sse` → uniform (imported sd ignored, as before), `wlsq` → the imported sd (required), `gauss_nll` → estimate.
-  A null entry in `sd` takes the weighting's sigma for that point (and counts as relative); an explicit sd ≤ 0 is an error, and so is a null sd under `estimate` or `wlsq`.
+  A null entry in `sd` takes the weighting's sigma for that point (and counts as relative); an explicit sd ≤ 0 is an error, and so is a null sd under `estimate` or `wlsq`
+  (`estimate` with sd on some points only: `<exp>/<obs>: Estimate noise needs every point's sd or none`).
   Relative sigmas (not imported, not estimated) are multiplied by the noise scale sqrt(weighted SSR / (N − k)) before the
   intervals, where the SSR and N count the relative measurements only and k is the number of fitted model parameters. The scale is 1 when N ≤ k.
 - Kind (per experiment, default `time`): `dose` makes a dose-response experiment. `dose` names the boundary species or
