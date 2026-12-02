@@ -230,7 +230,9 @@ impl Calibrate {
         let hybrid = self.polish && params::global(&self.method);
         json!({"experiments": self.exps.iter().filter(|e| e.on).map(|e| e.json(self.estimate)).collect::<Vec<_>>(), "parameters": self.params.iter()
                    // an unknown condition's parameter goes with its dataset: none if that dataset is unticked
-                   .filter(|p| p.source != "condition" || self.exps.iter().any(|e| e.on && e.cond.iter().any(|(_, v)| *v == p.id))).map(Param::json).collect::<Vec<_>>(),
+                   .filter(|p| p.source != "condition" || self.exps.iter().any(|e| e.on && e.cond.iter().any(|(_, v)| *v == p.id)))
+                   // a ticked dose response's swept quantity is set per row by its data: a parameter row would overwrite it
+                   .filter(|p| !self.exps.iter().any(|e| e.on && e.kind == "dose" && e.dose == p.id)).map(Param::json).collect::<Vec<_>>(),
                // FMX's polished global methods are the engine's hybrid: the global stage, then lm
                "method": if hybrid { "hybrid" } else { self.method.as_str() },
                "options": {"starts": parse_num(&self.starts).unwrap_or(20.0) as u64, "sampler": self.sampler, "seed": parse_num(&self.seed).unwrap_or(0.0) as u64,

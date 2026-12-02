@@ -570,9 +570,37 @@ fn error_bars_in_bounds() {
 fn hidden_series_out_of_autoscale() {
     let mut h = fitted("hide");
     assert!(fit_view(&h)[1] >= 10.0, "S1 starts at 10");
-    // the fit plot's legend entry (above the residual plot's)
+    // the fit plot's legend entry (the residual plot has no legend)
     h.query_all_by_role_and_label(egui::accesskit::Role::CheckBox, "S1").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).expect("S1 legend entry").click();
     h.run_steps(4);
     assert!(fit_view(&h)[1] < 10.0, "hidden S1 leaves the autoscale: {:?}", fit_view(&h));
-    assert!(h.query_all_by_role_and_label(egui::accesskit::Role::CheckBox, "S1").count() >= 2, "hidden S1 stays in the legend");
+    assert!(h.query_all_by_role_and_label(egui::accesskit::Role::CheckBox, "S1").count() == 1, "hidden S1 stays in the legend");
+}
+
+/// A dose response is drawn against its swept quantity: the model's dose curve over the data.
+#[test]
+fn dose_fit_plots_vs_dose() {
+    let mut h = harness(false, "dose-plot");
+    // steady state P = k*D: the data from k = 2
+    h.state_mut().set_editor_text("model d()\n  D = 1;\n  J1: -> P; k*D;\n  J2: P -> ; P;\n  k = 1; P = 0;\nend\n");
+    h.query_all_by_label("Calibrate").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
+    h.run_steps(4);
+    h.get_by_label("Paste…").click();
+    h.run_steps(3);
+    h.query_all_by_label("Table").last().unwrap().click();
+    h.run_steps(2);
+    h.query_all_by_label("Table").last().unwrap().type_text("D,P\n1,2\n2,4\n4,8\n8,16\n");
+    h.run_steps(2);
+    h.get_by_label("Add as experiment").click();
+    steps_until(&mut h, "parse and mapping", |h| h.query_by_label_contains("4 rows, 1 mapped").is_some());
+    h.get_by_label("Dose response").click();
+    h.run_steps(3);
+    let e = &problem(&h)["experiments"][0];
+    assert_eq!((&e["kind"], &e["dose"]), (&Value::from("dose"), &Value::from("D")), "{e}");
+    assert!(problem(&h)["parameters"].as_array().unwrap().iter().all(|p| p["id"] != "D"), "the swept quantity is set by the data, not a parameter row");
+    steps_until(&mut h, "validation", |h| h.query_by_label("Problem is valid.").is_some());
+    run_fit(&mut h);
+    let plot = h.get_by_label("Fit plot: value against D");
+    let text = plot.accesskit_node().value().expect("the fit plot's summary");
+    assert!(text.contains("model 200 points") && text.contains("data 4 points"), "{text}");
 }

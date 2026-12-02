@@ -67,9 +67,9 @@ pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, _ctx: &mut AppCtx) {
         let shown: Vec<(usize, &String)> = obs.iter().enumerate().filter(|(_, o)| c.resid_show.get(&name(o)).copied().unwrap_or(true)).collect();
         let xs: Vec<f64> = exp["time"].as_array().into_iter().flatten().map(f).collect();
         let (lo, hi) = xs.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(*x), b.max(*x)));
-        // unnamed: no legend entry for the zero line
+        // all unnamed: no legend on the short residual plot (it would cover stems); Residuals… picks what shows
         let mut series = vec![Series { rgb: Some(Theme::current(ui.ctx()).palette.text_faint), width: 1.0, ..Series::line("", vec![[lo, 0.0], [hi, 0.0]]) }];
-        series.extend(shown.iter().map(|(i, o)| stems(name(o), &exp["time"], &res[o.as_str()]).styled(*i, 0)));
+        series.extend(shown.iter().map(|(i, o)| stems(String::new(), &exp["time"], &res[o.as_str()]).styled(*i, 0)));
         plot_styled(ui, "cal_res", &xl, "residual", &series, None);
     });
     egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
@@ -98,7 +98,10 @@ pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, _ctx: &mut AppCtx) {
             let data = marks(name(o), &exp["time"], &ob["values"], |k, y| ob["sd"][k].as_f64().map_or([f64::NAN; 2], |e| [y - e, y + e]));
             [Series::line(name(o), model).styled(i, 0), data.styled(i, 0)]
         }).collect();
-        plot_styled(ui, "cal_fit", &xl, "value", &series, None);
+        // the chart's text alternative: its axes and each observable's model and data point counts
+        let text = series.chunks(2).map(|m| format!("{}: model {} points, data {} points", m[0].name, m[0].points.len(), m[1].points.len())).collect::<Vec<_>>().join("; ");
+        let r = plot_styled(ui, "cal_fit", &xl, "value", &series, None).response;
+        r.widget_info(|| egui::WidgetInfo { current_text_value: Some(text.clone()), ..egui::WidgetInfo::labeled(egui::accesskit::Role::Image, true, format!("Fit plot: value against {xl}")) });
     });
 }
 
