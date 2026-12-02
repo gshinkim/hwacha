@@ -175,6 +175,14 @@ impl Session {
 
     pub fn source(&self) -> Option<&str> { self.source.as_deref() }
 
+    /// Restore a saved engine state for a continued run. The next reset reloads the source
+    /// because the state file can include initial conditions changed by sliders.
+    pub fn restore_state(&mut self, source: &str, path: &std::path::Path) -> Result<(), Error> {
+        self.model(Some(source))?.load_state(path).map_err(Error::runtime)?;
+        self.dirty_init = true;
+        Ok(())
+    }
+
     /// The model, (re)loaded when `source` is given and differs from the current text.
     pub fn model(&mut self, source: Option<&str>) -> Result<&mut RoadRunner, Error> {
         if let Some(s) = source.filter(|s| Some(*s) != self.source.as_deref()) {
