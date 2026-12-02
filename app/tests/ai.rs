@@ -207,4 +207,11 @@ fn chat_resize_follows_pointer() {
     let up = drag(&mut h, -50.0);
     assert!((up + 50.0).abs() <= 1.0, "dragging up 50 moved the edge {up}");
     assert!(h.state_mut().settings_mut().chat_height > 0.0, "the dragged height was not kept in Settings");
+
+    // Export and Copy sit on the conversation card itself, not behind "+"
+    assert!(h.query_by_label("Export chat as Markdown").is_some(), "no Export button on the conversation card");
+    h.get_by_label("Copy chat as Markdown").click();
+    h.step();
+    let copied = h.output().platform_output.commands.iter().find_map(|c| match c { egui::OutputCommand::CopyText(t) => Some(t.clone()), _ => None });
+    assert_eq!(copied.as_deref(), Some("## You\n\nHello\n\n## Assistant\n\nHi there.\n\n"));
 }

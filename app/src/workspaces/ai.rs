@@ -271,7 +271,15 @@ impl Assistant {
     /// AI's folder is temporary; a figure that cannot be copied keeps its absolute path.
     fn export(&self, ctx: &AppCtx) {
         let Some(path) = rfd::FileDialog::new().add_filter("Markdown", &["md"]).set_file_name("chat.md").save_file() else { return };
-        let images = format!("{}_images", path.file_stem().and_then(|s| s.to_str()).unwrap_or("chat"));
+        match std::fs::write(&path, self.markdown(Some(&path))) {
+            Ok(()) => ctx.toast(format!("Chat saved to {}", path.display())),
+            Err(e) => ctx.error(format!("The chat could not be saved: {e}")),
+        }
+    }
+
+    /// The chat as Markdown. With `path` (the file it goes to), figures are copied next to it; without, they keep absolute paths.
+    fn markdown(&self, path: Option<&std::path::Path>) -> String {
+        let images = path.map(|p| format!("{}_images", p.file_stem().and_then(|s| s.to_str()).unwrap_or("chat")));
         let (base, mut n, mut out) = (self.workdir(), 0, String::new());
         for m in &self.messages {
             out += if m.user { "## You\n\n" } else { "## Assistant\n\n" };
@@ -282,18 +290,20 @@ impl Assistant {
                     let (alt, src) = match part { Part::Md(s) => { out += &s; continue; } Part::Image(a, s) => (a, base.join(s)) };
                     n += 1;
                     let name = format!("{n}-{}", src.file_name().and_then(|s| s.to_str()).unwrap_or("figure.png").replace(' ', "_"));
-                    let dir = path.with_file_name(&images);
-                    let copied = std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(&src, dir.join(&name))).is_ok();
-                    out += &if copied { format!("![{alt}]({images}/{name})") } else { format!("![{alt}](<{}>)", src.display()) };
+                    let copied = match (path, &images) {
+                        (Some(p), Some(images)) => {
+                            let dir = p.with_file_name(images);
+                            std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(&src, dir.join(&name))).is_ok().then(|| format!("{images}/{name}"))
+                        }
+                        _ => None,
+                    };
+                    out += &match copied { Some(rel) => format!("![{alt}]({rel})"), None => format!("![{alt}](<{}>)", src.display()) };
                 }
             }
             if let Some(e) = &m.error { out += &format!("\n\n> The assistant could not answer: {e}"); }
             out += "\n\n";
         }
-        match std::fs::write(&path, out) {
-            Ok(()) => ctx.toast(format!("Chat saved to {}", path.display())),
-            Err(e) => ctx.error(format!("The chat could not be saved: {e}")),
-        }
+        out
     }
 
     // ---------------------------------------------------------------- saved chats
@@ -550,10 +560,7 @@ impl Assistant {
                                 if r.clicked() {
                                     self.reset();
                                     self.options_open = false;
-                                }
-                                let r = ui.add(Button::icon_text(glyphs::DOWNLOAD, "Export chat").outline().enabled(empty.is_none()).disabled_reason(empty));
-                                if r.on_hover_text("Save this chat as Markdown (.md), figures copied next to it").clicked() { self.export(ctx); }
-                            });
+                                }                            });
                         });
                         if let Some(b) = self.blocked() {
                             ui.add_space(4.0);
@@ -573,6 +580,14 @@ impl Assistant {
                     }
                     if self.asking_consent { self.consent(ui, ctx); }
                     if self.messages.is_empty() { return; }
+                    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 38.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if icon_button(ui, glyphs::DOWNLOAD, "Export chat as Markdown", p.text_muted, true).clicked() { self.export(ctx); }
+                        if icon_button(ui, glyphs::COPY, "Copy chat as Markdown", p.text_muted, true).clicked() {
+                            ui.ctx().copy_text(self.markdown(None));
+                            ctx.toast("Chat copied as Markdown");
+                        }
+                    });
                     egui::ScrollArea::vertical().id_salt("ai_transcript").auto_shrink([false, true]).stick_to_bottom(true)
                         .show(ui, |ui| self.conversation(ui, ctx));
                 }).response.rect;
