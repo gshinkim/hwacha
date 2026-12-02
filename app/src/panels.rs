@@ -252,7 +252,8 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project:
                                 let (hit, miss): (Vec<_>, Vec<_>) = cols.iter().partition(|c| curves.iter().any(|v| same_name(v, c)));
                                 let mut text = if hit.is_empty() { "no column matches a curve".to_string() } else { format!("matched: {}", hit.iter().map(|c| c.as_str()).collect::<Vec<_>>().join(", ")) };
                                 if !miss.is_empty() { text += &format!("; no curve: {}", miss.iter().map(|c| c.as_str()).collect::<Vec<_>>().join(", ")); }
-                                ui.add(egui::Label::new(RichText::new(text).small().color(Theme::current(ui.ctx()).palette.text_muted)).truncate());
+                                // full width (the grid sizes its column to it), not truncated under the buttons after it
+                                ui.add(egui::Label::new(RichText::new(text).small().color(Theme::current(ui.ctx()).palette.text_muted)).extend());
                                 let open_table = shown_table == Some(i);
                                 if ui.add(Button::new(if open_table { "Hide table" } else { "Table" }).outline()).clicked() { shown_table = if open_table { None } else { Some(i) }; }
                                 if ui.add(Button::icon(glyphs::X, format!("Remove {}", d.file)).outline()).clicked() { remove = Some(i); }
