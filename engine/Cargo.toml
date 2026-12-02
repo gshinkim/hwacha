@@ -8,8 +8,8 @@ description = "Hwacha's in-process engine API: model session, simulations, featu
 name = "hwacha_engine"
 
 [dependencies]
-roadrunner_nitro = { git = "https://github.com/gshinkimchi/libroadrunner_nitro", rev = "909d069f99cf08194aa07eb770b56e31b019fbb5" }
-antimony = { package = "antimony-rs", git = "https://github.com/gshinkimchi/libroadrunner_nitro", rev = "909d069f99cf08194aa07eb770b56e31b019fbb5", features = ["sbml"] }
+roadrunner_nitro = { git = "https://github.com/gshinkimchi/libroadrunner_nitro", rev = "7d82f6338c38b5ce1c75663a6fe1a2af174b0616" }
+antimony = { package = "antimony-rs", git = "https://github.com/gshinkimchi/libroadrunner_nitro", rev = "7d82f6338c38b5ce1c75663a6fe1a2af174b0616", features = ["sbml"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

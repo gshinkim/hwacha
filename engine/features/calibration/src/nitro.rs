@@ -94,7 +94,7 @@ pub fn map(old: &Old, source: &str) -> Result<Mapped, String> {
             }
         }
     }
-    let def = ProblemDef { sbml, params, conditions, observables, measurements };
+    let def = ProblemDef { sbml, params, conditions, observables, measurements, start_times: vec![] };
     let p = fit::Problem::new(def.clone())?;
     Ok(Mapped { def, p, at, sigma, x0 })
 }

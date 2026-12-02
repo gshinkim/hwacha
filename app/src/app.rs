@@ -885,7 +885,7 @@ impl State {
                 });
             });
             ui.add_space(8.0);
-            ui.label(RichText::new(format!("Engine: RoadRunner Nitro {}. GUI: egui with egui-elegance. Written entirely in Rust.", env!("NITRO_VERSION"))).color(pal.text_muted));
+            ui.label(RichText::new(format!("Engine: RoadRunner Nitro {}. GUI: egui with egui-elegance. Written entirely in Rust.", hwacha_engine::roadrunner_nitro::version_str())).color(pal.text_muted));
             ui.label(RichText::new("Supported by NIH grant P41EB023912 (Center for Reproducible Biomedical Modeling).").color(pal.text_muted));
             ui.add_space(8.0);
             ui.label(RichText::new("Licence: Iridium: MIT. WebIridium: no licence published upstream (see README).").color(pal.text_muted));
