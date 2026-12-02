@@ -87,7 +87,7 @@ fn bistable_light() { bistable(true, "light") }
 fn new_run_refits_the_view() {
     let mut h = run(BISTABLE, false, "refit");
     assert!(h.query_all_by_label("Max step").next().is_some(), "the step size is in the main form, not under Advanced");
-    let id = egui::Id::new("bif_plot");
+    let id = egui::Id::unique("bif_plot");
     let fits = |h: &Harness<'_, HwachaApp>| {
         let b = *egui_plot::PlotMemory::load(&h.ctx, id).expect("plot memory").bounds();
         b.min()[0] <= -1.0 && b.max()[0] >= 1.0 && b.min()[1] <= -1.3 && b.max()[1] >= 1.3
