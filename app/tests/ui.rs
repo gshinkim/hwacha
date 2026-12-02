@@ -366,3 +366,21 @@ fn checkboxes_drive_the_plot() {
     settle(&mut h);
     assert!(names(&h).is_empty(), "nothing checked plots nothing, not every species: {:?}", names(&h));
 }
+
+/// #34: with u on the x axis, time is not drawn as a curve against u, and unselecting every variable leaves no curve.
+#[test]
+fn x_axis_variable_is_not_a_curve() {
+    let mut h = harness("xaxis", false);
+    settle(&mut h);
+    h.state_mut().load_example("Lorenz Attractor");
+    settle(&mut h);
+    assert_eq!(h.state_mut().project_mut().unwrap().x_axis, "u");
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    let names = |h: &Harness<'_, HwachaApp>| h.state().plotted().into_iter().map(|s| s.name).collect::<Vec<_>>();
+    assert_eq!(names(&h), ["v", "w"]);
+    h.state_mut().project_mut().unwrap().selection = vec![String::new()];
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    assert!(names(&h).is_empty(), "{:?}", names(&h));
+}

@@ -111,6 +111,7 @@ impl State {
         let groups = sim::variable_groups(info);
         let default = groups[0].1.clone();
         let p = self.project.as_mut().unwrap();
+        let x_before = p.x_axis.clone();
         if x_axis {
             let mut opts = vec![("time".to_string(), "time".to_string())];
             opts.extend(groups.iter().take(2).flat_map(|g| g.1.iter().map(|v| (v.clone(), v.clone()))));
@@ -155,7 +156,7 @@ impl State {
             });
         }
         // the run only returns the variables selected when it started: a changed selection re-runs it, as a slider does
-        let changed = p.selection != before;
+        let changed = p.selection != before || p.x_axis != x_before;
         // empty means "default (floating species)": a blank marker keeps Unselect All honest
         if p.selection.is_empty() { p.selection.push(String::new()); }
         if changed && x_axis { self.start(Task::TimeCourse); }
@@ -348,7 +349,8 @@ impl State {
         let x = match &self.outcome { Some(Outcome::TimeCourse(_)) => t.columns.iter().position(|c| *c == x_name).unwrap_or(0), _ => 0 };
         let xs: Vec<f64> = t.column(x).collect();
         let per = match &self.outcome { Some(Outcome::Scan { per_value, .. }) => *per_value, _ => 0 };
-        let s = t.columns.iter().enumerate().filter(|(i, _)| *i != x).map(|(i, c)| {
+        // column 0 is time (or the scanned value): never a curve, also when another variable is the x axis (#34)
+        let s = t.columns.iter().enumerate().filter(|(i, _)| *i != x && *i != 0).map(|(i, c)| {
             let pts = xs.iter().zip(t.column(i)).filter(|(a, b)| a.is_finite() && b.is_finite()).map(|(a, b)| [*a, b]).collect();
             if per == 0 { return Series::line(c.clone(), pts); }
             // time-course scan: one colour per scan value, one dash style per variable; legend reads "[k1=0.1] S1"
