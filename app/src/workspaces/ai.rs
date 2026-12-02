@@ -51,6 +51,8 @@ pub struct Assistant {
     past: Option<Vec<(String, String, u64)>>,
     /// The chat whose delete button was pressed once; a second press deletes it.
     arm_delete: Option<String>,
+    /// Conversation card height the user dragged it to (points); 0 = automatic. Kept in Settings by the shell.
+    pub(crate) chat_height: f32,
 }
 
 /// A chat on disk: what the conversation shows, and what the AI reads again when the chat is reopened.
@@ -76,6 +78,7 @@ impl Default for Assistant {
             install_progress: (0, 0), install_error: None, consented: vec![], asking_consent: false, messages: vec![],
             input: String::new(), chat: None, session: None, conversation: new_conversation_id(),
             options_open: false, transcript_open: true, md: Default::default(), chats_dir: None, past: None, arm_delete: None,
+            chat_height: 0.0,
         }
     }
 }
@@ -261,6 +264,38 @@ impl Assistant {
         self.conversation = new_conversation_id();
     }
 
+    /// The folder the AI CLI runs in for this chat (hwacha-ai `Workdir`): relative image paths in replies start here.
+    fn workdir(&self) -> std::path::PathBuf { std::env::temp_dir().join("hwacha-ai").join(&self.conversation) }
+
+    /// Save the chat as Markdown. Figures are copied into `<name>_images/` next to the file, because the
+    /// AI's folder is temporary; a figure that cannot be copied keeps its absolute path.
+    fn export(&self, ctx: &AppCtx) {
+        let Some(path) = rfd::FileDialog::new().add_filter("Markdown", &["md"]).set_file_name("chat.md").save_file() else { return };
+        let images = format!("{}_images", path.file_stem().and_then(|s| s.to_str()).unwrap_or("chat"));
+        let (base, mut n, mut out) = (self.workdir(), 0, String::new());
+        for m in &self.messages {
+            out += if m.user { "## You\n\n" } else { "## Assistant\n\n" };
+            for (k, seg) in m.text.split("```").enumerate() {
+                if k > 0 { out += "```"; }
+                if k % 2 == 1 || m.user { out += seg; continue; }
+                for part in parts(seg) {
+                    let (alt, src) = match part { Part::Md(s) => { out += &s; continue; } Part::Image(a, s) => (a, base.join(s)) };
+                    n += 1;
+                    let name = format!("{n}-{}", src.file_name().and_then(|s| s.to_str()).unwrap_or("figure.png").replace(' ', "_"));
+                    let dir = path.with_file_name(&images);
+                    let copied = std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(&src, dir.join(&name))).is_ok();
+                    out += &if copied { format!("![{alt}]({images}/{name})") } else { format!("![{alt}](<{}>)", src.display()) };
+                }
+            }
+            if let Some(e) = &m.error { out += &format!("\n\n> The assistant could not answer: {e}"); }
+            out += "\n\n";
+        }
+        match std::fs::write(&path, out) {
+            Ok(()) => ctx.toast(format!("Chat saved to {}", path.display())),
+            Err(e) => ctx.error(format!("The chat could not be saved: {e}")),
+        }
+    }
+
     // ---------------------------------------------------------------- saved chats
 
     /// Write the current chat (after each message and each reply). A chat with no messages is not saved.
@@ -386,6 +421,7 @@ impl Assistant {
         }
         let running = self.chat.as_ref().map(|j| j.elapsed().as_secs());
         let n = self.messages.len();
+        let base = self.workdir();
         for (i, m) in self.messages.iter_mut().enumerate() {
             ui.add_space(if i == 0 { 0.0 } else { 14.0 });
             if m.user {
@@ -398,7 +434,7 @@ impl Assistant {
             }
             ui.label(egui::RichText::new("Assistant").small().color(p.text_faint));
             if let Some(s) = &m.skills { skills_line(ui, s, &p); }
-            ui.push_id(i, |ui| rich_text(ui, &m.text, &p, &mut self.md));
+            ui.push_id(i, |ui| rich_text(ui, &m.text, &base, &p, &mut self.md));
             if let (Some(ph), Some(secs), true) = (&m.phase, running, i + 1 == n) {
                 ui.horizontal(|ui| {
                     ui.add(Spinner::new().size(14.0));
@@ -437,7 +473,8 @@ impl Assistant {
         if !open { return; }
         let p = ctx.theme().palette.clone();
         let bottom = pill.top() - 10.0;
-        let height = (bottom - over.top() - 8.0).min(over.height() * if self.options_open { 0.85 } else { 0.55 }).max(120.0);
+        let want = if self.options_open { over.height() * 0.85 } else if self.chat_height > 0.0 { self.chat_height } else { over.height() * 0.55 };
+        let height = (bottom - over.top() - 8.0).min(want).max(120.0);
         let rect = egui::Rect::from_min_max(egui::pos2(pill.left(), bottom - height), egui::pos2(pill.right(), bottom));
         self.card(egui, ctx, &p, rect);
     }
@@ -496,22 +533,26 @@ impl Assistant {
     /// The card above the pill: options, the send-consent question, or the conversation.
     fn card(&mut self, egui: &egui::Context, ctx: &mut AppCtx, p: &elegance::Palette, rect: egui::Rect) {
         egui::Area::new(egui::Id::unique("ai_card")).order(egui::Order::Middle).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(rect.left_bottom()).show(egui, |ui| {
-            egui::Frame::NONE.fill(p.card).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(CARD_R)
+            let frame = egui::Frame::NONE.fill(p.card).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(CARD_R)
                 .shadow(egui::Shadow { offset: [0, 10], blur: 32, spread: 0, color: egui::Color32::from_black_alpha(80) })
                 .inner_margin(egui::Margin::symmetric(18, 14))
                 .show(ui, |ui| {
                     ui.set_width(rect.width() - 36.0);
                     ui.set_max_height(rect.height() - 28.0);
+                    // a dragged size holds even while the conversation is shorter
+                    if !self.options_open && self.chat_height > 0.0 { ui.set_min_height(rect.height() - 28.0); }
                     if self.options_open {
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new("Assistant").strong().color(p.text));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let r = ui.add(Button::icon_text(glyphs::PLUS, "New chat").outline().enabled(!self.messages.is_empty())
-                                    .disabled_reason(self.messages.is_empty().then_some("This chat is still empty")));
+                                let empty = self.messages.is_empty().then_some("This chat is still empty");
+                                let r = ui.add(Button::icon_text(glyphs::PLUS, "New chat").outline().enabled(empty.is_none()).disabled_reason(empty));
                                 if r.clicked() {
                                     self.reset();
                                     self.options_open = false;
                                 }
+                                let r = ui.add(Button::icon_text(glyphs::DOWNLOAD, "Export chat").outline().enabled(empty.is_none()).disabled_reason(empty));
+                                if r.on_hover_text("Save this chat as Markdown (.md), figures copied next to it").clicked() { self.export(ctx); }
                             });
                         });
                         if let Some(b) = self.blocked() {
@@ -534,7 +575,19 @@ impl Assistant {
                     if self.messages.is_empty() { return; }
                     egui::ScrollArea::vertical().id_salt("ai_transcript").auto_shrink([false, true]).stick_to_bottom(true)
                         .show(ui, |ui| self.conversation(ui, ctx));
-                });
+                }).response.rect;
+            if self.options_open { return; }
+            // drag the card's top edge to resize the conversation (added last, so it wins the hit test)
+            let edge = egui::Rect::from_min_max(frame.left_top(), egui::pos2(frame.right(), frame.top() + 8.0));
+            let r = ui.interact(edge, egui::Id::unique("ai_card_resize"), egui::Sense::drag())
+                .on_hover_cursor(egui::CursorIcon::ResizeVertical);
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Splitter, true, "Resize conversation"));
+            if r.hovered() || r.dragged() {
+                let c = frame.center_top() + egui::vec2(0.0, 5.0);
+                ui.painter().line_segment([c - egui::vec2(18.0, 0.0), c + egui::vec2(18.0, 0.0)], egui::Stroke::new(3.0, p.text_faint));
+            }
+            if r.dragged() { self.chat_height = (frame.height() - r.drag_delta().y).max(120.0); }
+            if r.double_clicked() { self.chat_height = 0.0; }
         });
     }
 
@@ -735,19 +788,82 @@ fn skills_line(ui: &mut egui::Ui, s: &Value, p: &elegance::Palette) {
     ui.label(egui::RichText::new(text).small().color(p.text_muted));
 }
 
-/// Markdown (headings, lists, emphasis, tables, links, inline code), with fenced code blocks in a
-/// copyable box. Antimony blocks are shown once, as proposal cards.
-fn rich_text(ui: &mut egui::Ui, text: &str, p: &elegance::Palette, md: &mut egui_commonmark::CommonMarkCache) {
+/// A reply's prose cut at `![alt](path)` images. `\( \)` and `\[ \]` become `$ $` and `$$ $$`, which the
+/// Markdown viewer (pulldown-cmark math) hands to [`math`]. ponytail: also rewritten inside inline code spans.
+#[derive(Debug, PartialEq)]
+enum Part { Md(String), Image(String, String) }
+
+fn parts(text: &str) -> Vec<Part> {
+    let text = text.replace("\\[", "$$").replace("\\]", "$$").replace("\\(", "$").replace("\\)", "$");
+    let (mut out, mut rest, mut from) = (vec![], text.as_str(), 0);
+    while let Some(i) = rest[from..].find("![").map(|i| i + from) {
+        let image = rest[i + 2..].split_once("](").and_then(|(alt, after)| Some((alt, after.split_once(')')?)))
+            .filter(|(alt, (path, _))| !alt.contains(['\n', ']']) && !path.trim().is_empty() && !path.contains('\n'));
+        let Some((alt, (path, tail))) = image else { from = i + 2; continue };
+        if i > 0 { out.push(Part::Md(rest[..i].into())); }
+        out.push(Part::Image(alt.into(), path.trim().trim_start_matches("file://").into()));
+        (rest, from) = (tail, 0);
+    }
+    if !rest.is_empty() { out.push(Part::Md(rest.into())); }
+    out
+}
+
+/// A LaTeX formula drawn with latex-rust (pure Rust, STIX Two Math), rasterised once per formula at 2x and
+/// tinted with the text colour; what it cannot typeset stays on screen as source.
+fn math(ui: &mut egui::Ui, tex: &str, display: bool, color: egui::Color32) {
+    static FONT: std::sync::OnceLock<Option<latex_rust::MathFont>> = std::sync::OnceLock::new();
+    let png = || {
+        let font = FONT.get_or_init(|| latex_rust::MathFont::stix_two_math().ok()).as_ref()?;
+        let mut o = latex_rust::PngOptions::new();
+        // 144 dpi: 1 pt = 2 px, shown at half size; white glyphs so the tint is the colour
+        (o.display, o.color, o.font_size_pt) = (display, latex_rust::Color::rgb(255, 255, 255), latex_rust::Dim::from_i64(14));
+        latex_rust::latex_to_png(tex, font, &o).ok()
+    };
+    match crate::app::png_texture(ui.ctx(), &format!("math {display} {tex}"), png) {
+        Some(t) => {
+            let img = egui::Image::new((t.id(), t.size_vec2() / 2.0)).tint(color).alt_text(tex);
+            if display { ui.end_row(); ui.add(img); ui.end_row(); } else { ui.add(img); }
+        }
+        None => { ui.label(egui::RichText::new(tex).monospace().color(color)); }
+    }
+}
+
+/// A PNG from a reply, scaled to the chat width; click opens it full size, right-click shows its folder.
+fn chat_image(ui: &mut egui::Ui, alt: &str, path: &std::path::Path, p: &elegance::Palette) {
+    let Some(t) = crate::app::png_texture(ui.ctx(), &format!("chat image {}", path.display()), || std::fs::read(path).ok()) else {
+        ui.label(egui::RichText::new(format!("Image not found: {}", path.display())).color(p.text_muted));
+        return;
+    };
+    let size = t.size_vec2() * (ui.available_width() / t.size_vec2().x).min(1.0);
+    let alt = if alt.is_empty() { "Figure" } else { alt };
+    let r = ui.add(egui::Image::new((t.id(), size)).alt_text(alt).sense(egui::Sense::click()))
+        .on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Open full size (right-click: show in folder)");
+    let open = |p: &std::path::Path| ui.ctx().open_url(egui::OpenUrl::new_tab(format!("file://{}", p.display())));
+    if r.clicked() { open(path); }
+    r.context_menu(|ui| {
+        if ui.button("Open full size").clicked() { open(path); }
+        if ui.button("Show in folder").clicked() { open(path.parent().unwrap_or(path)); }
+    });
+}
+
+/// Markdown (headings, lists, emphasis, tables, links, inline code, LaTeX math, PNG images), with fenced
+/// code blocks in a copyable box. Antimony blocks are shown once, as proposal cards. Relative image paths
+/// start at `base`.
+fn rich_text(ui: &mut egui::Ui, text: &str, base: &std::path::Path, p: &elegance::Palette, md: &mut egui_commonmark::CommonMarkCache) {
+    let color = p.text;
+    let math_fn = move |ui: &mut egui::Ui, tex: &str, inline: bool| math(ui, tex, !inline, color);
     for (k, part) in text.split("```").enumerate() {
         if k % 2 == 0 {
-            let t = part.trim_matches('\n');
-            if !t.is_empty() {
-                ui.push_id(k, |ui| {
+            for (j, piece) in parts(part).into_iter().enumerate() {
+                let t = match piece { Part::Md(t) => t, Part::Image(alt, path) => { chat_image(ui, &alt, &base.join(path), p); continue; } };
+                let t = t.trim_matches('\n');
+                if t.is_empty() { continue; }
+                ui.push_id((k, j), |ui| {
                     // headings and **bold** use egui's strong colour, dimmer than body text in these themes:
                     // lift it past the body colour so emphasis reads as emphasis (the fonts have no bold face)
                     let toward = if p.bg.intensity() < 0.5 { egui::Color32::WHITE } else { egui::Color32::BLACK };
                     ui.visuals_mut().widgets.active.fg_stroke.color = p.text.lerp_to_gamma(toward, 0.7);
-                    egui_commonmark::CommonMarkViewer::new().show(ui, md, t)
+                    egui_commonmark::CommonMarkViewer::new().render_math_fn(Some(&math_fn)).show(ui, md, t)
                 });
             }
             continue;
@@ -828,5 +944,43 @@ fn proposal_card(ui: &mut egui::Ui, ctx: &mut AppCtx, card: &mut ProposalCard, p
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parts_find_images_and_normalise_math() {
+        let ps = parts("Rate $k_1 S$ and $$\\frac{a}{b}$$, also \\(x^2\\) and \\[y\\].\n\n![Time course](fig/tc.png) after ![bad](\nx) $5 plain");
+        assert_eq!(ps, vec![
+            Part::Md("Rate $k_1 S$ and $$\\frac{a}{b}$$, also $x^2$ and $$y$$.\n\n".into()),
+            Part::Image("Time course".into(), "fig/tc.png".into()),
+            Part::Md(" after ![bad](\nx) $5 plain".into()),
+        ]);
+        assert_eq!(parts("no math, no images"), vec![Part::Md("no math, no images".into())]);
+        assert_eq!(parts("![](file:///tmp/a.png)"), vec![Part::Image(String::new(), "/tmp/a.png".into())]);
+    }
+
+    /// A reply with a figure and formulas shows them as images (found by alt text), not as raw marks.
+    #[test]
+    fn reply_shows_image_and_math() {
+        use egui_kittest::kittest::Queryable as _;
+        let dir = std::env::temp_dir().join(format!("hwacha-chat-img-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        image::RgbaImage::from_pixel(40, 20, image::Rgba([200, 40, 40, 255])).save(dir.join("fig.png")).unwrap();
+        let p = elegance::Theme::slate().palette;
+        let mut md = egui_commonmark::CommonMarkCache::default();
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(420.0, 260.0)).wgpu().build_ui(|ui| {
+            rich_text(ui, "Here is the plot:\n\n![Decay of S1](fig.png)\n\nwith $k_1 = 0.1$ and \\(\\alpha\\) in\n\n$$S(t) = S_0 e^{-k_1 t}$$", &dir, &p, &mut md);
+        });
+        h.run();
+        let image = |label| h.query_by_role_and_label(egui::accesskit::Role::Image, label).is_some();
+        assert!(image("Decay of S1"), "figure not shown as an image");
+        assert!(image("k_1 = 0.1") && image("\\alpha"), "inline math not shown as an image");
+        assert!(image("S(t) = S_0 e^{-k_1 t}"), "display math not shown as an image");
+        assert!(h.query_by_label_contains("$").is_none(), "raw math marks shown");
+        h.snapshot("chat_math_image");
+    }
 }
 

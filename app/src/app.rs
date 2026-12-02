@@ -146,7 +146,7 @@ impl HwachaApp {
             about: false, prefs: false, biomodels: Default::default(), saved: vec![], last_save_check: 0.0, pending: vec![], exports: vec![], python: None, text_python: false, text_sel: Default::default(), text_anchor: 0, focus_tab: None, traj: None,
         };
         #[cfg(feature = "assistant")]
-        { st.assistant.chats_dir = Some(st.store.chats_dir()); }
+        { st.assistant.chats_dir = Some(st.store.chats_dir()); st.assistant.chat_height = st.settings.chat_height; }
         // Open the last project; on the very first launch create the starter project (§3).
         let last = st.settings.last_project.clone().and_then(|id| st.store.load(&id).ok());
         match last {
@@ -253,6 +253,12 @@ impl HwachaApp {
         }).response.rect;
         #[cfg(feature = "assistant")]
         if let Some(pill) = pill { st.with_ai(ui.ctx(), |ai, ctx| ai.card_over(ui.ctx(), ctx, pill, dock.shrink(8.0))); }
+        // the conversation card's height, saved once the drag that resized it ends
+        #[cfg(feature = "assistant")]
+        if st.assistant.chat_height != st.settings.chat_height && !ui.ctx().input(|i| i.pointer.any_down()) {
+            st.settings.chat_height = st.assistant.chat_height;
+            let _ = st.store.save_settings(&st.settings);
+        }
         #[cfg(not(feature = "assistant"))]
         let _ = dock;
         st.overlays(ui.ctx());
@@ -980,12 +986,21 @@ fn logo(ctx: &egui::Context) -> egui::TextureHandle { texture(ctx, "hwacha-logo"
 
 /// A bundled PNG as a texture, loaded once under `key` (logo, toolbar icons).
 fn texture(ctx: &egui::Context, key: &'static str, png: &[u8]) -> egui::TextureHandle {
-    ctx.data_mut(|d| d.get_temp::<egui::TextureHandle>(egui::Id::unique(key))).unwrap_or_else(|| {
-        let img = image::load_from_memory(png).expect("bundled png").to_rgba8();
-        let t = ctx.load_texture(key, egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img), Default::default());
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(key), t.clone()));
-        t
-    })
+    png_texture(ctx, key, || Some(png.to_vec())).expect("bundled png")
+}
+
+/// A PNG as a texture, decoded once under `key` and kept in egui's memory (bundled icons, chat figures and
+/// formulas); None if `png` gives nothing or does not decode. ponytail: a failure is kept too, so a file
+/// written later under the same path is not seen until restart.
+pub(crate) fn png_texture(ctx: &egui::Context, key: &str, png: impl FnOnce() -> Option<Vec<u8>>) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique(("png", key));
+    if let Some(t) = ctx.data(|d| d.get_temp::<Option<egui::TextureHandle>>(id)) { return t; }
+    let t = png().and_then(|b| image::load_from_memory(&b).ok()).map(|i| {
+        let i = i.to_rgba8();
+        ctx.load_texture(key, egui::ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], &i), Default::default())
+    });
+    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+    t
 }
 
 fn fingerprint(p: &Project) -> Vec<u8> {
