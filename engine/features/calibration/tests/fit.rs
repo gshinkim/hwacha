@@ -137,6 +137,17 @@ fn unidentifiable_fisher_nulls_se_and_cov() {
     assert_eq!(fit(&noisy_base())["parameters"][0]["identifiable"], true);
 }
 
+/// A species with only substance units in a compartment of volume 2: `[S]` (concentration data) is amount / volume on
+/// the engine, fitted with its exact sensitivities.
+#[test]
+fn has_only_substance_units_fits() {
+    const HOSU: &str = "compartment C = 2; substanceOnly species S in C; J1: S -> ; k1*S; S = 10; k1 = 0.3;";
+    let p = json!({"experiments": [exp("e", &[], &["S"], HOSU, &[("k1", 0.5)])], "parameters": params(&[("k1", 0.3)]), "objective": "sse", "method": "trf"});
+    let r = fit_ctx(&p, &Ctx::for_source(HOSU).unwrap());
+    assert!(r["status"] == "converged" && r["nFailures"] == 0 && close(&r, &[("k1", 0.5)], 1e-3), "{:?} {}", est(&r), r["message"]);
+    assert!(r["message"].as_str().unwrap().contains("exact forward sensitivities") && r["derivatives"] == "sensitivities", "{}", r["message"]);
+}
+
 #[test]
 fn failures_are_counted_and_rejected() {
     let mut p = base();

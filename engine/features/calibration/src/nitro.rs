@@ -69,9 +69,18 @@ pub fn map(old: &Old, source: &str) -> Result<Mapped, String> {
     let loaded = antimony::parse(source);
     if loaded.has_errors() { return Err(loaded.diagnostics.to_string()); }
     let sbml = antimony::sbml::write_sbml(&loaded.document);
-    // ponytail: refuses the whole model; per species (S / its compartment) if such models get common
-    if sbml.contains("hasOnlySubstanceUnits=\"true\"") {
-        return Err("the model has species with only substance units, whose engine observable is the amount where Hwacha's is the concentration".into());
+    // a species with only substance units is its amount on the engine: Hwacha's [S] (concentration) is S / its compartment.
+    // Conditions and doses would set the amount, so those stay refused on such species.
+    let (_, info) = hwacha_engine::roadrunner_nitro::sbml::from_sbml(&sbml).map_err(|e| e.to_string())?;
+    let conc = |s: &str| match s.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
+        Some(id) if info.hosu.contains(id) => format!("({id}/{})", info.comp_of[id]),
+        Some(id) => id.to_string(),
+        None => s.to_string(),
+    };
+    for e in &old.exps {
+        if let Some(k) = e.cond.iter().map(|c| base_id(&c.0)).chain(e.dose.clone()).find(|k| info.hosu.contains(k)) {
+            return Err(format!("{}: {k} has only substance units; a condition or dose on it would set its amount, not its concentration", e.id));
+        }
     }
     let (x, lb, ub) = (old.to_x(&old.theta0), old.to_x(&old.lo), old.to_x(&old.hi));
     let mut params: Vec<ParamDef> = old.ids.iter().enumerate().map(|(j, id)| ParamDef {
@@ -96,7 +105,7 @@ pub fn map(old: &Old, source: &str) -> Result<Mapped, String> {
     for (ei, e) in old.exps.iter().enumerate() {
         for (oi, o) in e.obs.iter().enumerate() {
             let id = format!("o{ei}_{oi}");
-            let names: Vec<String> = o.cols.iter().map(|&c| e.sel[c].trim_matches(['[', ']']).to_string()).collect();
+            let names: Vec<String> = o.cols.iter().map(|&c| conc(&e.sel[c])).collect();
             let est = o.sigma.is_none();
             let sid = format!("hwacha_sigma_{id}");
             if est {

@@ -67,6 +67,9 @@ Problem (sent by UI, also the JSON export format):
   any other (estimate, se, ci95); a fixed one acts as its value. It is left out of `antimony`. A string naming no problem
   parameter is `<exp>: condition <key> = '<v>' is not a number or a problem parameter`; a problem parameter not in the model
   that no condition names stays `parameter '<id>' is not in the model`. `calib.script` refuses condition parameters.
+- Species with only substance units: an observable's `[S]` is still the concentration (the engine's amount / compartment).
+  A condition or dose on such a species is refused: `<exp>: <S> has only substance units; a condition or dose on it would
+  set its amount, not its concentration`.
 - `calib.parseData` {text, filename?, format?:"csv"|"tsv"|"json"} → {columns, rows, cells, errors, layout:"wide"|"long", timeColumn, notes[]}
   (`rows` hold numbers or null; a cell `v +/- e` or `v±e` reads as v; `cells` [[string]] are the raw body texts, row-major, aligned
   with `rows`; `errors` [{row, column, message:"not a number: '<text>'"}] list unreadable cells in columns that also hold numbers)
