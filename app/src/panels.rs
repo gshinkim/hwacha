@@ -109,7 +109,8 @@ pub(crate) fn graph_options_button(ui: &mut egui::Ui, id: &str) {
 
 /// The Graph options pane of plot `id`: the project's one set of plot settings, shared by every plot that shows it.
 /// Drawn in place, between the plot's button row and the plot, so the plot stays in view (only shorter) while
-/// settings change, and no other pane changes width. Sections sit side by side and wrap when the pane is narrow.
+/// settings change, and no other pane changes width. Tabs (Axes, Grid, Lines, Data) keep it one short strip of
+/// fixed height however many settings there are, so the plot does not jump when the tab changes.
 /// `series`: one colour swatch per non-marker entry (markers tint the data table); `scan` adds the scan gradients.
 /// Err: a data file that did not load.
 pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project::Project, fields: &mut HashMap<String, NumField>,
@@ -121,83 +122,90 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project:
     if open {
         let dark = crate::workspaces::plot_dark(ui.ctx());
         let view: Option<[f64; 2]> = ui.data(|d| d.get_temp(egui::Id::unique(format!("{id}_view"))));
-        // at most 40% of the pane's height, so the plot below always keeps most of it; scrolls beyond that
-        let max_h = (ui.available_height() * 0.4).max(120.0);
-        let top_wrap = egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true);
+        let tab_id = egui::Id::unique((id, "graph_options_tab"));
+        let mut tab: usize = ui.data(|d| d.get_temp(tab_id).unwrap_or(0));
+        // one height for every tab (the plot keeps most of the pane); a tab with more scrolls inside it
+        let h = (ui.available_height() * 0.3).clamp(110.0, 220.0);
+        let wrap = egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true);
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            egui::ScrollArea::vertical().id_salt("graph_options").max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
-                ui.with_layout(top_wrap, |ui| {
-                    ui.spacing_mut().item_spacing.x = 28.0;
-                    ui.vertical(|ui| {
+            ui.add(SegmentedControl::new(&mut tab, ["Axes", "Grid", "Lines", "Data"]).id_salt((id, "graph_options_tabs")));
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical().id_salt((id, "graph_options", tab)).min_scrolled_height(h).max_height(h).auto_shrink([false, false]).show(ui, |ui| {
+                match tab {
+                    0 => {
                         section(ui, "Y axis");
                         if ui.add(Checkbox::new(&mut p.y_fixed, "Fix y-axis")).on_hover_text("Hold the y axis still while sliders move or runs repeat").changed()
                             && p.y_fixed && let Some([lo, hi]) = view { (p.y_min, p.y_max) = (lo, hi); }
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
                             let (lo, hi) = (p.y_min, p.y_max);
                             num_field(ui, fields, "y_min", "Min", 90.0, &mut p.y_min, false, |v| if v < hi { Ok(()) } else { Err("Must be below Max".into()) });
                             num_field(ui, fields, "y_max", "Max", 90.0, &mut p.y_max, false, |v| if v > lo { Ok(()) } else { Err("Must be above Min".into()) });
                         });
                         if ui.add(Button::new("Use current view").outline()).on_hover_text("Copy the plot's present y range into Min and Max").clicked()
                             && let Some([lo, hi]) = view { (p.y_min, p.y_max) = (lo, hi); }
-                    });
-                    ui.vertical(|ui| {
-                        section(ui, "Grid");
-                        ui.add(Checkbox::new(&mut p.grid, "Show grid"));
-                        ui.add_enabled(p.grid, Slider::new(&mut p.grid_strength, 0.1..=1.0).label("Grid strength").desired_width(140.0));
-                        section(ui, "Lines");
-                        ui.add(Slider::new(&mut p.line_width, 0.5..=6.0).label("Line width").desired_width(140.0));
-                    });
-                    ui.vertical(|ui| {
-                        section(ui, "Data");
-                        load = ui.add(Button::new("Load CSV…").outline()).on_hover_text("A time column, one column per variable; blank cells are missing").clicked();
-                        if let Some(file) = p.data.as_ref().map(|d| d.0.clone()) {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 8.0;
-                                ui.label(file);
-                                if ui.add(Button::new("Remove").outline()).clicked() { p.data = None; }
-                            });
-                        }
-                        if p.data.is_some() {
-                            let table_id = egui::Id::unique("graph_data_table");
-                            let mut show = ui.data(|m| m.get_temp(table_id).unwrap_or(false));
-                            ui.add(Checkbox::new(&mut show, "Show table"));
-                            ui.data_mut(|m| m.insert_temp(table_id, show));
-                        }
-                    });
-                });
-                // colours: one swatch per curve, flowing across the pane's width instead of a long column
-                ui.horizontal(|ui| {
-                    section(ui, "Colours");
-                    ui.add_space(12.0);
-                    if ui.add(Button::new("Default colours").outline()).clicked() { p.colors.clear(); }
-                    if scan {
-                        ui.add(Select::new("scan_colors", &mut p.scan_colors).options(workspaces::SCAN_GRADIENTS.iter().enumerate().map(|(i, g)| (i, g.0)))
-                            .label("Scan colours")).on_hover_text("First scan value at the start, last at the end. Each variable has its own dash style.");
                     }
-                });
-                ui.with_layout(top_wrap, |ui| {
-                    // data markers take their curve's colour, so they get no swatch of their own
-                    for (i, s) in series.iter().enumerate().filter(|s| !s.1.markers) {
-                        let mut c = workspaces::color_of(s, i, dark);
-                        ui.allocate_ui_with_layout(egui::vec2(230.0, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.set_width(230.0);
-                            let r = ui.add(ColorPicker::new(("series_color", i), &mut c));
-                            let l = ui.add(egui::Label::new(s.name.as_str()).truncate());
-                            if r.labelled_by(l.id).changed() { p.colors.insert(s.name.clone(), [c.r(), c.g(), c.b()]); }
+                    1 => {
+                        ui.add(Checkbox::new(&mut p.grid, "Show grid"));
+                        ui.add_enabled_ui(p.grid, |ui| {
+                            // per axis: its lines at the numbered ticks, and the minor lines between them
+                            egui::Grid::new((id, "grid_lines")).spacing([24.0, 4.0]).show(ui, |ui| {
+                                ui.add(Checkbox::new(&mut p.grid_x, "X grid")).on_hover_text("Vertical lines, at the x axis ticks");
+                                ui.add_enabled(p.grid_x, Checkbox::new(&mut p.grid_minor_x, "X minor lines")).on_hover_text("Off: only the vertical lines at the numbered ticks");
+                                ui.end_row();
+                                ui.add(Checkbox::new(&mut p.grid_y, "Y grid")).on_hover_text("Horizontal lines, at the y axis ticks");
+                                ui.add_enabled(p.grid_y, Checkbox::new(&mut p.grid_minor_y, "Y minor lines")).on_hover_text("Off: only the horizontal lines at the numbered ticks");
+                                ui.end_row();
+                            });
+                            ui.add(Slider::new(&mut p.grid_strength, 0.1..=1.0).label("Grid strength").desired_width(160.0));
                         });
                     }
-                });
-                if let Some((_, d)) = &p.data && ui.data(|m| m.get_temp(egui::Id::unique("graph_data_table")).unwrap_or(false)) {
-                    let t = data_table(d);
-                    // each header in its plot colour, to match table to plot
-                    let tint: Vec<_> = t.columns.iter().map(|c| series.iter().enumerate()
-                        .find(|s| s.1.markers && s.1.name == format!("{c} (data)")).map(|(i, s)| workspaces::color_of(s, i, dark))).collect();
-                    table(ui, "graph_data", &t, &tint, egui::vec2(420.0, 220.0), font, |_| false);
+                    2 => {
+                        ui.horizontal(|ui| {
+                            ui.add(Slider::new(&mut p.line_width, 0.5..=6.0).label("Line width").desired_width(160.0));
+                            if ui.add(Button::new("Default colours").outline()).clicked() { p.colors.clear(); }
+                            if scan {
+                                ui.add(Select::new("scan_colors", &mut p.scan_colors).options(workspaces::SCAN_GRADIENTS.iter().enumerate().map(|(i, g)| (i, g.0)))
+                                    .label("Scan colours")).on_hover_text("First scan value at the start, last at the end. Each variable has its own dash style.");
+                            }
+                        });
+                        // one swatch per curve, flowing across the pane's width; data markers take their curve's colour
+                        ui.with_layout(wrap, |ui| {
+                            for (i, s) in series.iter().enumerate().filter(|s| !s.1.markers) {
+                                let mut c = workspaces::color_of(s, i, dark);
+                                ui.allocate_ui_with_layout(egui::vec2(230.0, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                    ui.set_width(230.0);
+                                    let r = ui.add(ColorPicker::new(("series_color", i), &mut c));
+                                    let l = ui.add(egui::Label::new(s.name.as_str()).truncate());
+                                    if r.labelled_by(l.id).changed() { p.colors.insert(s.name.clone(), [c.r(), c.g(), c.b()]); }
+                                });
+                            }
+                        });
+                    }
+                    _ => {
+                        let table_id = egui::Id::unique("graph_data_table");
+                        let mut show = ui.data(|m| m.get_temp(table_id).unwrap_or(false));
+                        ui.horizontal(|ui| {
+                            load = ui.add(Button::new("Load CSV\u{2026}").outline()).on_hover_text("A time column, one column per variable; blank cells are missing").clicked();
+                            if let Some(file) = p.data.as_ref().map(|d| d.0.clone()) {
+                                ui.label(file);
+                                if ui.add(Button::new("Remove").outline()).clicked() { p.data = None; }
+                                ui.add(Checkbox::new(&mut show, "Show table"));
+                            }
+                        });
+                        ui.data_mut(|m| m.insert_temp(table_id, show));
+                        if let Some((_, d)) = &p.data && show {
+                            let t = data_table(d);
+                            // each header in its plot colour, to match table to plot
+                            let tint: Vec<_> = t.columns.iter().map(|c| series.iter().enumerate()
+                                .find(|s| s.1.markers && s.1.name == format!("{c} (data)")).map(|(i, s)| workspaces::color_of(s, i, dark))).collect();
+                            table(ui, "graph_data", &t, &tint, egui::vec2(420.0, 220.0), font, |_| false);
+                        }
+                    }
                 }
             });
         });
+        ui.data_mut(|d| d.insert_temp(tab_id, tab));
     }
     ui.data_mut(|d| d.insert_temp(open_id, open));
     if load && let Some(path) = rfd::FileDialog::new().add_filter("Data table", &["csv", "tsv", "txt"]).pick_file() {
@@ -210,7 +218,7 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project:
 /// [`workspaces::plot_y`] with the project's Graph options (fixed y axis, grid); keeps the y range shown for "Use current view".
 pub(crate) fn plot_styled(ui: &mut egui::Ui, id: &str, x: &str, y: &str, series: &[Series], p: Option<&crate::project::Project>) -> egui_plot::PlotResponse<()> {
     let fixed = p.filter(|p| p.y_fixed && p.y_min < p.y_max).map(|p| [p.y_min, p.y_max]);
-    let grid = p.map_or(Some(1.0), |p| p.grid.then_some(p.grid_strength));
+    let grid = p.map_or(Some(workspaces::Grid::default()), |p| p.grid.then_some(workspaces::Grid { strength: p.grid_strength, x: p.grid_x, y: p.grid_y, minor_x: p.grid_minor_x, minor_y: p.grid_minor_y }));
     let r = workspaces::plot_y(ui, id, x, y, series, fixed, grid);
     let b = r.transform.bounds();
     ui.data_mut(|d| d.insert_temp(egui::Id::unique(format!("{id}_view")), [b.min()[1], b.max()[1]]));
