@@ -288,8 +288,8 @@ fn two_datasets_show_list_and_conditions() {
     h.run_steps(3);
     h.get_by_label("+ add").click();
     h.run_steps(3);
-    assert_eq!(problem(&h)["experiments"][1]["conditions"]["init([S1])"], 0.0, "{}", problem(&h));
-    assert!(h.query_by_label("S1 0").is_some(), "the dataset row shows its difference");
+    assert_eq!(problem(&h)["experiments"][1]["conditions"]["init([S1])"], 1.0, "{}", problem(&h));
+    assert!(h.query_by_label("S1 1").is_some(), "the dataset row shows its difference");
 }
 
 /// FMX level 3: an unknown condition value becomes a fitted parameter; unticking restores the value.
@@ -320,7 +320,17 @@ fn unknown_condition_adds_param() {
     h.run_steps(3);
     let p = problem(&h);
     assert!(p["parameters"].as_array().unwrap().iter().all(|x| x["id"] != pid.as_str()), "{p}");
-    assert_eq!(p["experiments"][1]["conditions"]["init([S1])"], 0.0, "{p}");
+    assert_eq!(p["experiments"][1]["conditions"]["init([S1])"], 1.0, "{p}");
+    // ticked again, it fits: the second dataset's S1 starts at 10, as in the data
+    h.get_by_label("unknown, estimate it").click();
+    h.run_steps(3);
+    steps_until(&mut h, "validation", |h| h.query_by_label("Problem is valid.").is_some());
+    // the third parameter row pushes Run below the panel's fold
+    h.query_all_by_label("Run").find(|n| n.rect().min.y > 200.0).unwrap().scroll_to_me();
+    h.run_steps(3);
+    run_fit(&mut h);
+    assert!(h.query_all_by_label("Converged").next().is_some() && h.query_all_by_label(&pid).count() == 2, "the fit lists {pid}");
+    assert!(h.query_all_by_label("10").next().is_some(), "recovers {pid} = 10");
 }
 
 /// Error share: after a fit on two datasets, each row shows its percent of the total error.

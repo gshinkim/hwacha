@@ -55,6 +55,12 @@ Problem (sent by UI, also the JSON export format):
   parameter it sweeps and `time` holds the dose values (finite, any order). Each row is one engine condition (the
   experiment's `conditions` plus `{dose: value}`) measured at steady state (time `inf`). A row without a steady state at
   the start values fails the fit with `<exp>: no steady state at <dose> = <value>`. Weighting applies unchanged.
+- Condition parameters (FMX level 3, an unknown condition): a `conditions` value may be a string naming a parameter in
+  `parameters` (e.g. `{"init([S1])":"b_S1"}`). That parameter need not be in the model; it needs `fit: true` or a numeric
+  `value`, and bounds like any parameter. A fitted one is estimated per condition (engine `Par`) and listed in the result like
+  any other (estimate, se, ci95); a fixed one acts as its value. It is left out of `antimony`. A string naming no problem
+  parameter is `<exp>: condition <key> = '<v>' is not a number or a problem parameter`; a problem parameter not in the model
+  that no condition names stays `parameter '<id>' is not in the model`. `calib.script` refuses condition parameters.
 - `calib.parseData` {text, filename?, format?:"csv"|"tsv"|"json"} → {columns, rows, cells, errors, layout:"wide"|"long", timeColumn, notes[]}
   (`rows` hold numbers or null; a cell `v +/- e` or `v±e` reads as v; `cells` [[string]] are the raw body texts, row-major, aligned
   with `rows`; `errors` [{row, column, message:"not a number: '<text>'"}] list unreadable cells in columns that also hold numbers)

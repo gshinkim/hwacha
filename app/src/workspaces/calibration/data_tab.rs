@@ -93,7 +93,7 @@ fn conditions(e: &mut Experiment, sel: usize, keys: &[String], params: &mut Vec<
     if let Some(i) = remove { let (_, v) = e.cond.remove(i); drop_unknown(params, &v); }
     let can = !keys.is_empty();
     if ui.add(Button::new("+ add").outline().enabled(can).disabled_reason((!can).then_some("The model has nothing to set"))).clicked() {
-        e.cond.push((keys[0].clone(), "0".into()));
+        e.cond.push((keys[0].clone(), "1".into()));
     }
 }
 

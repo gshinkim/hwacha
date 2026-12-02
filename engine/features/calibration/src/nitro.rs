@@ -8,7 +8,7 @@
 //! `fit::fit`, whose progress callback fires only when a whole start ends (one long local fit could not be
 //! stopped). ponytail: drop `Run`'s Lsq / Nll / Scalar wrappers and the loops for `fit::fit` once its callback fires per
 //! evaluation (engine PR #5).
-use super::{base_id, expr::Expr, fmt_g, sample, Problem as Old, COND_MAX, DOSE_POINTS, FINE_POINTS};
+use super::{base_id, Cv, expr::Expr, fmt_g, sample, Problem as Old, COND_MAX, DOSE_POINTS, FINE_POINTS};
 use hwacha_engine::roadrunner_nitro::fit::{
     self, fisher, BootstrapOptions, End, Kind, ProfileOptions, Replicate,
     global::{minimize, Cost, Global, GlobalOptions},
@@ -43,9 +43,14 @@ pub struct Mapped {
 /// The engine condition of dose-response row `i` (or of plot point `i` with `what` = "curve").
 fn dose_cond(e: &str, what: &str, i: usize) -> String { format!("{e}__{what}{i}") }
 
+/// An experiment's conditions in the engine's terms: a number, or a fitted condition parameter.
+fn conds(cond: &[(String, Cv)]) -> Vec<(String, V)> {
+    cond.iter().map(|(k, v)| (base_id(k), match v { Cv::Num(x) => V::Num(*x), Cv::Par(p) => V::Par(p.clone()) })).collect()
+}
+
 /// An experiment's conditions with its dose set to `v`.
-fn with_dose(cond: &[(String, f64)], dose: &str, v: f64) -> Vec<(String, V)> {
-    cond.iter().map(|(k, v)| (base_id(k), V::Num(*v))).chain([(dose.to_string(), V::Num(v))]).collect()
+fn with_dose(cond: &[(String, Cv)], dose: &str, v: f64) -> Vec<(String, V)> {
+    conds(cond).into_iter().chain([(dose.to_string(), V::Num(v))]).collect()
 }
 
 /// Hwacha's observable expression in the engine's formula syntax (`**` -> `^`, Python's `log` is `ln`).
@@ -77,7 +82,7 @@ pub fn map(old: &Old, source: &str) -> Result<Mapped, String> {
     let (mut conditions, mut ss) = (vec![], vec![]);
     for e in &old.exps {
         match &e.dose {
-            None => conditions.push((e.id.clone(), e.cond.iter().map(|(k, v)| (base_id(k), V::Num(*v))).collect())),
+            None => conditions.push((e.id.clone(), conds(&e.cond))),
             Some(d) => for (i, v) in e.t.iter().enumerate() {
                 conditions.push((dose_cond(&e.id, "dose", i), with_dose(&e.cond, d, *v)));
                 ss.push((dose_cond(&e.id, "dose", i), format!("{}: no steady state at {d} = {}", e.id, fmt_g(*v, 6))));

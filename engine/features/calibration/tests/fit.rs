@@ -620,3 +620,31 @@ fn bootstrap_cancel_keeps_partial() {
     let n = r["params"][0]["values"].as_array().unwrap().len();
     assert!(r["status"] == "cancelled" && (5..50).contains(&n), "{} {n}", r["status"]);
 }
+
+/// An unknown condition (FMX level 3): exp b starts from init([S1]) = b_S1, a problem parameter not in the model, fitted.
+#[test]
+fn condition_parameter_is_estimated() {
+    let mut b = exp("b", &[("init([S1])", 6.0)], &["S1", "S2"], ANT, &TRUE);
+    b["conditions"]["init([S1])"] = json!("b_S1");
+    let mut ps = params(&[("k1", 0.35), ("k2", 0.3), ("b_S1", 3.0)]);
+    ps[2]["upper"] = json!(100);
+    let p = json!({"experiments": [exp("a", &[("init([S1])", 10.0)], &["S1", "S2"], ANT, &TRUE), b], "parameters": ps, "method": "trf"});
+    let mut rr = load(ANT).unwrap();
+    let (errors, _) = validate_problem(&p, &mut rr);
+    assert!(errors.is_empty(), "{errors:?}");
+    let r = fit(&p);
+    assert!(close(&r, &[("k1", 0.5), ("k2", 0.2), ("b_S1", 6.0)], 1e-3), "{:?} {}", est(&r), r["message"]);
+    assert!(r["parameters"][2]["se"].is_number(), "{}", r["parameters"][2]);
+    assert!(!r["antimony"].as_str().unwrap().contains("b_S1"), "a condition parameter is not a model value");
+    assert_eq!(r["trajectories"]["b"]["S1"][0].as_f64().map(|v| (v - 6.0).abs() < 1e-3), Some(true), "{}", r["trajectories"]["b"]["S1"][0]);
+    // a string that names no problem parameter
+    let mut bad = p.clone();
+    bad["experiments"][1]["conditions"]["init([S1])"] = json!("nope");
+    let (errors, _) = validate_problem(&bad, &mut rr);
+    assert!(errors.contains(&"b: condition init([S1]) = 'nope' is not a number or a problem parameter".to_string()), "{errors:?}");
+    // a problem parameter not in the model and not used by any condition
+    let mut unused = p.clone();
+    unused["experiments"][1]["conditions"]["init([S1])"] = json!(6.0);
+    let (errors, _) = validate_problem(&unused, &mut rr);
+    assert!(errors.contains(&"parameter 'b_S1' is not in the model".to_string()), "{errors:?}");
+}

@@ -104,6 +104,17 @@ fn float(v: &Value) -> Result<f64, String> {
 }
 
 /// list of numbers / null -> values with NaN for null
+/// A condition value: a number, or the id of a problem parameter (a condition parameter, which need not be in the model).
+enum Cv { Num(f64), Par(String) }
+fn cond_value(v: &Value) -> Result<Cv, String> {
+    match v { Value::String(s) if s.trim().parse::<f64>().is_err() => Ok(Cv::Par(s.trim().to_string())), _ => float(v).map(Cv::Num) }
+}
+/// The parameters some condition value names.
+fn cond_pars(problem: &Value) -> Vec<String> {
+    problem["experiments"].as_array().into_iter().flatten()
+        .flat_map(|e| obj(&e["conditions"]).into_iter().filter_map(|(_, v)| match cond_value(v) { Ok(Cv::Par(p)) => Some(p), _ => None })).collect()
+}
+
 fn arr(v: &Value) -> Result<Vec<f64>, String> {
     v.as_array().map_or(Ok(vec![]), |a| a.iter().map(|x| if x.is_null() { Ok(f64::NAN) } else { float(x) }).collect())
 }
@@ -217,11 +228,17 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
             errors.push(format!("{eid}: time must be finite, non-negative and strictly increasing"));
         }
         for (k, v) in obj(&e["conditions"]) {
+            // a condition parameter: trial-applied at its value, if it has one
+            let par = match cond_value(v) { Ok(Cv::Par(p)) => params.iter().find(|q| q["id"] == p.as_str()).map(Some), _ => Some(None) };
+            let Some(par) = par else { errors.push(format!("{eid}: condition {k} = {} is not a number or a problem parameter", py_repr(v))); continue };
             let r = (|| -> Result<(), String> {
                 rr.reset_all()?;
                 let d = rr.get_value(k)?;
                 if !defaults.iter().any(|(x, _)| x == k) { defaults.push((k.clone(), d)); }
-                rr.set_value(k, float(v)?)
+                match par {
+                    None => rr.set_value(k, float(v)?),
+                    Some(q) => match q.get("value").filter(|x| !x.is_null()) { Some(x) => rr.set_value(k, float(x)?), None => Ok(()) },
+                }
             })();
             if let Err(ex) = r { errors.push(format!("{eid}: condition {k} = {} cannot be applied ({ex})", py_repr(v))); }
         }
@@ -274,15 +291,21 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
         }
     }
     let globals = rr.global_parameter_ids();
+    let cpars = cond_pars(problem);
     let mut n_fit = 0;
     for p in &params {
         let pid_v = p.get("id").cloned().unwrap_or(Value::Null);
         let pid = py_str(&pid_v);
-        if !(pid_v.is_string() && (globals.contains(&pid) || (ids.contains_key(&pid) && pid != "time"))) {
+        let in_model = pid_v.is_string() && (globals.contains(&pid) || (ids.contains_key(&pid) && pid != "time"));
+        if !in_model && !cpars.contains(&pid) {
             errors.push(format!("parameter {} is not in the model", py_repr(&pid_v)));
             continue;
         }
+        if !in_model && !truthy(p.get("fit"), true) && p.get("value").is_none_or(|v| float(v).is_err()) {
+            errors.push(format!("{pid}: a condition parameter needs fit: true or a value"));
+        }
         let r = (|| -> Result<(), String> {
+            if !in_model { return p.get("value").filter(|v| !v.is_null()).map_or(Ok(()), |v| float(v).map(|_| ())); }
             rr.reset_all()?;
             let cur = rr.get_value(&pid)?;
             rr.set_value(&pid, match p.get("value") { Some(v) => float(v)?, None => cur })
@@ -318,7 +341,8 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
 /// `sigma`: per point (None: estimated); `rel`: the sigma is a relative weight (rescaled by the noise scale), not an imported sd
 struct Obs { id: String, expr: expr::Expr, cols: Vec<usize>, y: Vec<f64>, sigma: Option<Vec<f64>>, rel: Vec<bool>, mask: Vec<bool> }
 /// `dose`: a dose-response experiment sweeps this boundary species or parameter over `t`, measured at steady state
-struct Exp { id: String, cond: Vec<(String, f64)>, t: Vec<f64>, obs: Vec<Obs>, sel: Vec<String>, dose: Option<String> }
+/// `cond`: a fixed condition parameter is already its number; `Par` names a fitted one
+struct Exp { id: String, cond: Vec<(String, Cv)>, t: Vec<f64>, obs: Vec<Obs>, sel: Vec<String>, dose: Option<String> }
 
 /// residuals (sim - data at observed points) per observable, in experiment order (PENALTY where a simulation failed)
 struct Raw { r: Vec<Vec<f64>> }
@@ -336,6 +360,8 @@ pub struct Problem {
     theta0: Vec<f64>,
     exps: Vec<Exp>,
     cond_defaults: Vec<(String, f64)>,
+    /// fitted condition parameters: in `ids`, not in the model (never set on a RoadRunner)
+    cpars: Vec<String>,
     pool: Mutex<Vec<RoadRunner>>,
 }
 
@@ -349,6 +375,10 @@ impl Problem {
         for p in &params {
             if !truthy(p.get("fit"), true) { if let Some(v) = p.get("value").filter(|v| !v.is_null()) { fixed.push((py_str(&p["id"]), float(v)?)); } } else { fit.push(p.clone()); }
         }
+        // condition parameters not in the model: a fixed one becomes its number in each condition, a fitted one stays a name
+        let cpars: Vec<String> = cond_pars(problem).into_iter().filter(|p| !ids.contains_key(p)).collect();
+        let cfixed = fixed.clone(); // any fixed parameter a condition names (in the model or not)
+        fixed.retain(|f| !cpars.contains(&f.0));
         let pids: Vec<String> = fit.iter().map(|p| py_str(&p["id"])).collect();
         let log: Vec<bool> = fit.iter().map(|p| p["scale"].as_str() == Some("log10")).collect();
         let to_t = |x: f64, l: bool| if l { x.log10() } else { x };
@@ -356,8 +386,12 @@ impl Problem {
         let hi: Vec<f64> = fit.iter().zip(&log).map(|(p, &l)| Ok(to_t(float(&p["upper"])?, l))).collect::<Result<_, String>>()?;
         let mut theta0 = vec![];
         for (j, p) in fit.iter().enumerate() {
-            let x = match p.get("value").filter(|v| !v.is_null()) { Some(v) => float(v)?, None => rr.get_value(&pids[j])? };
-            theta0.push(to_t(x, log[j]).clamp(lo[j], hi[j]));
+            let t = match p.get("value").filter(|v| !v.is_null()) {
+                Some(v) => to_t(float(v)?, log[j]),
+                None if cpars.contains(&pids[j]) => (lo[j] + hi[j]) / 2.0, // no model value to start from
+                None => to_t(rr.get_value(&pids[j])?, log[j]),
+            };
+            theta0.push(t.clamp(lo[j], hi[j]));
         }
         rr.reset_all()?;
         let mut cond_defaults: Vec<(String, f64)> = vec![];
@@ -366,7 +400,10 @@ impl Problem {
         for e in problem["experiments"].as_array().cloned().unwrap_or_default() {
             let (w, mult) = (weighting(problem, &e), multiplier(&e));
             estimate |= w == "estimate";
-            let cond: Vec<(String, f64)> = obj(&e["conditions"]).into_iter().map(|(k, v)| Ok((k.clone(), float(v)?))).collect::<Result<_, String>>()?;
+            let cond: Vec<(String, Cv)> = obj(&e["conditions"]).into_iter().map(|(k, v)| Ok((k.clone(), match cond_value(v)? {
+                Cv::Par(p) => match cfixed.iter().find(|f| f.0 == p) { Some(f) => Cv::Num(f.1), None => Cv::Par(p) },
+                n => n,
+            }))).collect::<Result<_, String>>()?;
             for (k, _) in &cond { if !cond_defaults.iter().any(|(x, _)| x == k) { cond_defaults.push((k.clone(), rr.get_value(k)?)); } }
             let mut parsed = vec![];
             for (oid, o) in obj(&e["observables"]) {
@@ -390,7 +427,7 @@ impl Problem {
         }
         // the objective the weights amount to: an estimated sigma, only true SDs, or relative weights
         let objective = if estimate { "gauss_nll" } else if exps.iter().all(|e: &Exp| e.obs.iter().all(|o| !o.rel.contains(&true))) { "wlsq" } else { "sse" }.to_string();
-        Ok(Problem { source: source.into(), objective, fixed, ids: pids, log, lo, hi, theta0, exps, cond_defaults, pool: Mutex::new(vec![rr]) })
+        Ok(Problem { source: source.into(), objective, fixed, ids: pids, log, lo, hi, theta0, exps, cond_defaults, cpars, pool: Mutex::new(vec![rr]) })
     }
 
     pub fn to_x(&self, theta: &[f64]) -> Vec<f64> { theta.iter().zip(&self.log).map(|(t, &l)| if l { 10f64.powf(*t) } else { *t }).collect() }
@@ -409,8 +446,12 @@ impl Problem {
         let rows = self.with_rr(|rr| {
             for (k, v) in &self.cond_defaults { rr.set_value(k, *v)?; } // resetAll keeps earlier init(...) overrides
             rr.reset_all()?;
-            for (k, v) in e.cond.iter().chain(&self.fixed) { rr.set_value(k, *v)?; }
-            for (k, v) in self.ids.iter().zip(self.to_x(theta)) { rr.set_value(k, v)?; }
+            let x = self.to_x(theta);
+            for (k, v) in &e.cond {
+                rr.set_value(k, match v { Cv::Num(v) => *v, Cv::Par(p) => x[self.ids.iter().position(|i| i == p).ok_or(format!("{p} is not a fitted parameter"))?] })?;
+            }
+            for (k, v) in &self.fixed { rr.set_value(k, *v)?; }
+            for (k, v) in self.ids.iter().zip(x.iter()).filter(|(k, _)| !self.cpars.contains(k)) { rr.set_value(k, *v)?; }
             rr.set_selections(&e.sel)?;
             let pre = t[0] != 0.0; // always integrate from t = 0
             rr.times = Some(if pre { std::iter::once(0.0).chain(t.iter().copied()).collect() } else { t.to_vec() });
@@ -565,9 +606,11 @@ fn h_fit(ctx: &Ctx, payload: &Value) -> Result<Value, Error> {
     let mut rr = hwacha_engine::load(&src)?;
     let (errors, _) = validate_problem(problem, &mut rr);
     if !errors.is_empty() { return Err(Error::value(format!("invalid calibration problem: {}", errors.join("; ")))); }
+    let mids = model_ids(&rr);
     let mut res = run_fit(problem, &src, rr, Some(ctx))?;
     if res["status"] == "cancelled" { res["cancelled"] = json!(true); }
-    let est: Vec<(String, f64)> = res["parameters"].as_array().unwrap().iter().map(|p| (p["id"].as_str().unwrap().to_string(), p["estimate"].as_f64().unwrap())).collect();
+    let est: Vec<(String, f64)> = res["parameters"].as_array().unwrap().iter().map(|p| (p["id"].as_str().unwrap().to_string(), p["estimate"].as_f64().unwrap()))
+        .filter(|(id, _)| mids.contains_key(id)).collect(); // condition parameters are not model values
     res["antimony"] = json!(substitute_antimony(&src, &est));
     Ok(res)
 }
@@ -665,6 +708,7 @@ fn h_script(ctx: &Ctx, payload: &Value) -> Result<Value, Error> {
     if problem["experiments"].as_array().is_some_and(|a| a.iter().any(|e| e["kind"] == "dose")) {
         return Err(Error::value("the Python script cannot express dose-response data"));
     }
+    if !cond_pars(problem).is_empty() { return Err(Error::value("the Python script cannot express estimated conditions")); }
     // the script reads only `objective`: sse (sigma 1, sd ignored), wlsq (the sd) or gauss_nll (the sd, else estimated)
     let py = match problem["objective"].as_str() { Some("wlsq") => "imported", Some("gauss_nll") => "estimate", _ => "uniform" };
     let sd = |e: &Value| obj(&e["observables"]).iter().any(|(_, o)| o.get("sd").is_some_and(|s| !s.is_null()));
