@@ -26,7 +26,7 @@ pub enum ModelStatus { Empty, Loading, Loaded, Error(String) }
 pub(crate) enum Action {
     NewProject, Import, BioModels, ExportAnt, Export(&'static str), ExportCsv, ExportPng, ExportPdf, CopyPng, CloseProject, OpenProject(String),
     DeleteProject(String), Run, RunTask(Task), Stop, SetTask(Task), ToggleSliders, ToggleTheme, LoadExample(usize),
-    Restore(usize), About, Prefs, Url(&'static str), ShowTab(Tab),
+    Restore(usize), About, Prefs, Url(&'static str), ShowTab(Tab), OpenExamples, AddExample,
 }
 
 /// A number box that rejects bad input with a reason and keeps the old value (§7.1).
@@ -639,7 +639,8 @@ impl State {
             Action::ToggleTheme => { self.settings.light ^= true; let _ = self.store.save_settings(&self.settings); }
             Action::LoadExample(i) => {
                 let ex = &self.examples[i];
-                let (name, text, preset, x) = (ex.name.clone(), ex.text.to_string(), ex.preset, ex.x_axis);
+                let text = match ex.model() { Ok(t) => t, Err(e) => return self.error("Failed to load example", e) };
+                let (name, preset, x) = (ex.name.clone(), ex.preset, ex.x_axis);
                 let replaced = self.editor.text != text;
                 self.editor.replace(text);
                 if let Some(p) = &mut self.project {
@@ -669,6 +670,19 @@ impl State {
             Action::Prefs => self.prefs = true,
             Action::Url(u) => self.runner.egui.open_url(egui::OpenUrl::new_tab(u)),
             Action::ShowTab(t) => { layout.activate(&t); }
+            Action::OpenExamples => {
+                let dir = self.store.examples_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                let cmd = if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" };
+                if let Err(e) = std::process::Command::new(cmd).arg(&dir).spawn() { self.error("Could not open the examples folder", e.to_string()); }
+            }
+            Action::AddExample => {
+                let name = self.project.as_ref().map_or("Model".into(), |p| p.name.clone());
+                match self.store.add_example(&name, &self.editor.text) {
+                    Ok(p) => self.toast(&format!("Added {} to your examples.", p.file_name().unwrap_or_default().to_string_lossy()), Some("Find it under File > Examples > User.")),
+                    Err(e) => self.error("Could not add the example", e.to_string()),
+                }
+            }
         }
     }
 
@@ -742,11 +756,17 @@ impl State {
                 if ui.add(MenuItem::new("Import File…").shortcut("⌘O")).clicked() { out.push(Action::Import); }
                 if ui.add(MenuItem::new("Open from BioModels…")).clicked() { out.push(Action::BioModels); }
                 SubMenuItem::new("Examples").enabled(has).show(ui, |ui| {
+                    self.examples = self.store.examples(); // the user folder may have changed (#42)
+                    let user = self.examples.iter().position(|e| e.path.is_some());
                     egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                         for (i, e) in self.examples.iter().enumerate() {
+                            if user == Some(i) { ui.separator(); ui.label(RichText::new("User").color(pal.text_muted)); }
                             if ui.add(MenuItem::new(&e.name)).clicked() { out.push(Action::LoadExample(i)); }
                         }
                     });
+                    ui.separator();
+                    if ui.add(MenuItem::new("Add Current Model to User Examples")).clicked() { out.push(Action::AddExample); }
+                    if ui.add(MenuItem::new("Open User Examples Folder")).clicked() { out.push(Action::OpenExamples); }
                 });
                 ui.separator();
                 if ui.add(MenuItem::new("Download as Antimony…").shortcut("⌘S").enabled(has)).clicked() { out.push(Action::ExportAnt); }
@@ -860,8 +880,13 @@ impl State {
             if self.project.is_some() {
                 let mut pick = None;
                 ui.menu_button(RichText::new(format!("Example Models {}", glyphs::CHEVRON_DOWN)).color(pal.text_muted), |ui| {
+                    self.examples = self.store.examples();
+                    let user = self.examples.iter().position(|e| e.path.is_some());
                     egui::ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
-                        for (i, e) in self.examples.iter().enumerate() { if ui.button(&e.name).clicked() { pick = Some(i); ui.close(); } }
+                        for (i, e) in self.examples.iter().enumerate() {
+                            if user == Some(i) { ui.separator(); ui.label(RichText::new("User").color(pal.text_muted)); }
+                            if ui.button(&e.name).clicked() { pick = Some(i); ui.close(); }
+                        }
                     });
                 });
                 if let Some(i) = pick { self.push(Action::LoadExample(i)); }

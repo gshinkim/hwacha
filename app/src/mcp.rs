@@ -401,7 +401,7 @@ fn plot_svg(title: &str, xl: &str, yl: &str, x: &[f64], series: &[(String, Vec<f
 }
 
 fn example(e: &hwacha::project::Example) -> Value {
-    json!({"name": e.name, "preset": e.preset.map(|(start, end, points)| json!({"start": start, "end": end, "points": points})), "xAxis": e.x_axis})
+    json!({"name": e.name, "preset": e.preset.map(|(start, end, points)| json!({"start": start, "end": end, "points": points})), "xAxis": e.x_axis, "user": e.path.is_some()})
 }
 
 fn obj(props: Value, required: &[&str]) -> Value {
@@ -452,15 +452,15 @@ fn tools(reg: &Registry) -> Vec<Tool> {
             _ => Err(Error::value("Give antimony, sbml or path.")),
         }
     }));
-    add("list_examples", "The bundled example models (File > Examples), with their time-course presets.", obj(json!({}), &[]),
-        Box::new(|_, _, _| Ok(json!({"examples": hwacha::project::examples().iter().map(example).collect::<Vec<_>>()}))));
-    add("load_example", "Load a bundled example by name (see list_examples). Returns the model and the example's time-course preset \
+    add("list_examples", "The example models (File > Examples): bundled ones, then the user's (user: true), with their time-course presets.", obj(json!({}), &[]),
+        Box::new(|s, _, _| Ok(json!({"examples": s.store().examples().iter().map(example).collect::<Vec<_>>()}))));
+    add("load_example", "Load an example by name (see list_examples). Returns the model and the example's time-course preset \
         (pass it to simulate as start/end/points).", obj(json!({"name": {"type": "string"}}), &["name"]), Box::new(|s, a, _| {
         let name = a["name"].as_str().unwrap_or_default();
-        let ex = hwacha::project::examples().into_iter().find(|e| e.name.eq_ignore_ascii_case(name))
+        let ex = s.store().examples().into_iter().find(|e| e.name.eq_ignore_ascii_case(name))
             .ok_or_else(|| Error::new("LookupError", format!("No example named '{name}'; see list_examples.")))?;
         let mut v = example(&ex);
-        v["model"] = s.load_text(ex.text, false)?;
+        v["model"] = s.load_text(&ex.model().map_err(Error::value)?, false)?;
         Ok(v)
     }));
     add("biomodels_search", "Search BioModels (File > Open from BioModels). Digits alone are a model number. Needs the internet.",
