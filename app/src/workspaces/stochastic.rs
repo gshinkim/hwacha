@@ -2,7 +2,7 @@
 //! time course because its settings differ. The engine does the runs (`gillespie_with_progress`, all
 //! cores) and the per-time-point mean and standard deviation; this tab only asks and plots.
 use super::{AppCtx, Job, Series, Workspace, plot};
-use elegance::{Accent, Button, Callout, CalloutTone, ProgressBar, TextInput};
+use elegance::{Accent, Button, Callout, CalloutTone, Checkbox, ProgressBar, TextInput};
 use hwacha_engine::serde_json::json;
 use hwacha_engine::{Ctx, Error, Stochastic as Ssa, TimeCourse, TimeCourseRequest};
 
@@ -13,6 +13,9 @@ pub struct Stochastic {
     runs: String,
     /// blank = a new random seed each run
     seed: String,
+    /// species unticked under "Plot" (kept across runs); the ±sd band on or off
+    hidden: Vec<String>,
+    show_sd: bool,
     job: Option<Job<TimeCourse>>,
     done: (u64, u64),
     result: Option<TimeCourse>,
@@ -21,7 +24,7 @@ pub struct Stochastic {
 
 impl Default for Stochastic {
     fn default() -> Self {
-        Stochastic { start: "0".into(), end: "20".into(), points: "201".into(), runs: "1".into(), seed: String::new(),
+        Stochastic { start: "0".into(), end: "20".into(), points: "201".into(), runs: "1".into(), seed: String::new(), hidden: vec![], show_sd: true,
                      job: None, done: (0, 0), result: None, error: None }
     }
 }
@@ -62,15 +65,21 @@ impl Stochastic {
         }
     }
 
-    /// Mean lines solid; "X + sd" / "X - sd" dashed in X's colour (the band's edges).
-    fn series(tc: &TimeCourse) -> Vec<Series> {
-        let means: Vec<&String> = tc.column_names.iter().skip(1).filter(|c| !c.ends_with(" sd")).collect();
-        tc.column_names.iter().enumerate().skip(1).map(|(c, name)| {
-            let base = name.strip_suffix(" + sd").or_else(|| name.strip_suffix(" - sd"));
-            let slot = means.iter().position(|m| m.as_str() == base.unwrap_or(name)).unwrap_or(0);
-            Series::line(name.clone(), tc.rows.iter().map(|r| [r[0], r[c]]).collect()).styled(slot, base.is_some() as u8)
-        }).collect()
-    }
+    /// The mean columns: one per species.
+    fn means(tc: &TimeCourse) -> Vec<&String> { tc.column_names.iter().skip(1).filter(|c| !c.ends_with(" sd")).collect() }
+}
+
+/// Mean lines solid; "X + sd" / "X - sd" dashed in X's colour (the band's edges). Species in
+/// `hidden` are left out, and the sd edges too unless `show_sd`; colours stay put either way.
+pub fn series(tc: &TimeCourse, hidden: &[String], show_sd: bool) -> Vec<Series> {
+    let means = Stochastic::means(tc);
+    tc.column_names.iter().enumerate().skip(1).filter_map(|(c, name)| {
+        let base = name.strip_suffix(" + sd").or_else(|| name.strip_suffix(" - sd"));
+        let sp = base.unwrap_or(name);
+        if hidden.iter().any(|h| h == sp) || (base.is_some() && !show_sd) { return None; }
+        let slot = means.iter().position(|m| m.as_str() == sp).unwrap_or(0);
+        Some(Series::line(name.clone(), tc.rows.iter().map(|r| [r[0], r[c]]).collect()).styled(slot, base.is_some() as u8))
+    }).collect()
 }
 
 impl Workspace for Stochastic {
@@ -115,13 +124,26 @@ impl Workspace for Stochastic {
                                  if k > 1 { ": mean ± 1 sd" } else { "" }, if tc.cancelled == Some(true) { " (stopped early)" } else { "" }));
             }
         });
+        // what to plot: every species runs (the engine returns them all), ticks pick the lines
+        if let Some(tc) = &self.result {
+            ui.label("Plot");
+            ui.horizontal_wrapped(|ui| {
+                for m in Self::means(tc) {
+                    let mut on = !self.hidden.contains(m);
+                    if ui.add(Checkbox::new(&mut on, m.as_str())).changed() {
+                        if on { self.hidden.retain(|h| h != m); } else { self.hidden.push(m.clone()); }
+                    }
+                }
+            });
+            if tc.replicates.unwrap_or(1) > 1 { ui.add(Checkbox::new(&mut self.show_sd, "± 1 sd band")); }
+        }
     }
 
     fn output(&mut self, ui: &mut egui::Ui, _ctx: &mut AppCtx) {
         if let Some(e) = &self.error {
             Callout::new(CalloutTone::Danger).title("Stochastic run failed").body(e.clone()).tinted().show(ui, |_| {});
         }
-        let series = self.result.as_ref().map_or(vec![], Self::series);
+        let series = self.result.as_ref().map_or(vec![], |tc| series(tc, &self.hidden, self.show_sd));
         plot(ui, "stochastic_plot", "time", "concentration", &series);
     }
 }

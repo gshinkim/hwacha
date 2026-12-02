@@ -1,6 +1,6 @@
 //! Stochastic tab's engine path: ensemble mean tracks the ODE, sd > 0, progress reaches the total,
 //! and a fixed seed repeats the same single trajectory.
-use hwacha::workspaces::stochastic::{request, run};
+use hwacha::workspaces::stochastic::{request, run, series};
 use hwacha_engine::{Ctx, Session, TimeCourseRequest};
 use std::sync::{Arc, Mutex};
 
@@ -28,6 +28,10 @@ fn ensemble_mean_matches_ode_and_seed_repeats() {
         assert!((mean - det).abs() < 0.05 * det + 1.0, "t={}: mean {mean} vs ODE {det}", r[0]);
         assert!(sd > 0.0, "t={}: sd {sd}", r[0]);
     }
+    // plot toggles (#29): sd band off leaves the mean, an unticked species leaves nothing
+    assert_eq!(series(&tc, &[], true).len(), 3);
+    assert_eq!(series(&tc, &[], false).iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["S1"]);
+    assert!(series(&tc, &["S1".into()], true).is_empty());
 
     let a = run(&ctx, MODEL, request(0.0, 20.0, 21, 1, 42)).unwrap();
     let b = run(&ctx, MODEL, request(0.0, 20.0, 21, 1, 42)).unwrap();
