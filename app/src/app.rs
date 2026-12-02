@@ -6,7 +6,7 @@ use crate::sim::{self, Outcome};
 use crate::workspaces::{self, AppCtx, Proposal, Workspace};
 use egui::{Key, KeyboardShortcut, Modifiers, RichText};
 use elegance::{
-    Accent, BadgeTone, BrandLogo, Button, Dock, DockLayout, DockNode, DockTab, DockViewer, Indicator, IndicatorState, MenuBar,
+    Accent, BadgeTone, BrandLogo, Button, Dock, DockEvent, DockLayout, DockNode, DockTab, DockViewer, Indicator, IndicatorState, MenuBar,
     MenuItem, Modal, SubMenuItem, Theme, Toast, Toasts, glyphs,
 };
 use hwacha_engine::{ModelInfo, SteadyState};
@@ -253,7 +253,23 @@ impl HwachaApp {
             .show(ui, |ui| { let c = ui.ctx().clone(); st.with_ai(&c, |ai, ctx| ai.bar(ui, ctx)) }).inner);
         let dock = egui::CentralPanel::default().frame(egui::Frame::NONE.fill(pal.bg).inner_margin(egui::Margin::same(8))).show(ui, |ui| {
             if st.project.is_some() {
-                Dock::new("main").min_pane_size(if wide { 280.0 } else { 320.0 }).show(ui, &mut self.layout, st);
+                // tabs stay where the app puts them. elegance's dock has no switch to turn tab dragging off, so a
+                // press held on a tab is never allowed to become a drag (a click still selects the tab). A tab's id
+                // is Dock::show's base id with ("tab", hash of the tab); its rect is last frame's.
+                let base = ui.scope_id().with_salt(egui::IdSalt::new(("elegance::dock", "main")));
+                let held = ui.input(|i| if i.pointer.primary_down() { i.pointer.press_origin() } else { None });
+                if let Some(p) = held && self.layout.tabs().iter().any(|t| {
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    std::hash::Hash::hash(t, &mut h);
+                    ui.ctx().read_response(base.with(("tab", std::hash::Hasher::finish(&h)))).is_some_and(|r| r.rect.contains(p))
+                }) { ui.ctx().stop_dragging(); }
+                let before = self.layout.clone();
+                let out = Dock::new("main").min_pane_size(if wide { 280.0 } else { 320.0 }).show(ui, &mut self.layout, st);
+                // safety net, should the ids above ever stop matching elegance's: a moved tab goes back
+                if let Some(t) = out.events.iter().find_map(|e| if let DockEvent::TabMoved(t) = e { Some(t.clone()) } else { None }) {
+                    self.layout = before;
+                    self.layout.activate(&t);
+                }
             } else {
                 st.start_screen(ui);
             }
