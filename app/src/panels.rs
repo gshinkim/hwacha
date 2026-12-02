@@ -446,7 +446,7 @@ impl State {
         let open_id = egui::Id::unique("graph_options_open");
         let view_id = egui::Id::unique("results_plot_view");
         let mut open = ui.data(|d| d.get_temp(open_id).unwrap_or(false));
-        let anchor = ui.horizontal(|ui| {
+        let anchor = ui.horizontal_wrapped(|ui| {
             if ui.add(Button::icon_text(glyphs::FILE_IMAGE, "Export PNG").outline()).clicked() { self.push(Action::ExportPng); }
             if ui.add(Button::icon_text(glyphs::FILE_IMAGE, "Export PDF").outline()).on_hover_text("Vector PDF, for publication").clicked() { self.push(Action::ExportPdf); }
             if ui.add(Button::icon_text(glyphs::COPY, "Copy PNG").outline()).on_hover_text("Copy the plot to the clipboard as an image").clicked() { self.push(Action::CopyPng); }

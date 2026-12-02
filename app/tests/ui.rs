@@ -574,3 +574,4 @@ fn new_run_autoscales_after_zoom() {
     assert_ne!(view(&h), fitted, "Reset view moved the view back");
     assert!(view(&h)[1] > 90.0 && view(&h)[0] < 0.0, "Reset view fits the data: {:?}", view(&h));
 }
+
