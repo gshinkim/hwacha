@@ -82,6 +82,9 @@ pub struct Calibrate {
     trace: Vec<[f64; 2]>,
     last: Option<Value>,
     ran: Option<Value>,
+    /// The running fit's problem and model hash: they become `ran` and `fit_src[0]` only with its result, so the shown
+    /// result always reads with the problem it was fitted on (also in a project saved mid-fit).
+    pending: Option<(Value, u64)>,
     result: Option<Value>,
     plot_exp: String,
     /// The residual plot's observables (by expression) and whether each shows; missing = shown (Residuals…).
@@ -106,7 +109,7 @@ impl Default for Calibrate {
         Calibrate { tab: Tab::Data, seen: None, model: 0, fit_src: [0; 2], info: None, targets: vec![], cond_keys: vec![], exps: vec![], sel: 0, parsing: vec![],
             paste: String::new(), paste_open: false, cond_open: false, params: vec![], suggested: vec![], suggest: None, method: "lm".into(), polish: true, estimate: false,
             starts: "20".into(), sampler: "lhs".into(), seed: "0".into(), maxiter: String::new(), tol: String::new(), population: String::new(), note: None, validate: None, validated: (String::new(), None), fit: None,
-            trace: vec![], last: None, ran: None, result: None, plot_exp: String::new(),
+            trace: vec![], last: None, ran: None, pending: None, result: None, plot_exp: String::new(),
             resid_show: Default::default(), stat: None, stat_last: None, stats: None, lower_stats: false, boot_n: "200".into(), boot_kind: "nonparametric".into(), script: None, petab: None, error: None }
     }
 }
@@ -370,9 +373,10 @@ impl Calibrate {
                         for q in v["parameters"].as_array().into_iter().flatten() {
                             if let Some(p) = self.params.iter_mut().find(|p| p.id == s(&q["id"])) { p.value = num(f(&q["estimate"])); }
                         }
+                        if let Some((p, m)) = self.pending.take() { (self.ran, self.fit_src[0]) = (Some(p), m); }
                         self.fit_src[1] = hash(&s(&v["antimony"])); self.result = Some(v); self.tab = Tab::Results; self.error = None;
                     }
-                    Err(e) => self.error = Some(e),
+                    Err(e) => { self.pending = None; self.error = Some(e); }
                 }
             }
         }

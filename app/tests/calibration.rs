@@ -673,3 +673,43 @@ fn old_calibration_block_loads() {
     assert_eq!(e["observables"]["S1"]["values"], hwacha_engine::serde_json::json!([10.0, 8.0]), "{p}");
     assert_eq!((&p["parameters"][0]["fit"], &p["parameters"][0]["scale"], &p["method"]), (&true.into(), &"lin".into(), &"lm".into()), "{p}");
 }
+
+/// A project saved while a second fit runs keeps the first fit with the problem it ran on, not the new setup.
+#[test]
+fn save_mid_fit_keeps_consistent_pair() {
+    let mut h = fitted("midfit");
+    let rep = report(&h);
+    assert!(rep.contains("k1 (log10)"), "{rep}");
+    // a new setup (k1 linear) and a slow global fit
+    choose_scale(&mut h, "k1", "linear");
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Optimizer").click();
+    h.run_steps(2);
+    h.get_by_label("Particle Swarm").click();
+    h.run_steps(3);
+    commit(&mut h, "Max iterations", "100000");
+    commit(&mut h, "Population size", "200");
+    steps_until(&mut h, "validation", |h| h.query_by_label("Problem is valid.").is_some());
+    for _ in 0..200 {
+        if !h.get_by_label("Cancel fit").accesskit_node().is_disabled() { break; }
+        h.get_by_label("Run fit").click();
+        h.run_steps(2);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    h.run_steps(5);
+    // saved while the fit runs (Cancel in the same frame only ends the engine thread)
+    let id = h.state_mut().project_mut().unwrap().id.clone();
+    h.get_by_label("Cancel fit").click();
+    h.state_mut().close_project();
+    h.run_steps(3);
+    h.state_mut().settings_mut().last_project = Some(id);
+    h.state_mut().save_settings();
+    drop(h);
+
+    let mut h = start(false, data_dir(false, "midfit"));
+    assert_eq!(param(&h, "k1")["scale"], "lin", "the new setup is kept");
+    h.query_all_by_label("Calibrate").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
+    h.run_steps(4);
+    h.get_by_label("Results").click();
+    h.run_steps(4);
+    assert_eq!(report(&h), rep, "the shown fit reads with the problem it was fitted on");
+}

@@ -185,7 +185,7 @@ fn run(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
         if named(ui.add(Button::new("Run").accent(Accent::Green).enabled(can).disabled_reason(why)), Role::Button, "Run fit").clicked() {
             let p = c.problem();
             c.fit = Some(ctx.spawn("calib.fit", json!({"problem": p})));
-            (c.trace, c.last, c.error, c.note, c.ran, c.fit_src) = (vec![], None, None, None, Some(p), [c.model, c.model]);
+            (c.trace, c.last, c.error, c.note, c.pending) = (vec![], None, None, None, Some((p, c.model)));
             // a profile or bootstrap belongs to the fit it started from
             (c.stats, c.lower_stats) = (None, false);
         }
