@@ -86,6 +86,8 @@ pub struct State {
     /// Text View's Python view: (model + settings it was made from, the export.python job).
     pub(crate) python: Option<(String, Job<Vec<u8>>)>,
     pub(crate) text_python: bool,
+    /// Text View: selected rows and the shift-click anchor.
+    pub(crate) text_sel: std::collections::BTreeSet<usize>, pub(crate) text_anchor: usize,
     focus_tab: Option<Tab>,
 }
 
@@ -139,7 +141,7 @@ impl HwachaApp {
             #[cfg(feature = "assistant")]
             assistant: Default::default(),
             plot_rect: egui::Rect::NOTHING,
-            about: false, prefs: false, biomodels: Default::default(), saved: vec![], last_save_check: 0.0, pending: vec![], exports: vec![], python: None, text_python: false, focus_tab: None,
+            about: false, prefs: false, biomodels: Default::default(), saved: vec![], last_save_check: 0.0, pending: vec![], exports: vec![], python: None, text_python: false, text_sel: Default::default(), text_anchor: 0, focus_tab: None,
         };
         #[cfg(feature = "assistant")]
         { st.assistant.chats_dir = Some(st.store.chats_dir()); }

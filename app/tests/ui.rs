@@ -398,6 +398,15 @@ fn text_view_size_spin() {
     h.get_by_label("+").click();
     h.run_steps(4);
     assert_eq!(h.state_mut().settings_mut().text_font, 15.0);
+    // a clicked row is what Copy puts on the clipboard, as TSV with the header
+    h.query_all_by_label("0").next().unwrap().click();
+    h.run_steps(2);
+    h.get_by_label("Copy").click();
+    let copied = (0..4).find_map(|_| {
+        h.step();
+        h.output().platform_output.commands.iter().find_map(|c| match c { egui::OutputCommand::CopyText(t) => Some(t.clone()), _ => None })
+    }).expect("Copy put text on the clipboard");
+    assert!(copied.starts_with("time\t") && copied.lines().count() == 2, "{copied:?}");
 }
 
 /// #35: a bad number in End Time is refused with a message that stays until the value is fixed.

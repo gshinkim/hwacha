@@ -431,15 +431,25 @@ impl State {
         self.text_python = i == 1;
         if self.text_python { return self.python_view(ui); }
         let Some(t) = self.outcome.as_ref().and_then(Outcome::table).cloned() else { return Self::empty(ui, "No results yet. Press Simulate (⌘↵).") };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Download CSV").outline()).clicked() { self.push(Action::ExportCsv); }
             ui.label(RichText::new(format!("{} rows × {} columns", t.rows.len(), t.columns.len())).small().color(Theme::current(ui.ctx()).palette.text_muted));
             ui.label("Text size");
             let before = self.settings.text_font;
             crate::app::font_spin(ui, &mut self.settings.text_font);
             if self.settings.text_font != before { let _ = self.store.save_settings(&self.settings); }
+            self.text_sel.retain(|&i| i < t.rows.len()); // a new run may have fewer rows
+            if ui.add(Button::new("Select all").outline()).clicked() { self.text_sel = (0..t.rows.len()).collect(); }
+            let copy_key = ui.memory(|m| m.focused().is_none()) && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy)));
+            if ui.add(Button::icon_text(glyphs::COPY, "Copy").outline()).on_hover_text("Copy the selected rows, or all, as tab-separated text (⌘C)").clicked() || copy_key {
+                let sel = &self.text_sel;
+                ui.ctx().copy_text(sim::tsv(&t.columns, t.rows.iter().enumerate().filter(|(i, _)| sel.is_empty() || sel.contains(i)).map(|(_, r)| r)));
+                self.toast(if sel.is_empty() { "All rows copied" } else { "Selected rows copied" }, None);
+            }
         });
         let pal = Theme::current(ui.ctx()).palette;
+        let fill = ui.visuals().selection.bg_fill;
+        let mut clicked = None;
         // cells scale with the text size (13 pt: 104 px wide)
         let s = self.settings.text_font;
         let w = 8.0 * s;
@@ -448,14 +458,23 @@ impl State {
             ui.vertical(|ui| {
                 ui.horizontal(|ui| for c in &t.columns { ui.add_sized([w, h + 4.0], egui::Label::new(RichText::new(c).strong().monospace().size(s)).truncate()); });
                 egui::ScrollArea::vertical().id_salt("text_v").auto_shrink([false, false]).show_rows(ui, h, t.rows.len(), |ui, range| {
-                    for r in &t.rows[range] {
-                        ui.horizontal(|ui| for v in r {
-                            ui.add_sized([w, h], egui::Label::new(RichText::new(num(*v)).monospace().size(s).color(pal.text)));
-                        });
+                    for i in range {
+                        // a row is one click target: click selects, shift-click a range, ⌘-click toggles
+                        let on = self.text_sel.contains(&i);
+                        let row = egui::Frame::new().fill(if on { fill } else { egui::Color32::TRANSPARENT }).show(ui, |ui| ui.horizontal(|ui| for v in &t.rows[i] {
+                            ui.add_sized([w, h], egui::Label::new(RichText::new(num(*v)).monospace().size(s).color(pal.text)).selectable(false));
+                        })).response.interact(egui::Sense::click());
+                        if row.clicked() { clicked = Some(i); }
                     }
                 });
             });
         });
+        if let Some(i) = clicked {
+            let m = ui.input(|x| x.modifiers);
+            if m.shift { self.text_sel = (self.text_anchor.min(i)..=self.text_anchor.max(i)).collect(); }
+            else if m.command { if !self.text_sel.remove(&i) { self.text_sel.insert(i); } self.text_anchor = i; }
+            else { self.text_sel = [i].into(); self.text_anchor = i; }
+        }
     }
 
     /// The script Export > Python script writes, for the current model and time-course settings (#25).
