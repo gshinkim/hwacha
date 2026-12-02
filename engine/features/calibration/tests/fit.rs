@@ -446,3 +446,43 @@ fn mixed_imported_and_relative_scale() {
     let got = r["noiseScale"].as_f64().unwrap();
     assert!((got - want).abs() < 1e-9 * want, "{got} {want}");
 }
+
+const DOSE: &str = "$X -> S; Vm*X/(Km+X); S -> ; kd*S; Vm=2; Km=1; kd=1; X=1; S=0";
+
+fn dose_problem(doses: &[f64], vm: f64) -> Value {
+    // steady state S = Vm X / ((Km + X) kd), Km = kd = 1
+    let y: Vec<f64> = doses.iter().map(|x| vm * x / (1.0 + x)).collect();
+    json!({"experiments": [{"id": "d", "kind": "dose", "dose": "X", "time": doses, "observables": {"S": {"values": y}}}],
+           "parameters": [{"id": "Vm", "value": 1.0, "lower": 0.01, "upper": 100, "scale": "log10", "fit": true}], "method": "trf"})
+}
+
+#[test]
+fn dose_response_recovers_vmax() {
+    let doses = [0.1, 0.5, 1.0, 2.0, 5.0, 10.0];
+    let r = fit_ctx(&dose_problem(&doses, 3.0), &Ctx::for_source(DOSE).unwrap());
+    assert!((est(&r)[0].1 - 3.0).abs() < 1e-4, "{r}");
+    let tr = &r["trajectories"]["d"];
+    let (d, s) = (tr["dose"].as_array().unwrap(), tr["S"].as_array().unwrap());
+    assert!(d.len() == 200 && s.len() == 200 && d[0] == 0.1 && d[199] == 10.0, "{tr}");
+    assert!((s[199].as_f64().unwrap() - 3.0 * 10.0 / 11.0).abs() < 1e-4, "{tr}");
+}
+
+#[test]
+fn dose_no_steady_state_names_dose() {
+    // the sink saturates at Vm = 2: no steady state once the inflow X exceeds it
+    let src = "$X -> S; X; S -> ; Vm*S/(1+S); Vm=2; X=1; S=0";
+    let mut p = dose_problem(&[0.5, 1.0, 5.0], 1.0);
+    p["parameters"][0]["value"] = json!(2.0);
+    let f = handlers().into_iter().find(|h| h.0 == "calib.fit").unwrap().1;
+    let e = f(&Ctx::for_source(src).unwrap(), &json!({"problem": p})).unwrap_err();
+    assert!(e.message.contains("d: no steady state at X = 5"), "{}", e.message);
+}
+
+#[test]
+fn script_refuses_dose() {
+    let f = handlers().into_iter().find(|h| h.0 == "calib.script").unwrap().1;
+    let mut p = dose_problem(&[1.0, 2.0], 3.0);
+    p["objective"] = json!("sse");
+    let e = f(&Ctx::for_source(DOSE).unwrap(), &json!({"problem": p})).unwrap_err();
+    assert!(e.message.contains("the Python script cannot express dose-response data"), "{}", e.message);
+}

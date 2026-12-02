@@ -38,7 +38,7 @@ Time-course fields, all optional: `startTime` (0), `endTime` (20), `numberOfPoin
 Problem (sent by UI, also the JSON export format):
 ```json
 {"experiments":[{"id":"exp1","conditions":{"init([S1])":5},"time":[0,1,2],
-   "weighting":"uniform"|"mean"|"meansq"|"sd"|"estimate","multiplier":1,
+   "weighting":"uniform"|"mean"|"meansq"|"sd"|"estimate","multiplier":1,"kind":"time"|"dose","dose":"X",
    "observables":{"S1":{"expr":"S1","values":[..],"sd":[..]|null}}}],
  "parameters":[{"id":"k1","value":0.3,"lower":1e-3,"upper":10,"scale":"log10"|"lin","fit":true,"boundSource":"heuristic"|"user"}],
  "objective":"sse"|"wlsq"|"gauss_nll","method":"trf"|"lm"|"lbfgsb"|"nelder"|"de"|"multistart"|"hybrid"|"ultra"|"pso"|"shade",
@@ -50,6 +50,10 @@ Problem (sent by UI, also the JSON export format):
   the old top-level `objective` maps: `sse` → uniform (imported sd ignored, as before), `wlsq` → the imported sd (required), `gauss_nll` → estimate.
   Relative sigmas (not imported, not estimated) are multiplied by the noise scale sqrt(weighted SSR / (N − k)) before the
   intervals, where the SSR and N count the relative measurements only and k is the number of fitted model parameters. The scale is 1 when N ≤ k.
+- Kind (per experiment, default `time`): `dose` makes a dose-response experiment. `dose` names the boundary species or
+  parameter it sweeps and `time` holds the dose values (finite, any order). Each row is one engine condition (the
+  experiment's `conditions` plus `{dose: value}`) measured at steady state (time `inf`). A row without a steady state at
+  the start values fails the fit with `<exp>: no steady state at <dose> = <value>`. Weighting applies unchanged.
 - `calib.parseData` {text, filename?, format?:"csv"|"tsv"|"json"} → {columns, rows, cells, errors, layout:"wide"|"long", timeColumn, notes[]}
   (`rows` hold numbers or null; a cell `v +/- e` or `v±e` reads as v; `cells` [[string]] are the raw body texts, row-major, aligned
   with `rows`; `errors` [{row, column, message:"not a number: '<text>'"}] list unreadable cells in columns that also hold numbers)
@@ -59,14 +63,15 @@ Problem (sent by UI, also the JSON export format):
 - `calib.fit` {problem} → progress {iter, best, evals, start?} → result:
   `{status:"converged"|"maxiter"|"failed"|"cancelled", message, parameters:[{id,estimate,ci95:[lo,hi]|null,atBound}],
     cost, rmse, aic, aicc?, bic, nEvals, nFailures, runtimeSec, conditionNumber, starts:[{cost,status}],
-    trajectories:{expId:{time:[...], obsId:[...]}}, residuals:{expId:{obsId:[...]}}, antimony:"<model with estimates>",
+    trajectories:{expId:{time:[...], obsId:[...]}} (dose experiments: {dose:[200 doses over the data's range], obsId:[steady states]}), residuals:{expId:{obsId:[...]}}, antimony:"<model with estimates>",
     sigma?:{expId:{obsId:σ}} (estimated sigmas), noise?:"how sigma was obtained", derivatives?:"sensitivities",
     noiseScale?:number (the scale above), share?:{expId:percent} (each experiment's weighted SSR / total × 100), objective:"sse"|"wlsq"|"gauss_nll" (what the weights
     amount to: relative weights, only imported sds, or an estimated sigma); cost is the weighted SSR, or the nllh for gauss_nll}`
   (the optional fields come from engine methods; `aicc` comes from every method and is null when n ≤ k+1)
 - `calib.importPetab` {path} → {problem, antimony, notes[]} (PEtab YAML via the engine's PEtab reader; refused with reasons where Hwacha's problem cannot hold it)
 - `calib.script` {problem} → {python:"..."} (standalone `tellurium_nitro` + scipy reproduction for the user to run; not for pso/shade;
-  refused with `the Python script cannot express relative weighting` unless every experiment's weighting is what `objective` means to the script and its multiplier is 1)
+  refused with `the Python script cannot express relative weighting` unless every experiment's weighting is what `objective` means to the script and its multiplier is 1;
+  refused with `the Python script cannot express dose-response data` when any experiment has `kind:"dose"`)
 
 ### Validation (`val.*`, crate `engine/features/validation`)
 Each check is a module with a `TOOL {id, name, question, inputs:["model"|"data"], status:"prototype"|"proposed"|"port", help:["one line per check"]}`

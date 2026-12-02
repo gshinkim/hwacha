@@ -8,7 +8,7 @@
 //! `fit::fit`, whose progress callback fires only when a whole start ends (one long local fit could not be
 //! stopped). ponytail: drop `Run`'s Lsq / Nll / Scalar wrappers and the loops for `fit::fit` once its callback fires per
 //! evaluation (engine PR #5).
-use super::{base_id, expr::Expr, fmt_g, sample, Problem as Old, COND_MAX, FINE_POINTS};
+use super::{base_id, expr::Expr, fmt_g, sample, Problem as Old, COND_MAX, DOSE_POINTS, FINE_POINTS};
 use hwacha_engine::roadrunner_nitro::fit::{
     self, fisher,
     global::{minimize, Cost, Global, GlobalOptions},
@@ -36,6 +36,16 @@ pub struct Mapped {
     rel: Vec<bool>,
     /// start: the fitted model parameters on their scales, then each estimated sigma (log10)
     x0: Vec<f64>,
+    /// dose-response rows: (engine condition, "<exp>: no steady state at <dose> = <value>")
+    ss: Vec<(String, String)>,
+}
+
+/// The engine condition of dose-response row `i` (or of plot point `i` with `what` = "curve").
+fn dose_cond(e: &str, what: &str, i: usize) -> String { format!("{e}__{what}{i}") }
+
+/// An experiment's conditions with its dose set to `v`.
+fn with_dose(cond: &[(String, f64)], dose: &str, v: f64) -> Vec<(String, V)> {
+    cond.iter().map(|(k, v)| (base_id(k), V::Num(*v))).chain([(dose.to_string(), V::Num(v))]).collect()
 }
 
 /// Hwacha's observable expression in the engine's formula syntax (`**` -> `^`, Python's `log` is `ln`).
@@ -63,7 +73,17 @@ pub fn map(old: &Old, source: &str) -> Result<Mapped, String> {
         id: id.clone(), scale: if old.log[j] { Scale::Log10 } else { Scale::Lin }, lb: lb[j], ub: ub[j], nominal: x[j], estimate: true, prior: None,
     }).collect();
     params.extend(old.fixed.iter().map(|(id, v)| ParamDef { id: id.clone(), scale: Scale::Lin, lb: f64::NAN, ub: f64::NAN, nominal: *v, estimate: false, prior: None }));
-    let conditions = old.exps.iter().map(|e| (e.id.clone(), e.cond.iter().map(|(k, v)| (base_id(k), V::Num(*v))).collect())).collect();
+    // a dose-response row is its own condition (the experiment's, dose set), measured at steady state (time inf)
+    let (mut conditions, mut ss) = (vec![], vec![]);
+    for e in &old.exps {
+        match &e.dose {
+            None => conditions.push((e.id.clone(), e.cond.iter().map(|(k, v)| (base_id(k), V::Num(*v))).collect())),
+            Some(d) => for (i, v) in e.t.iter().enumerate() {
+                conditions.push((dose_cond(&e.id, "dose", i), with_dose(&e.cond, d, *v)));
+                ss.push((dose_cond(&e.id, "dose", i), format!("{}: no steady state at {d} = {}", e.id, fmt_g(*v, 6))));
+            },
+        }
+    }
     // an estimated sigma starts at the residual RMS at the start values, within [1e-8, 10] x the data's largest |value|
     let raw = old.raw_many(&[old.theta0.clone()]).remove(0);
     let (mut observables, mut measurements, mut at, mut sigma, mut rel, mut x0) = (vec![], vec![], vec![], vec![], vec![], old.theta0.clone());
@@ -88,7 +108,8 @@ pub fn map(old: &Old, source: &str) -> Result<Mapped, String> {
             observables.push(ObservableDef { id: id.clone(), formula: formula(&o.expr, &names), noise_formula: format!("noiseParameter1_{id}"), noise: Noise::Normal, transform: Scale::Lin });
             for i in (0..o.y.len()).filter(|&i| o.mask[i]) {
                 let noise_parameters = vec![match &o.sigma { Some(s) => V::Num(s[i]), None => V::Par(sid.clone()) }];
-                measurements.push(Measurement { condition: e.id.clone(), observable: id.clone(), time: e.t[i], value: o.y[i], noise_parameters, ..Default::default() });
+                let (condition, time) = if e.dose.is_some() { (dose_cond(&e.id, "dose", i), f64::INFINITY) } else { (e.id.clone(), e.t[i]) };
+                measurements.push(Measurement { condition, observable: id.clone(), time, value: o.y[i], noise_parameters, ..Default::default() });
                 at.push((ei, oi, i));
                 rel.push(o.rel);
             }
@@ -96,7 +117,7 @@ pub fn map(old: &Old, source: &str) -> Result<Mapped, String> {
     }
     let def = ProblemDef { sbml, params, conditions, observables, measurements, start_times: vec![] };
     let p = fit::Problem::new(def.clone())?;
-    Ok(Mapped { def, p, at, sigma, rel, x0 })
+    Ok(Mapped { def, p, at, sigma, rel, x0, ss })
 }
 
 /// The noise scale sqrt(weighted SSR / (N - k)) over the relative measurements only, at `theta` (all free
@@ -183,6 +204,9 @@ fn local(run: &Run, m: &str, x0: &[f64], lb: &[f64], ub: &[f64], maxiter: Option
 /// Fit on the engine. `local_m`: trf, lm, nelder or lbfgsb (multistart, hybrid, ultra).
 pub fn run(old: &Old, mp: &Mapped, method: &str, local_m: &str, opts: &Value, ctx: Option<&Ctx>, t0: Instant) -> Result<Value, String> {
     let p = &mp.p;
+    if let Err(m) = p.evaluate(&mp.x0, false, false) {
+        if let Some((_, why)) = mp.ss.iter().find(|(c, _)| m.contains(&format!("'{c}'"))) { return Err(why.clone()); }
+    }
     let (lb, ub) = p.bounds();
     let seed = opts["seed"].as_f64().unwrap_or(0.0) as u64;
     let maxiter = opts["maxiter"].as_f64().filter(|m| *m != 0.0).map(|m| m as usize);
@@ -351,6 +375,17 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
     tdef.measurements.clear();
     let mut grid_of = vec![];
     for (ei, e) in old.exps.iter().enumerate() {
+        if let Some(d) = &e.dose {
+            // the dose curve: steady states at DOSE_POINTS doses over the data's range
+            let (lo, hi) = e.t.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(*v), b.max(*v)));
+            let g: Vec<f64> = (0..DOSE_POINTS).map(|i| lo + (hi - lo) * i as f64 / (DOSE_POINTS - 1) as f64).collect();
+            tdef.conditions.extend(g.iter().enumerate().map(|(i, v)| (dose_cond(&e.id, "curve", i), with_dose(&e.cond, d, *v))));
+            for oi in 0..e.obs.len() {
+                tdef.measurements.extend((0..g.len()).map(|i| Measurement { condition: dose_cond(&e.id, "curve", i), observable: format!("o{ei}_{oi}"), time: f64::INFINITY, ..Default::default() }));
+            }
+            grid_of.push(g);
+            continue;
+        }
         let tmax = *e.t.last().unwrap();
         let mut g: Vec<f64> = if tmax > 0.0 { (0..FINE_POINTS).map(|i| tmax * i as f64 / (FINE_POINTS - 1) as f64).chain(e.t.iter().copied()).collect() } else { e.t.clone() };
         g.sort_by(f64::total_cmp);
@@ -368,7 +403,7 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
         traj.insert(e.id.clone(), match &sim {
             Ok(s) => {
                 let mut m = Map::new();
-                m.insert("time".into(), json!(g));
+                m.insert(if e.dose.is_some() { "dose" } else { "time" }.into(), json!(g));
                 for o in &e.obs { m.insert(o.id.clone(), json!(s[q..q + g.len()])); q += g.len(); }
                 Value::Object(m)
             }

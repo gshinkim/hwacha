@@ -28,6 +28,8 @@ use std::time::Instant;
 pub const PENALTY: f64 = 1e5;
 pub const COND_MAX: f64 = 1e8;
 pub const FINE_POINTS: usize = 201;
+/// dose-response curve grid size
+pub const DOSE_POINTS: usize = 200;
 /// Every method runs on the engine's fitting core (src/nitro.rs).
 pub const METHODS: [&str; 10] = ["trf", "lm", "lbfgsb", "nelder", "de", "multistart", "hybrid", "ultra", "pso", "shade"];
 pub const OBJECTIVES: [&str; 3] = ["sse", "wlsq", "gauss_nll"];
@@ -197,7 +199,16 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
         }
         if e.get("multiplier").is_some_and(|v| !v.is_null() && !v.as_f64().is_some_and(|m| m > 0.0 && m.is_finite())) { errors.push(format!("{eid}: multiplier must be a positive number")); }
         let t = match arr(&e["time"]) { Ok(t) => t, Err(m) => { errors.push(format!("{eid}: time: {m}")); continue; } };
+        let dose = e.get("kind").filter(|k| !k.is_null() && **k != "time");
+        if let Some(k) = dose.filter(|k| **k != "dose") { errors.push(format!("{eid}: kind {} is not one of time, dose", py_repr(k))); }
+        else if dose.is_some() {
+            let d = base_id(e["dose"].as_str().unwrap_or(""));
+            if !rr.boundary_ids().contains(&d) && !rr.global_parameter_ids().contains(&d) {
+                errors.push(format!("{eid}: dose {} is not a boundary species or parameter of the model", py_repr(&e["dose"])));
+            }
+        }
         if t.is_empty() { errors.push(format!("{eid}: no time points")); }
+        else if dose.is_some() { if !t.iter().all(|v| v.is_finite()) { errors.push(format!("{eid}: dose values must be finite")); } }
         else if !t.iter().all(|v| v.is_finite()) || t.windows(2).any(|w| w[1] - w[0] <= 0.0) || t[0] < 0.0 {
             errors.push(format!("{eid}: time must be finite, non-negative and strictly increasing"));
         }
@@ -249,7 +260,8 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
     let pids: Vec<String> = params.iter().filter(|p| truthy(p.get("fit"), true) || p.get("value").is_some_and(|v| !v.is_null()))
         .map(|p| py_str(p.get("id").unwrap_or(&Value::Null))).collect();
     for e in &exps {
-        for (k, _) in obj(&e["conditions"]) {
+        let dose = e["dose"].as_str().filter(|_| e["kind"] == "dose").map(|d| (d.to_string(), Value::Null));
+        for (k, _) in obj(&e["conditions"]).into_iter().chain(dose.as_ref().map(|(k, v)| (k, v))) {
             let b = base_id(k);
             if pids.contains(&b) {
                 errors.push(format!("{}: condition {k} targets parameter {b}, which is fixed or fitted and would overwrite the condition", py_str(e.get("id").unwrap_or(&Value::Null))));
@@ -300,7 +312,8 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
 
 /// `sigma`: per point (None: estimated); `rel`: the sigma is a relative weight (rescaled by the noise scale), not an imported sd
 struct Obs { id: String, expr: expr::Expr, cols: Vec<usize>, y: Vec<f64>, sigma: Option<Vec<f64>>, rel: bool, mask: Vec<bool> }
-struct Exp { id: String, cond: Vec<(String, f64)>, t: Vec<f64>, obs: Vec<Obs>, sel: Vec<String> }
+/// `dose`: a dose-response experiment sweeps this boundary species or parameter over `t`, measured at steady state
+struct Exp { id: String, cond: Vec<(String, f64)>, t: Vec<f64>, obs: Vec<Obs>, sel: Vec<String>, dose: Option<String> }
 
 /// residuals (sim - data at observed points) per observable, in experiment order (PENALTY where a simulation failed)
 struct Raw { r: Vec<Vec<f64>> }
@@ -367,7 +380,8 @@ impl Problem {
                 cols: names.iter().map(|n| sel.iter().position(|s| *s == ids[n]).unwrap()).collect(),
                 mask: y.iter().map(|v| v.is_finite()).collect(), id, expr: tree, y, sigma, rel,
             }).collect();
-            exps.push(Exp { id: py_str(&e["id"]), cond, t: arr(&e["time"])?, obs, sel });
+            let dose = (e["kind"] == "dose").then(|| base_id(e["dose"].as_str().unwrap_or("")));
+            exps.push(Exp { id: py_str(&e["id"]), cond, t: arr(&e["time"])?, obs, sel, dose });
         }
         // the objective the weights amount to: an estimated sigma, only true SDs, or relative weights
         let objective = if estimate { "gauss_nll" } else if exps.iter().all(|e: &Exp| e.obs.iter().all(|o| !o.rel)) { "wlsq" } else { "sse" }.to_string();
@@ -409,6 +423,8 @@ impl Problem {
         thetas.par_iter().map(|th| {
             let mut raw = Raw { r: vec![] };
             for e in &self.exps {
+                // dose response: steady states come from the engine (nitro::map starts their sigmas from the data)
+                if e.dose.is_some() { raw.r.extend(e.obs.iter().map(|_| vec![])); continue; }
                 match self.simulate(th, e, None) {
                     Ok(sim) => for (o, s) in e.obs.iter().zip(sim) { raw.r.push((0..s.len()).filter(|&i| o.mask[i]).map(|i| s[i] - o.y[i]).collect()); },
                     Err(_) => for o in &e.obs { raw.r.push(vec![PENALTY; o.mask.iter().filter(|m| **m).count()]); },
@@ -615,6 +631,9 @@ fn h_script(ctx: &Ctx, payload: &Value) -> Result<Value, Error> {
     let problem = problem_of(payload)?;
     let m = problem["method"].as_str().unwrap_or("");
     if m == "pso" || m == "shade" { return Err(Error::value(format!("the Python reproduction (scipy) has no {m}; export the JSON instead"))); }
+    if problem["experiments"].as_array().is_some_and(|a| a.iter().any(|e| e["kind"] == "dose")) {
+        return Err(Error::value("the Python script cannot express dose-response data"));
+    }
     // the script reads only `objective`: sse (sigma 1, sd ignored), wlsq (the sd) or gauss_nll (the sd, else estimated)
     let py = match problem["objective"].as_str() { Some("wlsq") => "imported", Some("gauss_nll") => "estimate", _ => "uniform" };
     let sd = |e: &Value| obj(&e["observables"]).iter().any(|(_, o)| o.get("sd").is_some_and(|s| !s.is_null()));
