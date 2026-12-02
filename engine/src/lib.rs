@@ -21,6 +21,7 @@
 //! assert!((out["S1"].as_f64().unwrap() - 10.0 * (-2.0f64).exp()).abs() < 1e-4);
 //! assert_eq!(ctx.with_model(|rr| Ok(rr.reaction_ids())).unwrap(), vec!["J1"]);  // the shared model, briefly
 //! ```
+mod interaction;
 mod session;
 
 pub use roadrunner_nitro;
@@ -28,6 +29,7 @@ pub use roadrunner_nitro::rr::{Matrix, RoadRunner};
 // Jobs move models to worker threads (Arc<Mutex<Session>>, fresh_model); Sync is not needed.
 const _: fn() = || { fn send<T: Send>() {} send::<RoadRunner>(); };
 pub use serde_json;
+pub use interaction::*;
 pub use session::*;
 
 use serde_json::{json, Value};

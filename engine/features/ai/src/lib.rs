@@ -69,9 +69,9 @@ computed; kind pathway for the reaction network) at a new path `figures/<short-n
 /// or write only new files under it (`hwacha mcp --safe` refuses to overwrite). Left out (the server hides them with --safe):
 /// save_project (writes the app's project store; with id it replaces a saved model outside the proposal flow) and
 /// calib_import_petab (reads any path on disk, past the root).
-pub const HWACHA_TOOLS: [&str; 52] = [
+pub const HWACHA_TOOLS: [&str; 53] = [
     "load_model", "list_examples", "load_example", "biomodels_search", "load_biomodel", "list_projects", "open_project",
-    "get_model", "inspect_model", "simulate", "export_file", "export_png", "steady_state", "mca", "parameter_scan",
+    "get_model", "inspect_model", "simulate", "export_file", "export_png", "steady_state", "interaction_graph", "mca", "parameter_scan",
     "import_dataset", "validate_calibration_problem", "run_local_fit", "run_multistart_fit", "run_global_fit", "run_hybrid_fit",
     "get_fit_results", "propose_parameter_update", "bifurcation_run", "bifurcation_setup", "calib_bootstrap", "calib_fit", "calib_parse_data", "calib_profile",
     "calib_script", "calib_suggest_mapping", "calib_suggest_parameters", "calib_validate", "core_ping", "export_antimony",

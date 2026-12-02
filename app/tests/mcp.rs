@@ -261,6 +261,9 @@ fn mcp_safe_mode_and_png() {
     assert!(w["written"].as_str().unwrap().starts_with(root.canonicalize().unwrap().to_str().unwrap()) && is_png(&png(&w)), "{w}");
     assert!(is_png(&png(&m.ok(4, "export_png", json!({"kind": "pathway", "path": "figures/net.png"})))));
     assert!(is_png(&png(&m.ok(5, "export_png", json!({"path": "figures/scan.png", "x": [1, 2, 3], "series": {"J": [1, 4, 9]}})))));
+    assert!(is_png(&png(&m.ok(5, "export_png", json!({"kind": "interaction", "path": "figures/im.png", "point": "initial"})))));
+    let g = m.ok(5, "interaction_graph", json!({"point": {"time": 1.0}, "orbit": {"end": 5, "points": 20}}));
+    assert!(g["nodes"].as_array().is_some_and(|n| !n.is_empty()) && g["edges"][0]["signConstancy"].is_string() && g["loops"].is_array(), "{g}");
     // never over an existing file, never outside the root, only .png
     let (err, msg) = m.tool(6, "export_png", json!({"path": "figures/tc.png"}));
     assert!(err && msg.as_str().unwrap().contains("exists"), "{msg}");

@@ -52,6 +52,7 @@
 pub(crate) mod ai;
 mod bifurcation;
 mod calibration;
+mod interaction;
 mod pathway;
 pub mod stochastic;
 pub(crate) mod validation;
@@ -89,6 +90,7 @@ pub fn registered() -> Vec<Box<dyn Workspace>> {
         Box::new(validation::Validate::default()),
         Box::new(pathway::Pathway::default()),
         Box::new(stochastic::Stochastic::default()),
+        Box::new(interaction::Interaction::default()),
     ]
 }
 
