@@ -104,16 +104,27 @@ fn parameter_scan_light() {
     assert_eq!(h.state().run_error(), None);
     // default scan: first parameter, 5 values -> 5 curves per plotted species
     assert_eq!(h.state().plotted().len() % 5, 0);
-    // solid lines, one gradient per variable: first scan value at the gradient start, last at its end
-    let s = h.state().plotted();
-    let per = s.len() / 5;
+    // every variable on the chosen gradient (#44): first scan value at its start, last at its end; variables told apart by dash
     let rgb = |x: u32| Some(egui::Color32::from_rgb((x >> 16) as u8, (x >> 8) as u8, x as u8));
     let g = hwacha::workspaces::SCAN_GRADIENTS;
-    assert!(s.iter().all(|s| s.dash == 0));
-    for v in 0..per {
-        let tab = g[v % g.len()].1;
-        assert_eq!((s[v].rgb, s[4 * per + v].rgb), (rgb(tab[0]), rgb(tab[tab.len() - 1])), "{}", s[v].name);
+    for k in [0, g.len() - 1] {
+        h.state_mut().project_mut().unwrap().scan_colors = k;
+        let s = h.state().plotted();
+        let per = s.len() / 5;
+        let tab = g[k].1;
+        for v in 0..per {
+            assert_eq!((s[v].rgb, s[4 * per + v].rgb), (rgb(tab[0]), rgb(tab[tab.len() - 1])), "{}", s[v].name);
+            assert_eq!(s[v].dash as usize, v % 3);
+        }
     }
+    h.state_mut().project_mut().unwrap().scan_colors = 0;
+    // the Y Axis checkboxes pick what the scan plot shows (#44)
+    let first = h.state().plotted()[0].name.rsplit_once("] ").unwrap().1.to_string();
+    let all = h.state().plotted().len();
+    h.state_mut().project_mut().unwrap().selection = vec![first.clone()];
+    let s = h.state().plotted();
+    assert!(s.len() == 5 && s.len() < all && s.iter().all(|s| s.name.ends_with(&format!("] {first}"))), "{:?}", s.iter().map(|s| &s.name).collect::<Vec<_>>());
+    h.state_mut().project_mut().unwrap().selection = vec![];
     h.state_mut().show_tab(Tab::Plot);
     h.state_mut().hide_run_time();
     h.run_steps(6);
