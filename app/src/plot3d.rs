@@ -50,11 +50,11 @@ const MATRICES: [(&str, &str, [&str; 3]); 4] = [
 const H: f32 = 28.0; // control height (Fitts)
 
 #[derive(Clone)]
-struct St { on: bool, view: View, matrix: usize, viridis: bool, auto_z: bool, z: (f64, f64), key: u64, geo: Geo,
+struct St { on: bool, view: View, matrix: usize, cmap: Cmap, auto_z: bool, z: (f64, f64), key: u64, geo: Geo,
     /// time and place of the last primary click (to spot a double-click-drag), and whether the current drag pans
     click: (f64, Pos2), panning: bool }
 impl Default for St {
-    fn default() -> Self { St { on: false, view: View::default(), matrix: 0, viridis: false, auto_z: true, z: (-1.0, 1.0), key: 0, geo: Geo::default(), click: (f64::NEG_INFINITY, Pos2::ZERO), panning: false } }
+    fn default() -> Self { St { on: false, view: View::default(), matrix: 0, cmap: Cmap::Diverging, auto_z: true, z: (-1.0, 1.0), key: 0, geo: Geo::default(), click: (f64::NEG_INFINITY, Pos2::ZERO), panning: false } }
 }
 
 /// Cached projection. Lines are (series index, screen points) drawn far to near; bars likewise.
@@ -104,10 +104,10 @@ pub fn tab(ui: &mut egui::Ui, src: Source) -> Option<Shown> {
         Source::Steady(ss) => {
             ui.add(SegmentedControl::new(&mut st.matrix, MATRICES.map(|m| m.0)).size(SegmentedSize::Large).id_salt("p3m"));
             ui.horizontal(|ui| {
-                let mut s = st.viridis as usize;
                 ui.add_sized([92.0, H + 6.0], egui::Label::new("Color Scheme"));
-                ui.add(SegmentedControl::new(&mut s, ["Sign", "Viridis"]).size(SegmentedSize::Large).id_salt("p3s"));
-                st.viridis = s == 1;
+                egui::ComboBox::from_id_salt("p3s").selected_text(st.cmap.name()).show_ui(ui, |ui| {
+                    for c in Cmap::ALL { ui.selectable_value(&mut st.cmap, c, c.name()); }
+                });
                 ui.add_space(12.0);
                 ui.add(Checkbox::new(&mut st.auto_z, "Autoscale Z"));
                 if !st.auto_z {
@@ -206,18 +206,44 @@ fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
 }
 fn shade(c: Color32, k: f32) -> Color32 { Color32::from_rgb((c.r() as f32 * k) as u8, (c.g() as f32 * k) as u8, (c.b() as f32 * k) as u8) }
 
-/// Bar colour for value v. Sign: red below 0, green above, paler toward 0 (symmetric). Viridis: over [lo, hi].
-fn bar_color(v: f64, lo: f64, hi: f64, viridis: bool, pal: &elegance::Palette) -> Color32 {
-    if viridis {
-        const V: [u32; 5] = [0x440154, 0x3B528B, 0x21918C, 0x5EC962, 0xFDE725];
-        let t = (((v - lo) / (hi - lo)) as f32).clamp(0.0, 1.0) * 4.0;
-        let (i, f) = ((t.floor() as usize).min(3), t - t.floor().min(3.0));
-        let c = |x: u32| Color32::from_rgb((x >> 16) as u8, (x >> 8) as u8, x as u8);
-        return lerp(c(V[i]), c(V[i + 1]), f);
+/// Colour map of the 3D bars. Diverging and Coolwarm centre on 0; the others span [lo, hi].
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Cmap { Diverging, Viridis, Plasma, Cividis, Coolwarm, Grayscale }
+impl Cmap {
+    const ALL: [Cmap; 6] = [Cmap::Diverging, Cmap::Viridis, Cmap::Plasma, Cmap::Cividis, Cmap::Coolwarm, Cmap::Grayscale];
+    fn name(self) -> &'static str {
+        match self { Cmap::Diverging => "Sign", Cmap::Viridis => "Viridis", Cmap::Plasma => "Plasma", Cmap::Cividis => "Cividis (colour-blind safe)", Cmap::Coolwarm => "Coolwarm", Cmap::Grayscale => "Grayscale" }
     }
+    /// Evenly spaced control points (matplotlib's viridis, plasma, cividis at 0, ¼, ½, ¾, 1; Moreland's coolwarm).
+    fn table(self) -> &'static [u32] {
+        match self {
+            Cmap::Diverging => &[],
+            Cmap::Viridis => &[0x440154, 0x3B528B, 0x21918C, 0x5EC962, 0xFDE725],
+            Cmap::Plasma => &[0x0D0887, 0x7E03A8, 0xCC4778, 0xF89540, 0xF0F921],
+            Cmap::Cividis => &[0x00224E, 0x414D6B, 0x7C7B78, 0xBCAF6F, 0xFEE838],
+            Cmap::Coolwarm => &[0x3B4CC0, 0x8DB0FE, 0xDDDDDD, 0xF49A7B, 0xB40426],
+            Cmap::Grayscale => &[0x000000, 0xFFFFFF],
+        }
+    }
+}
+
+/// Linear interpolation through evenly spaced control points, t in [0, 1].
+fn sample(tab: &[u32], t: f32) -> Color32 {
+    let c = |x: u32| Color32::from_rgb((x >> 16) as u8, (x >> 8) as u8, x as u8);
+    let t = t.clamp(0.0, 1.0) * (tab.len() - 1) as f32;
+    let i = (t.floor() as usize).min(tab.len() - 2);
+    lerp(c(tab[i]), c(tab[i + 1]), t - i as f32)
+}
+
+/// Bar colour for value v. Sign: red below 0, green above, paler toward 0 (symmetric).
+/// Coolwarm: blue below 0, red above, neutral at 0, symmetric. The rest: over [lo, hi].
+fn bar_color(v: f64, lo: f64, hi: f64, cmap: Cmap, pal: &elegance::Palette) -> Color32 {
     let m = lo.abs().max(hi.abs()).max(1e-300);
-    let t = (v.abs() / m) as f32;
-    lerp(pal.text_faint, if v < 0.0 { pal.red } else { pal.green }, 0.25 + 0.75 * t)
+    match cmap {
+        Cmap::Diverging => lerp(pal.text_faint, if v < 0.0 { pal.red } else { pal.green }, 0.25 + 0.75 * (v.abs() / m) as f32),
+        Cmap::Coolwarm => sample(cmap.table(), (0.5 + 0.5 * v / m) as f32),
+        _ => sample(cmap.table(), ((v - lo) / (hi - lo)) as f32),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -268,7 +294,7 @@ fn draw(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, st: &mut St, src: &S
 
     // cache: rebuild when data, view, canvas or z range change
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (v.yaw.to_bits(), v.pitch.to_bits(), v.zoom.to_bits(), v.pan.x.to_bits(), v.pan.y.to_bits(), v.boxed, st.matrix, st.viridis, dark).hash(&mut h);
+    (v.yaw.to_bits(), v.pitch.to_bits(), v.zoom.to_bits(), v.pan.x.to_bits(), v.pan.y.to_bits(), v.boxed, st.matrix, st.cmap, dark).hash(&mut h);
     [area.min.x, area.min.y, area.max.x, area.max.y].map(f32::to_bits).hash(&mut h);
     [az.lo, az.hi].map(f64::to_bits).hash(&mut h);
     match (src, m) {
@@ -298,7 +324,7 @@ fn draw(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, st: &mut St, src: &S
                         if !val.is_finite() { continue; }
                         let (x, y, z1) = (ax.map(c as f64, e[0]), ay.map(r as f64, e[1]), az.map(val.clamp(az.lo, az.hi), e[2]));
                         let (zl, zh) = (z0.min(z1), z0.max(z1).max(z0.min(z1) + 0.004));
-                        let col = bar_color(val, az.lo, az.hi, st.viridis, &pal);
+                        let col = bar_color(val, az.lo, az.hi, st.cmap, &pal);
                         let k = |dx: f32, dy: f32, dz: f32| to_screen([x + dx * hw, y + dy * hd, if dz > 0.0 { zh } else { zl }]);
                         // (outward normal, corners, light): back faces culled by the normal's depth
                         let faces = [([0.0, 0.0, 1.0], [k(-1., -1., 1.), k(1., -1., 1.), k(1., 1., 1.), k(-1., 1., 1.)], 1.0),
@@ -391,7 +417,7 @@ fn draw(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, st: &mut St, src: &S
             let t = i as f64 / (n - 1) as f64;
             let val = az.hi - t * (az.hi - az.lo);
             let y = cb.min.y + cb.height() * i as f32 / n as f32;
-            painter.rect_filled(Rect::from_min_size(pos2(cb.min.x, y), vec2(cb.width(), cb.height() / n as f32 + 0.5)), 0.0, bar_color(val, az.lo, az.hi, st.viridis, &pal));
+            painter.rect_filled(Rect::from_min_size(pos2(cb.min.x, y), vec2(cb.width(), cb.height() / n as f32 + 0.5)), 0.0, bar_color(val, az.lo, az.hi, st.cmap, &pal));
         }
         painter.rect_stroke(cb, 0.0, Stroke::new(1.0, pal.border), egui::StrokeKind::Outside);
         let mut marks = vec![(az.hi, cb.min.y), (az.lo, cb.max.y)];
@@ -427,5 +453,24 @@ fn draw(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, st: &mut St, src: &S
         if r.max.y > rect.max.y { r = r.translate(vec2(0.0, -r.height() - 28.0)); }
         painter.rect(r, 4.0, pal.input_bg, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
         painter.galley(r.min + vec2(8.0, 5.0), g, pal.text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn colormaps_hit_their_tables() {
+        let pal = elegance::Theme::slate().palette;
+        let c = |x: u32| Color32::from_rgb((x >> 16) as u8, (x >> 8) as u8, x as u8);
+        for m in Cmap::ALL.into_iter().filter(|m| *m != Cmap::Diverging) {
+            let t = m.table();
+            let (lo, hi) = if m == Cmap::Coolwarm { (-2.0, 2.0) } else { (1.0, 3.0) };
+            assert_eq!(bar_color(lo, lo, hi, m, &pal), c(t[0]), "{m:?} low end");
+            assert_eq!(bar_color(hi, lo, hi, m, &pal), c(t[t.len() - 1]), "{m:?} high end");
+        }
+        // diverging maps centre on 0, also for a lopsided range
+        assert_eq!(bar_color(0.0, -1.0, 4.0, Cmap::Coolwarm, &pal), c(0xDDDDDD));
+        assert_eq!(bar_color(0.0, -1.0, 4.0, Cmap::Diverging, &pal), lerp(pal.text_faint, pal.green, 0.25));
     }
 }
