@@ -393,14 +393,29 @@ fn with_params(tag: &str) -> Harness<'static, HwachaApp> {
     h
 }
 
+/// Type into a field, then leave it (Enter): a bound takes effect when the field is left.
+fn commit(h: &mut Harness<'_, HwachaApp>, label: &str, text: &str) {
+    set_cell(h, label, text);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+}
+
+/// Pick a row's scale in its Select (the popup's option is the last node with that label).
+fn choose_scale(h: &mut Harness<'_, HwachaApp>, id: &str, scale: &str) {
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, &format!("{id} scale")).click();
+    h.run_steps(2);
+    h.query_all_by_label(scale).last().unwrap().click();
+    h.run_steps(3);
+}
+
 /// Bounds spanning 100x or more (lower > 0) give log10; less gives linear.
 #[test]
 fn auto_log10_when_span_100() {
     let mut h = with_params("autolog");
-    set_cell(&mut h, "k1 lower", "0.01");
-    set_cell(&mut h, "k1 upper", "10");
+    commit(&mut h, "k1 lower", "0.01");
+    commit(&mut h, "k1 upper", "10");
     assert_eq!(param(&h, "k1")["scale"], "log10");
-    set_cell(&mut h, "k1 lower", "1");
+    commit(&mut h, "k1 lower", "1");
     assert_eq!(param(&h, "k1")["scale"], "lin");
 }
 
@@ -408,7 +423,7 @@ fn auto_log10_when_span_100() {
 fn log10_reverts_with_message() {
     let mut h = with_params("logrevert");
     assert_eq!(param(&h, "k1")["scale"], "log10", "suggested 0.003..30 is log10");
-    set_cell(&mut h, "k1 lower", "0");
+    commit(&mut h, "k1 lower", "0");
     assert_eq!(param(&h, "k1")["scale"], "lin");
     assert!(h.query_by_label("lower bound must be above zero for log10, scale set to linear").is_some());
 }
@@ -450,4 +465,32 @@ fn reset_restores_prefit() {
     h.get_by_label("Reset parameters").click();
     h.run_steps(3);
     assert_eq!((param(&h, "k1")["value"].as_f64(), param(&h, "k2")["value"].as_f64()), (Some(0.3), Some(0.1)));
+}
+
+/// A log10 scale chosen by hand survives typing a lower bound through "0" on the way to 0.01.
+#[test]
+fn log10_survives_typing_through_zero() {
+    let mut h = with_params("through-zero");
+    choose_scale(&mut h, "k1", "linear");
+    choose_scale(&mut h, "k1", "log10");
+    assert_eq!(param(&h, "k1")["scale"], "log10");
+    set_cell(&mut h, "k1 lower", "0");
+    h.get_by_label("k1 lower").type_text(".01");
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!((param(&h, "k1")["lower"].as_f64(), &param(&h, "k1")["scale"]), (Some(0.01), &Value::from("log10")));
+    assert!(h.query_by_label("lower bound must be above zero for log10, scale set to linear").is_none());
+}
+
+/// Choosing log10 while the lower bound is 0 reverts to linear and says why.
+#[test]
+fn select_log10_with_zero_lower_reverts() {
+    let mut h = with_params("select-log");
+    choose_scale(&mut h, "k1", "linear");
+    commit(&mut h, "k1 lower", "0");
+    assert!(h.query_by_label("lower bound must be above zero for log10, scale set to linear").is_none(), "a linear row takes lower 0 quietly");
+    choose_scale(&mut h, "k1", "log10");
+    assert_eq!(param(&h, "k1")["scale"], "lin");
+    assert!(h.query_by_label("lower bound must be above zero for log10, scale set to linear").is_some());
 }

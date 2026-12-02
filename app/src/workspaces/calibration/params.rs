@@ -35,7 +35,7 @@ impl Param {
 pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
     egui::Panel::bottom("cal_run").resizable(false).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| run(c, ui, ctx));
     egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-        ui.add_space(6.0);
+        ui.add_space(2.0);
         header(c, ui, ctx);
         egui::ScrollArea::both().id_salt("cal_params").auto_shrink([false, false]).show(ui, |ui| table(c, ui));
     });
@@ -95,19 +95,22 @@ fn table(c: &mut Calibrate, ui: &mut egui::Ui) {
                 }
             });
             let before = (p.lower.clone(), p.upper.clone());
-            let mut left = field(ui, &mut p.value, &format!("{} start", p.id), ("cal_pv", i), "").lost_focus();
+            let left = field(ui, &mut p.value, &format!("{} start", p.id), ("cal_pv", i), "").lost_focus();
             // one grid cell each
-            left |= ui.add_enabled_ui(p.fit, |ui| field(ui, &mut p.lower, &format!("{} lower", p.id), ("cal_pl", i), "").lost_focus()).inner;
-            left |= ui.add_enabled_ui(p.fit, |ui| field(ui, &mut p.upper, &format!("{} upper", p.id), ("cal_pu", i), "").lost_focus()).inner;
+            let mut bound_left = ui.add_enabled_ui(p.fit, |ui| field(ui, &mut p.lower, &format!("{} lower", p.id), ("cal_pl", i), "").lost_focus()).inner;
+            bound_left |= ui.add_enabled_ui(p.fit, |ui| field(ui, &mut p.upper, &format!("{} upper", p.id), ("cal_pu", i), "").lost_focus()).inner;
             let mut sc = if p.log { "log10" } else { "linear" }.to_string();
-            if ui.add(Select::strings(("cal_ps", i), &mut sc, ["linear", "log10"]).enabled(p.fit).size(ButtonSize::Small).width(84.0)).changed() { (p.log, p.by_hand) = (sc == "log10", true); }
-            // log10 with lower <= 0 reverts (said once), before the bounds pick a scale
-            if p.log && parse_num(&p.lower).is_some_and(|lo| lo <= 0.0) { (p.log, note) = (false, Some(LOG_LOWER.to_string())); }
-            if before != (p.lower.clone(), p.upper.clone()) {
-                if p.source != "condition" { p.source = "user".into(); }
-                p.rescale();
+            if named(ui.add(Select::strings(("cal_ps", i), &mut sc, ["linear", "log10"]).enabled(p.fit).size(ButtonSize::Small).width(84.0)), Role::ComboBox, &format!("{} scale", p.id)).changed() {
+                (p.log, p.by_hand) = (sc == "log10", true);
+                if p.log && parse_num(&p.lower).is_some_and(|lo| lo <= 0.0) { (p.log, note) = (false, Some(LOG_LOWER.to_string())); }
             }
-            if left && p.clamp() { note = Some(format!("initial value of {} moved into its bounds", p.id)); }
+            if before != (p.lower.clone(), p.upper.clone()) && p.source != "condition" { p.source = "user".into(); }
+            // the bounds act when their field is left, not per keystroke (typing "0.01" passes through "0"):
+            // log10 with lower <= 0 reverts (said once), otherwise the bounds pick the scale
+            if bound_left {
+                if p.log && parse_num(&p.lower).is_some_and(|lo| lo <= 0.0) { (p.log, note) = (false, Some(LOG_LOWER.to_string())); } else { p.rescale(); }
+            }
+            if (left || bound_left) && p.clamp() { note = Some(format!("initial value of {} moved into its bounds", p.id)); }
             let est = fitted.as_array().into_iter().flatten().find(|q| q["id"] == p.id.as_str());
             ui.label(RichText::new(est.map_or(String::new(), |q| num(f(&q["estimate"])))).monospace());
             // three significant digits: enough for an error

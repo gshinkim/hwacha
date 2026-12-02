@@ -179,7 +179,7 @@ fn experiment(c: &mut Calibrate, ui: &mut egui::Ui) {
             .on_hover_text(format!("{}: {layout} layout, time column: {}", e.file, time.as_deref().unwrap_or("none")));
     });
     // the grid takes the pane's height, leaving the conditions line under it in view
-    grid(e, sel, &c.targets, ui, if many { 34.0 } else { 0.0 });
+    grid(e, sel, &c.targets, ui, if many { 38.0 } else { 0.0 });
     if many {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
