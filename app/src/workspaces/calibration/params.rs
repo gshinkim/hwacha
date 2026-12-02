@@ -176,6 +176,7 @@ fn run(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
         let fitn = c.params.iter().filter(|p| p.fit).count();
         let why = if running { None }
             else if c.exps.is_empty() { Some("Import data on the Data tab first".to_string()) }
+            else if c.stat.is_some() { Some("Wait for the profile or bootstrap, or cancel it".into()) }
             else if fitn == 0 { Some("Tick at least one parameter to fit".into()) }
             else if let Some(e) = c.cell_error() { Some(e) }
             else { match &c.validated.1 { None => Some("Checking the problem…".into()),
@@ -185,6 +186,8 @@ fn run(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
             let p = c.problem();
             c.fit = Some(ctx.spawn("calib.fit", json!({"problem": p})));
             (c.trace, c.last, c.error, c.note, c.ran, c.fit_src) = (vec![], None, None, None, Some(p), [c.model, c.model]);
+            // a profile or bootstrap belongs to the fit it started from
+            (c.stats, c.lower_stats) = (None, false);
         }
         let stop = named(ui.add(Button::new("Cancel").outline().enabled(running)), Role::Button, "Cancel fit")
             .on_hover_text("Stops the fit and keeps the best parameters found so far");

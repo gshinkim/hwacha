@@ -175,7 +175,7 @@ pub fn profile(old: &Old, mp: &Mapped, o: &Value, ctx: &Ctx) -> Result<Value, St
     let (mut params, mut better) = (vec![], None::<(f64, Vec<f64>)>);
     for (q, &k) in ks.iter().enumerate() {
         if ctx.cancelled() { break; }
-        ctx.progress(json!({"done": q, "total": ks.len(), "param": old.ids[k]}));
+        ctx.progress(json!({"done": q, "total": ks.len(), "param": old.ids[k], "threshold": 0.5 * z * z, "fOpt": f_opt}));
         let r = fit::profile(&p, &mp.x0, &ProfileOptions { level, params: vec![k], ..Default::default() }, Some(&cancel))?;
         if let Some(b) = r.better.filter(|b| better.as_ref().is_none_or(|c| b.0 < c.0)) { better = Some(b); }
         let pp = &r.params[0];
@@ -184,7 +184,7 @@ pub fn profile(old: &Old, mp: &Mapped, o: &Value, ctx: &Ctx) -> Result<Value, St
         let entry = json!({"id": old.ids[k], "points": pp.points.iter().map(|t| [unscale(old, k, t.value), t.nllh]).collect::<Vec<_>>(),
                            "lower": v(pp.lower), "upper": v(pp.upper), "endLower": end(pp.end_lower), "endUpper": end(pp.end_upper),
                            "identifiable": pp.identifiable()});
-        ctx.progress(json!({"done": q + 1, "total": ks.len(), "param": old.ids[k], "partial": entry}));
+        ctx.progress(json!({"done": q + 1, "total": ks.len(), "param": old.ids[k], "threshold": 0.5 * z * z, "fOpt": f_opt, "partial": entry}));
         params.push(entry);
     }
     let mut out = json!({"status": if ctx.cancelled() { "cancelled" } else { "done" }, "threshold": 0.5 * z * z, "fOpt": f_opt, "params": params});

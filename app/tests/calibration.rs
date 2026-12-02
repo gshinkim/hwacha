@@ -131,6 +131,12 @@ fn fit(light: bool, snap: bool) -> Harness<'static, HwachaApp> {
     assert!(recovered(&h), "recovers k1 = 0.5 and k2 = 0.2");
     assert!(h.query_all_by_label("Converged").next().is_some());
     shot(&mut h, "results");
+    if snap {
+        // the profile's curves and verdicts in the lower-right view
+        h.get_by_label("Profile likelihood…").click();
+        steps_until(&mut h, "the profile", |h| h.query_all_by_label_contains("k2: identifiable").next().is_some());
+        shot(&mut h, "profile");
+    }
 
     // Apply goes through the shell's proposal review; the editor changes only on Apply.
     h.get_by_label("Apply to model…").scroll_to_me();
@@ -330,7 +336,7 @@ fn unknown_condition_adds_param() {
     h.run_steps(3);
     steps_until(&mut h, "validation", |h| h.query_by_label("Problem is valid.").is_some());
     run_fit(&mut h);
-    assert!(h.query_all_by_label("Converged").next().is_some() && h.query_all_by_label(&pid).count() == 2, "the fit lists {pid}");
+    assert!(h.query_all_by_label("Converged").next().is_some() && h.query_all_by_label(&pid).count() == 4, "the fit lists {pid}: grid, fitted table, correlation row and column");
     assert!(h.query_all_by_label("10").next().is_some(), "recovers {pid} = 10");
 }
 
@@ -493,4 +499,54 @@ fn select_log10_with_zero_lower_reverts() {
     choose_scale(&mut h, "k1", "log10");
     assert_eq!(param(&h, "k1")["scale"], "lin");
     assert!(h.query_by_label("lower bound must be above zero for log10, scale set to linear").is_some());
+}
+
+/// A converged fit with the suggested parameters.
+fn fitted(tag: &str) -> Harness<'static, HwachaApp> {
+    let mut h = with_params(tag);
+    steps_until(&mut h, "validation", |h| h.query_by_label("Problem is valid.").is_some());
+    run_fit(&mut h);
+    h
+}
+
+/// The Results tab's report holds FMX's statistics.
+#[test]
+fn report_has_fmx_stats() {
+    let h = fitted("report");
+    let r = h.query_all_by_label_contains("SSR").find_map(|n| n.accesskit_node().value().filter(|l| l.contains("AICc"))).expect("the report");
+    for k in ["SSR", "AICc", "R²", "converged", "chi-square", "RMSE", "iterations"] { assert!(r.contains(k), "{k} is missing from the report:\n{r}"); }
+}
+
+/// A profile draws each parameter's curve with the threshold line, and says whether it is identifiable.
+#[test]
+fn profile_view_shows_threshold() {
+    let mut h = fitted("profile");
+    h.get_by_label("Profile likelihood…").click();
+    steps_until(&mut h, "the profile", |h| h.query_all_by_label_contains("k2: identifiable").next().is_some());
+    assert!(h.query_all_by_label_contains("k1: identifiable").next().is_some());
+    assert!(h.query_all_by_label("threshold").next().is_some(), "the threshold series is drawn");
+}
+
+/// Cancel stops a bootstrap and keeps the replicates done so far; Run works again.
+#[test]
+fn bootstrap_cancel_returns_idle() {
+    let mut h = fitted("boot-cancel");
+    h.get_by_label("Bootstrap…").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Replicates").click();
+    h.run_steps(2);
+    h.key_combination_modifiers(egui::Modifiers::COMMAND, &[egui::Key::A]);
+    h.key_press(egui::Key::Backspace);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Replicates").type_text("100000");
+    h.run_steps(3);
+    h.get_by_label("Start bootstrap").click();
+    h.run_steps(3);
+    let done = |h: &Harness<'_, HwachaApp>| h.query_by_label_contains(" of 100000").and_then(|n| n.accesskit_node().value()?.split_whitespace().nth(1)?.parse::<u64>().ok()).unwrap_or(0);
+    steps_until(&mut h, "some replicates", |h| done(h) >= 3);
+    assert!(h.get_by_label("Run fit").accesskit_node().is_disabled(), "no fit while the bootstrap runs");
+    h.get_by_label("Cancel statistics").click();
+    steps_until(&mut h, "the cancelled bootstrap", |h| h.query_all_by_label_contains("k1: median").next().is_some());
+    assert!(!h.get_by_label("Run fit").accesskit_node().is_disabled());
+    assert!(h.query_all_by_label_contains("cancelled: only the part that finished is shown").next().is_some(), "says the result is partial");
 }

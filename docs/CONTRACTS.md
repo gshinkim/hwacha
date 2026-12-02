@@ -85,7 +85,7 @@ Problem (sent by UI, also the JSON export format):
     relative sigmas rescaled; null when the Jacobian or fisher fails), se (model units: sd, or value ln(10) sd_log10 for log10)}`
   (the optional fields come from engine methods; `aicc` comes from every method and is null when n ≤ k+1)
 - `calib.profile` {problem, estimate:{id:value}, params?:[id] (default every fitted parameter), level?:0.95} → progress
-  {done, total, param, partial?} → result `{status:"done"|"cancelled", threshold, fOpt, params:[{id, points:[[value, objective]],
+  {done, total, param, threshold, fOpt, partial?} → result `{status:"done"|"cancelled", threshold, fOpt, params:[{id, points:[[value, objective]],
   lower|null, upper|null, endLower, endUpper, identifiable}], better?:{objective, estimate:{id:value}}}`. Engine profile likelihood
   (`fit::profile`) from the estimate, one call per parameter; each finished parameter arrives as progress `partial` (its `params`
   entry). Relative sigmas are rescaled by the noise scale at the estimate, imported sds kept, estimated sigmas re-fitted with

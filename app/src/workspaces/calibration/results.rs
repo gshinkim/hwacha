@@ -1,8 +1,9 @@
-//! Calibrate's Results tab: export, the fit's status, its statistics and estimates.
-use super::{Calibrate, f, muted, s};
+//! Calibrate's Results tab (FMX 6.5, 11.2): export, profile likelihood and bootstrap, the fit's status, the fitted
+//! table, the correlation grid and a copyable report.
+use super::{Calibrate, f, muted, named, parse_num, s};
 use crate::workspaces::{AppCtx, num};
-use egui::RichText;
-use elegance::{Badge, BadgeTone, Button, Callout, CalloutTone};
+use egui::{RichText, Role};
+use elegance::{Badge, BadgeTone, Button, Callout, CalloutTone, Select, TextInput, Theme};
 use hwacha_engine::serde_json::{self, Value, json};
 
 pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
@@ -13,8 +14,9 @@ pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
             ui.add_space(4.0);
         }
         actions(c, ui, ctx, &r);
+        uncertainty(c, ui, ctx);
         ui.add_space(4.0);
-        report(c, ui, &r);
+        report(c, ui, ctx, &r);
     });
 }
 
@@ -35,7 +37,44 @@ fn actions(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx, r: &Value) {
     });
 }
 
-fn report(c: &Calibrate, ui: &mut egui::Ui, r: &Value) {
+/// [Profile likelihood…] [Bootstrap…], and while one runs its progress and Cancel. Results go to the lower-right view.
+fn uncertainty(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
+    ui.horizontal_wrapped(|ui| {
+        let why = if c.fit.is_some() { Some("A fit is running") } else if c.stale() { Some("Model changed since this fit: fit it again first") } else { None };
+        let can = c.stat.is_none() && why.is_none();
+        if ui.add(Button::new("Profile likelihood…").outline().enabled(can).disabled_reason(why))
+            .on_hover_text("Moves each fitted parameter away from its estimate, refitting the others, until the fit is significantly worse (95%)").clicked() {
+            c.start_stats(ctx, "profile", json!({}));
+        }
+        // the menu stays open while its fields are edited
+        let menu = egui::containers::menu::MenuButton::new("Bootstrap…")
+            .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside));
+        ui.add_enabled_ui(can, |ui| menu.ui(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Replicates");
+                named(ui.add(TextInput::new(&mut c.boot_n).desired_width(70.0).id_salt("cal_boot_n")), Role::TextInput, "Replicates");
+            });
+            ui.add(Select::strings("cal_boot_kind", &mut c.boot_kind, ["nonparametric", "parametric"]).label("Kind"))
+                .on_hover_text("nonparametric: resample the residuals; parametric: simulate new noise at the fitted sigma");
+            let n = parse_num(&c.boot_n).filter(|n| *n >= 1.0);
+            if ui.add(Button::new("Start bootstrap").enabled(n.is_some())).clicked() {
+                c.start_stats(ctx, "bootstrap", json!({"n": n.unwrap_or(200.0) as u64, "kind": c.boot_kind}));
+                ui.close();
+            }
+        }).0.on_hover_text("Refits many resampled data sets: percentile intervals for every fitted parameter"));
+        if let Some(j) = &c.stat {
+            ui.spinner();
+            let l = c.stat_last.clone().unwrap_or(Value::Null);
+            let (done, total) = (f(&l["done"]) as u64, f(&l["total"]) as u64);
+            let kind = c.stats.as_ref().map_or(String::new(), |st| s(&st["kind"]));
+            ui.label(RichText::new(if kind == "profile" { format!("Profile {done} of {total} {}", s(&l["param"])) } else { format!("Bootstrap {done} of {total}") }).monospace());
+            let stop = named(ui.add(Button::new("Cancel").outline()), Role::Button, "Cancel statistics").on_hover_text("Stops and keeps what has finished");
+            if crate::jobs::stop_clicked(&stop) { j.cancel(); }
+        }
+    });
+}
+
+fn report(c: &Calibrate, ui: &mut egui::Ui, ctx: &AppCtx, r: &Value) {
     let status = s(&r["status"]);
     let (tone, title) = match status.as_str() {
         "converged" => (CalloutTone::Success, "Converged"),
@@ -48,8 +87,8 @@ fn report(c: &Calibrate, ui: &mut egui::Ui, r: &Value) {
     ui.add_space(4.0);
     // the estimates first: they are what a fit is for
     let init: Vec<(String, Value)> = c.ran.as_ref().and_then(|p| p["parameters"].as_array().cloned()).unwrap_or_default().into_iter().map(|p| (s(&p["id"]), p)).collect();
-    egui::ScrollArea::horizontal().id_salt("cal_est_scroll").show(ui, |ui| egui::Grid::new("cal_est").num_columns(6).spacing([14.0, 4.0]).striped(true).show(ui, |ui| {
-        for h in ["Parameter", "Initial", "Estimate", "95% CI", "Bounds", "Notes"] { ui.label(muted(ui, h).small()); }
+    egui::Grid::new("cal_est").num_columns(5).spacing([14.0, 4.0]).striped(true).show(ui, |ui| {
+        for h in ["Parameter", "Initial", "Fitted", "±", ""] { ui.label(muted(ui, h).small()); }
         ui.end_row();
         for p in r["parameters"].as_array().into_iter().flatten() {
             let id = s(&p["id"]);
@@ -57,34 +96,120 @@ fn report(c: &Calibrate, ui: &mut egui::Ui, r: &Value) {
             ui.label(RichText::new(&id).monospace());
             ui.label(q.map_or(String::new(), |q| num(f(&q["value"]))));
             ui.label(RichText::new(num(f(&p["estimate"]))).monospace().strong());
-            match p["ci95"].as_array() {
-                Some(c) => ui.label(RichText::new(format!("{} to {}", num(f(&c[0])), num(f(&c[1])))).monospace()),
-                None => ui.label(muted(ui, "not available")).on_hover_text("Withheld: ill-conditioned, too few points, or failed simulations (see the message above)"),
-            };
-            ui.label(q.map_or(String::new(), |q| format!("{} to {} ({})", num(f(&q["lower"])), num(f(&q["upper"])), s(&q["scale"]))));
+            ui.label(RichText::new(p["se"].as_f64().map_or("not available".into(), |se| format!("{se:.2e}"))).monospace())
+                .on_hover_text("Standard error, in model units (log10: value · ln 10 · σ, really a multiplicative interval)");
             if p["atBound"] == true {
                 ui.add(Badge::new("at bound", BadgeTone::Warning)).on_hover_text("The estimate sits on a bound: the best value may lie outside. Widen it and fit again.");
             } else { ui.label(""); }
             ui.end_row();
         }
-    }));
+    });
     ui.add_space(6.0);
-    let stats = [("Cost", num(f(&r["cost"])), "The final score in the units of the objective. Lower is better."),
-        ("RMSE", num(f(&r["rmse"])), "Root mean squared error: the typical gap between model and data, in the data's units."),
-        ("AIC", num(f(&r["aic"])), "Rewards fit, penalizes fitted parameters. Compare only across runs on the same data and objective."),
-        ("AICc", r["aicc"].as_f64().map_or("not available".into(), num), "AIC corrected for few data points; prefer it when points are not many times the parameters."),
-        ("BIC", num(f(&r["bic"])), "Like AIC with a stronger penalty for parameters."),
-        ("Evaluations", f(&r["nEvals"]).to_string(), "Model simulations run."),
-        ("Failures", f(&r["nFailures"]).to_string(), "Evaluations whose simulation failed: rejected by the engine's optimizers, penalized by Hwacha's own."),
-        ("Noise σ", r["noise"].as_str().unwrap_or("").to_string(), "How the noise level of each observable was obtained (estimated values are in the exported JSON)."),
-        ("Runtime", format!("{:.2} s", f(&r["runtimeSec"])), "Wall-clock time of the fit."),
-        ("Condition no.", r["conditionNumber"].as_f64().map_or("not available".into(), num), "cond(JᵀJ). Very large: some parameters cannot be told apart.")];
-    egui::Grid::new("cal_stats").num_columns(4).spacing([18.0, 2.0]).show(ui, |ui| {
-        for half in stats.chunks(4) {
-            for (k, _, d) in half { ui.label(muted(ui, *k).small()).on_hover_text(*d); }
-            ui.end_row();
-            for (_, v, d) in half { ui.label(RichText::new(v).monospace()).on_hover_text(*d); }
+    ui.label(RichText::new("Correlation").strong());
+    corr_grid(ui, r);
+    ui.add_space(6.0);
+    let text = report_text(c, r);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Report").strong());
+        if ui.add(Button::new("Copy").outline()).on_hover_text("Copy the report as text").clicked() { ui.ctx().copy_text(text.clone()); ctx.toast("Report copied"); }
+    });
+    ui.add(egui::Label::new(RichText::new(text).monospace()).selectable(true).extend());
+}
+
+/// The fitted ids' correlation matrix, each cell tinted by |r|.
+fn corr_grid(ui: &mut egui::Ui, r: &Value) {
+    let ids: Vec<String> = r["parameters"].as_array().into_iter().flatten().map(|p| s(&p["id"])).collect();
+    let n = ids.len();
+    let Some(m) = r["corr"].as_array().filter(|m| m.len() == n * n && n > 0) else { ui.label(muted(ui, "not available for this method; use bootstrap")); return };
+    let tint = Theme::current(ui.ctx()).palette.blue;
+    egui::Grid::new("cal_corr").spacing([2.0, 2.0]).show(ui, |ui| {
+        ui.label("");
+        for id in &ids { ui.label(muted(ui, id.as_str()).monospace().small()); }
+        ui.end_row();
+        for (i, id) in ids.iter().enumerate() {
+            ui.label(muted(ui, id.as_str()).monospace().small());
+            for v in (0..n).map(|j| m[i * n + j].as_f64()) {
+                egui::Frame::new().fill(v.map_or(egui::Color32::TRANSPARENT, |v| tint.gamma_multiply(v.abs() as f32 * 0.55))).inner_margin(egui::Margin::symmetric(6, 2))
+                    .show(ui, |ui| ui.label(RichText::new(v.map_or("–".into(), |v| format!("{v:>5.2}"))).monospace()))
+                    .response.on_hover_text("|r| near 1: these two parameters can trade off against each other and are hard to tell apart from these data");
+            }
             ui.end_row();
         }
     });
+}
+
+/// The report as text (FMX 11.2): statistics, per observable, the correlation matrix, then any profile or bootstrap.
+fn report_text(c: &Calibrate, r: &Value) -> String {
+    let v = |k: &str| r[k].as_f64().map(num);
+    let rows = [("SSR", v("ssr")), ("chi-square", v("chi2")), ("RMSE", v("rmse")), ("R²", v("r2")), ("AIC", v("ssr_aic")), ("AICc", v("ssr_aicc")),
+        ("iterations", r["iterations"].as_u64().map(|n| n.to_string())), ("converged", r["converged"].as_bool().map(|b| if b { "yes" } else { "no" }.into())),
+        ("evaluations", r["nEvals"].as_u64().map(|n| n.to_string())), ("runtime", r["runtimeSec"].as_f64().map(|t| format!("{t:.2} s"))),
+        ("condition no.", v("conditionNumber")), ("noise", r["noise"].as_str().map(String::from))];
+    let mut out: Vec<String> = rows.into_iter().filter_map(|(k, x)| Some(format!("{k:<14}{}", x?))).collect();
+    for (e, obs) in r["byObservable"].as_object().into_iter().flatten() {
+        for (o, q) in obs.as_object().into_iter().flatten() { out.push(format!("{e}.{o}  R² {}  RMSE {}", num(f(&q["r2"])), num(f(&q["rmse"])))); }
+    }
+    let log = c.ran.as_ref().and_then(|p| p["parameters"].as_array().cloned()).unwrap_or_default().iter().any(|p| p["fit"] != false && p["scale"] == "log10");
+    if log { out.push("log10 parameters: the interval is multiplicative; ± shown in model units".into()); }
+    let ids: Vec<String> = r["parameters"].as_array().into_iter().flatten().map(|p| s(&p["id"])).collect();
+    let n = ids.len();
+    out.push(String::new());
+    match r["corr"].as_array().filter(|m| m.len() == n * n && n > 0) {
+        Some(m) => {
+            out.push("correlation".into());
+            out.push(format!("{:<10}{}", "", ids.iter().map(|i| format!("{i:>10}")).collect::<String>()));
+            for (i, id) in ids.iter().enumerate() {
+                out.push(format!("{id:<10}{}", (0..n).map(|j| m[i * n + j].as_f64().map_or(format!("{:>10}", "–"), |x| format!("{x:>10.3}"))).collect::<String>()));
+            }
+        }
+        None => out.push("correlation: not available for this method; use bootstrap".into()),
+    }
+    if let Some(st) = &c.stats {
+        out.push(String::new());
+        out.push(if st["kind"] == "profile" { "profile likelihood (95%)" } else { "bootstrap (95% percentile intervals)" }.into());
+        out.extend(verdicts(st));
+    }
+    out.join("\n")
+}
+
+/// One line per profiled or bootstrapped parameter, in words: identifiable or open on which side and why; or the
+/// bootstrap's median and interval.
+pub(super) fn verdicts(st: &Value) -> Vec<String> {
+    let val = |x: &Value| x.as_f64().map_or("–".into(), num);
+    let why = |e: &str| match e { "bound" => "reached its bound", "maxPoints" => "point limit reached", "failed" => "refits failed", x => x }.to_string();
+    let mut out: Vec<String> = st["params"].as_array().into_iter().flatten().map(|p| {
+        let id = s(&p["id"]);
+        if st["kind"] == "profile" {
+            if p["identifiable"] == true { return format!("{id}: identifiable, {} to {}", val(&p["lower"]), val(&p["upper"])); }
+            let open: Vec<String> = [("lower", "endLower"), ("upper", "endUpper")].iter().filter(|(_, k)| p[*k] != "threshold")
+                .map(|(side, k)| format!("open on the {side} side ({})", why(p[*k].as_str().unwrap_or("")))).collect();
+            format!("{id}: not identifiable, {}; interval {} to {}", open.join(" and "), val(&p["lower"]), val(&p["upper"]))
+        } else {
+            let k = p["values"].as_array().map_or(0, Vec::len);
+            if k == 0 { format!("{id}: no replicate reached a minimum") }
+            else { format!("{id}: median {}, 95% interval {} to {} ({k} replicates)", val(&p["median"]), val(&p["lower"]), val(&p["upper"])) }
+        }
+    }).collect();
+    if st["kind"] == "bootstrap" && f(&st["nFailed"]) > 0.0 { out.push(format!("{} replicate(s) failed or ran out of evaluations", f(&st["nFailed"]))); }
+    if !st["better"].is_null() { out.push("a profile point beats the estimate: the fit did not reach the optimum; fit again".into()); }
+    if st["status"] == "cancelled" { out.push("cancelled: only the part that finished is shown".into()); }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::{Harness, kittest::Queryable};
+    use hwacha_engine::serde_json::json;
+
+    /// No correlation matrix from the engine (its fisher failed): the grid says so. A real fit seldom gets here (the
+    /// Jacobian at the estimate must be non-finite), so the result is built by hand.
+    #[test]
+    fn corr_not_available_message() {
+        let r = json!({"parameters": [{"id": "k1"}, {"id": "k2"}], "corr": null});
+        let h = Harness::new_ui(|ui| super::corr_grid(ui, &r));
+        assert!(h.query_by_label("not available for this method; use bootstrap").is_some());
+        let r = json!({"parameters": [{"id": "k1"}, {"id": "k2"}], "corr": [1.0, -0.5, -0.5, 1.0]});
+        let h = Harness::new_ui(|ui| super::corr_grid(ui, &r));
+        assert!(h.query_by_label("not available for this method; use bootstrap").is_none() && h.query_all_by_label("-0.50").count() == 2);
+    }
 }

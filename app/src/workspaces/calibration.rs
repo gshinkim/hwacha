@@ -71,6 +71,16 @@ pub struct Calibrate {
     ran: Option<Value>,
     result: Option<Value>,
     plot_exp: String,
+    /// Profile likelihood or bootstrap of the last fit: the job, its last progress, and the result as
+    /// `{kind:"profile"|"bootstrap", ...}` (the parameters finished so far while it runs).
+    stat: Option<Job>,
+    stat_last: Option<Value>,
+    stats: Option<Value>,
+    /// The lower-right view shows `stats` instead of the residuals.
+    lower_stats: bool,
+    /// Bootstrap… replicates and kind.
+    boot_n: String,
+    boot_kind: String,
     script: Option<Job>,
     petab: Option<Job>,
     error: Option<String>,
@@ -81,7 +91,8 @@ impl Default for Calibrate {
         Calibrate { tab: Tab::Data, seen: None, model: 0, fit_src: [0; 2], info: None, targets: vec![], cond_keys: vec![], exps: vec![], sel: 0, parsing: vec![],
             paste: String::new(), paste_open: false, cond_open: false, params: vec![], suggested: vec![], suggest: None, method: "lm".into(), polish: true, estimate: false,
             starts: "20".into(), sampler: "lhs".into(), seed: "0".into(), maxiter: String::new(), tol: String::new(), population: String::new(), note: None, validate: None, validated: (String::new(), None), fit: None,
-            trace: vec![], last: None, ran: None, result: None, plot_exp: String::new(), script: None, petab: None, error: None }
+            trace: vec![], last: None, ran: None, result: None, plot_exp: String::new(),
+            stat: None, stat_last: None, stats: None, lower_stats: false, boot_n: "200".into(), boot_kind: "nonparametric".into(), script: None, petab: None, error: None }
     }
 }
 
@@ -307,6 +318,23 @@ impl Calibrate {
                 Err(e) => ctx.error(e),
             }
         }
+        if let Some(job) = &mut self.stat {
+            for p in job.progress.try_iter() {
+                if let Some(st) = &mut self.stats {
+                    // a profile's finished parameter, with the threshold and optimum to draw it against
+                    for k in ["threshold", "fOpt"] { if !p[k].is_null() { st[k] = p[k].clone(); } }
+                    if let Some(a) = st["params"].as_array_mut().filter(|_| !p["partial"].is_null()) { a.push(p["partial"].clone()); }
+                }
+                self.stat_last = Some(p);
+            }
+            if let Some(r) = job.take() {
+                self.stat = None;
+                match r {
+                    Ok(mut v) => { v["kind"] = self.stats.as_ref().map_or(Value::Null, |st| st["kind"].clone()); self.stats = Some(v); }
+                    Err(e) => { self.stats = None; ctx.error(e); }
+                }
+            }
+        }
         if let Some(job) = &mut self.fit {
             for p in job.progress.try_iter() {
                 if f(&p["best"]).is_finite() { self.trace.push([f(&p["evals"]), f(&p["best"])]); }
@@ -326,6 +354,16 @@ impl Calibrate {
                 }
             }
         }
+    }
+
+    /// Profile (`kind` "profile") or bootstrap the last fit from its estimate; `extra` adds request fields.
+    fn start_stats(&mut self, ctx: &AppCtx, kind: &str, extra: Value) {
+        let Some(r) = &self.result else { return };
+        let est: serde_json::Map<String, Value> = r["parameters"].as_array().into_iter().flatten().map(|p| (s(&p["id"]), p["estimate"].clone())).collect();
+        let mut q = json!({"problem": self.ran, "estimate": est});
+        for (k, v) in extra.as_object().into_iter().flatten() { q[k] = v.clone(); }
+        self.stat = Some(ctx.spawn(&format!("calib.{kind}"), q));
+        (self.stat_last, self.stats, self.lower_stats) = (None, Some(json!({"kind": kind, "params": []})), true);
     }
 
     fn add_experiment(&mut self, ctx: &AppCtx, file: String, parsed: Value) {
