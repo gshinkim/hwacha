@@ -147,8 +147,8 @@ fn screens(light: bool) {
         check(&mut h, &format!("modal_about_{s}"), None);
         h.key_press(egui::Key::Escape);
         h.run_steps(4);
-        let recorded = include_str!("../../engine/features/sbmlimport/tests/fixtures/biomodels-search-goldbeter.json");
-        h.state_mut().show_biomodels(hwacha::biomodels::BioModels::with_results("Goldbeter", hwacha_sbml_import::biomodels::parse_search(recorded).unwrap()));
+        let recorded = include_str!("../../engine/features/sbmlimport/tests/fixtures/biomodels-index.json");
+        h.state_mut().show_biomodels(hwacha::biomodels::BioModels::with_results("Goldbeter", hwacha_sbml_import::biomodels::filter(&hwacha_sbml_import::biomodels::parse_index(recorded).unwrap(), "Goldbeter", 50)));
         h.run_steps(6);
         check(&mut h, &format!("modal_biomodels_{s}"), None);
     }
