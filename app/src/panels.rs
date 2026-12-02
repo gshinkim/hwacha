@@ -161,6 +161,14 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project:
                         });
                         if ui.add(Button::new("Use current view").outline()).on_hover_text("Copy the plot's present y range into Min and Max").clicked()
                             && let Some([lo, hi]) = view { (p.y_min, p.y_max) = (lo, hi); }
+                        section(ui, "Scale");
+                        ui.horizontal(|ui| {
+                            ui.add(Checkbox::new(&mut p.log_x, "Log x axis")).on_hover_text("Powers of 10 along x. Values at or below 0 are not drawn.");
+                            ui.add(Checkbox::new(&mut p.log_y, "Log y axis")).on_hover_text("Powers of 10 along y. Values at or below 0 are not drawn.");
+                        });
+                        if p.log_x || p.log_y {
+                            ui.label(RichText::new("A log axis cannot show 0 or negative values: those points are left out.").small().color(Theme::current(ui.ctx()).palette.text_muted));
+                        }
                     }
                     1 => {
                         ui.add(Checkbox::new(&mut p.grid, "Show grid"));
@@ -297,9 +305,12 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project:
 pub(crate) fn plot_styled(ui: &mut egui::Ui, id: &str, x: &str, y: &str, series: &[Series], p: Option<&crate::project::Project>) -> egui_plot::PlotResponse<()> {
     let fixed = p.filter(|p| p.y_fixed && p.y_min < p.y_max).map(|p| [p.y_min, p.y_max]);
     let grid = p.map_or(Some(workspaces::Grid::default()), |p| p.grid.then_some(workspaces::Grid { strength: p.grid_strength, x: p.grid_x, y: p.grid_y, minor_x: p.grid_minor_x, minor_y: p.grid_minor_y }));
-    let r = workspaces::plot_y(ui, id, x, y, series, fixed, grid);
+    let log = p.map_or([false, false], |p| [p.log_x, p.log_y]);
+    let r = workspaces::plot_y(ui, id, x, y, series, fixed, grid, log);
+    // the y range shown, in real values (a log axis is drawn in log10 units)
     let b = r.transform.bounds();
-    ui.data_mut(|d| d.insert_temp(egui::Id::unique(format!("{id}_view")), [b.min()[1], b.max()[1]]));
+    let real = |v: f64| if log[1] { 10f64.powf(v) } else { v };
+    ui.data_mut(|d| d.insert_temp(egui::Id::unique(format!("{id}_view")), [real(b.min()[1]), real(b.max()[1])]));
     r
 }
 

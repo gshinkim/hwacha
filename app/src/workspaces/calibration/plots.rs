@@ -78,8 +78,10 @@ pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         // the project's Graph options without its fixed y range (that is for values): grid and grid strength only
         let mut g = ctx.graph.as_mut().map(|g| &mut *g.project);
         let fixed = g.as_mut().map(|p| std::mem::replace(&mut p.y_fixed, false));
+        // residuals are signed: never on a log y axis
+        let log_y = g.as_mut().map(|p| std::mem::replace(&mut p.log_y, false));
         plot_styled(ui, "cal_res", &xl, "residual", &series, g.as_deref());
-        if let (Some(p), Some(f)) = (g, fixed) { p.y_fixed = f; }
+        if let (Some(p), Some(f), Some(l)) = (g, fixed, log_y) { (p.y_fixed, p.log_y) = (f, l); }
     });
     egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
         // while a fit runs, and until its result is in, the best cost so far

@@ -194,7 +194,7 @@ pub fn series_color(i: usize, dark: bool) -> egui::Color32 {
 /// A line chart with legend (click an entry to hide it), drag to pan, scroll/pinch to zoom,
 /// double-click to reset, and a hover readout of the nearest point.
 pub fn plot(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series]) -> egui_plot::PlotResponse<()> {
-    plot_y(ui, id, x_label, y_label, series, None, Some(Grid::default()))
+    plot_y(ui, id, x_label, y_label, series, None, Some(Grid::default()), [false, false])
 }
 
 /// [`plot`] with the y axis held at `y_range` (no vertical pan or zoom); `None` autoscales it again.
@@ -279,17 +279,54 @@ fn tick_text(mark: egui_plot::GridMark, major: &std::sync::atomic::AtomicU64) ->
     egui::emath::format_with_decimals_in_range(mark.value, decimals..=decimals)
 }
 
-/// `grid`: which grid lines and how strong; `None` hides it.
-pub fn plot_y(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series], y_range: Option<[f64; 2]>, grid: Option<Grid>) -> egui_plot::PlotResponse<()> {
-    on_plot_bg(ui, |ui| plot_y_on(ui, id, x_label, y_label, series, y_range, grid))
+/// A log10 axis's grid marks, in log10 units (what the plot draws): major lines at powers of 10 (every decade, or every
+/// 2nd, 5th, 10th... when decades are closer than `label_px`), with `minor` the 2x to 9x lines inside a decade when
+/// they fit (all of them, or only 2x and 5x). Step sizes are set for the drawing, as in [`grid_spacer`].
+fn log_spacer(minor: bool, label_px: f64) -> impl Fn(egui_plot::GridInput) -> Vec<egui_plot::GridMark> {
+    move |input: egui_plot::GridInput| {
+        if !(input.base_step_size > 0.0) { return vec![]; }
+        let px = 8.0 / input.base_step_size; // points per decade
+        let every = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0].into_iter().find(|k| k * px > label_px).unwrap_or(100.0);
+        let (lo, hi) = input.bounds;
+        let mut out: Vec<_> = ((lo / every).ceil() as i64..=(hi / every).floor() as i64)
+            .map(|i| egui_plot::GridMark { value: i as f64 * every, step_size: 61f64.max(every * px) / px }).collect();
+        // the narrowest gap inside a decade is 9x to 10x; with all of them closer than 3 px, only 2x and 5x
+        let inner: &[f64] = if every > 1.0 || !minor { &[] } else if px * (10f64 / 9.0).log10() >= 3.0 { &[2., 3., 4., 5., 6., 7., 8., 9.] }
+            else if px * 2f64.log10() >= 8.0 { &[2., 5.] } else { &[] };
+        for d in (lo.floor() as i64)..=(hi.ceil() as i64) {
+            out.extend(inner.iter().map(|m| d as f64 + m.log10()).filter(|v| (lo..=hi).contains(v))
+                .map(|value| egui_plot::GridMark { value, step_size: 19.0 / px }));
+        }
+        out
+    }
 }
-fn plot_y_on(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series], y_range: Option<[f64; 2]>, grid: Option<Grid>) -> egui_plot::PlotResponse<()> {
+
+/// A log axis tick: the value it stands for, 10^v (1, 10, 0.01, ... and 1e6, 1e-5 beyond).
+fn log_tick_text(mark: egui_plot::GridMark) -> String {
+    let v = mark.value.round() as i32;
+    if (-4..=5).contains(&v) { num(10f64.powi(v)) } else { format!("1e{v}") }
+}
+
+/// `grid`: which grid lines and how strong; `None` hides it.
+/// `log`: draw x / y on a log10 scale. The points are drawn at log10 of their values, values at or below 0 left out;
+/// ticks and the hover readout give the real values. `y_range` stays in real values.
+pub fn plot_y(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series], y_range: Option<[f64; 2]>, grid: Option<Grid>,
+              log: [bool; 2]) -> egui_plot::PlotResponse<()> {
+    on_plot_bg(ui, |ui| plot_y_on(ui, id, x_label, y_label, series, y_range, grid, log))
+}
+fn plot_y_on(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series], y_range: Option<[f64; 2]>, grid: Option<Grid>,
+             log: [bool; 2]) -> egui_plot::PlotResponse<()> {
     let dark = ui.visuals().dark_mode;
+    // to drawing space: log10 on a log axis (NaN at or below 0, then left out); `back` the other way, for the readout
+    let to = |v: f64, k: usize| if !log[k] { v } else if v > 0.0 { v.log10() } else { f64::NAN };
+    let back = |v: f64, k: usize| if log[k] { 10f64.powf(v) } else { v };
+    let y_range = y_range.and_then(|[lo, hi]| { let r = [to(lo, 1), to(hi, 1)]; (r[0].is_finite() && r[1].is_finite()).then_some(r) });
     let key = egui::Id::unique((id, "y_fixed"));
     let was_fixed = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or(key, false), y_range.is_some()));
     let free = y_range.is_none();
     // a pan or zoom turns egui_plot's autoscale off for good: new data (a run, a slider move) or Reset view fits again
     let data = { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new();
+        log.hash(&mut h);
         for s in series { s.name.hash(&mut h); for q in &s.points { q[0].to_bits().hash(&mut h); q[1].to_bits().hash(&mut h); } } h.finish() };
     let new_data = ui.data_mut(|d| data != std::mem::replace(d.get_temp_mut_or(egui::Id::unique((id, "data")), data), data));
     let fit = refit(ui.ctx(), id) | new_data | (free && was_fixed);
@@ -303,16 +340,16 @@ fn plot_y_on(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: 
         .grid_color(ui.visuals().text_color().gamma_multiply(0.5 * grid.map_or(1.0, |g| g.strength)))
         .grid_spacing(8.0..=61.0)
         // egui_plot's label spacing: 60 px on x (labels are wide), 20 px on y
-        .x_grid_spacer(grid_spacer(grid.is_none_or(|g| g.minor_x), 60.0, xm))
-        .y_grid_spacer(grid_spacer(grid.is_none_or(|g| g.minor_y), 20.0, ym))
-        .x_axis_formatter(move |m, _| tick_text(m, &xf))
-        .y_axis_formatter(move |m, _| tick_text(m, &yf))
+        .x_grid_spacer(move |i| if log[0] { log_spacer(grid.is_none_or(|g| g.minor_x), 60.0)(i) } else { grid_spacer(grid.is_none_or(|g| g.minor_x), 60.0, xm.clone())(i) })
+        .y_grid_spacer(move |i| if log[1] { log_spacer(grid.is_none_or(|g| g.minor_y), 20.0)(i) } else { grid_spacer(grid.is_none_or(|g| g.minor_y), 20.0, ym.clone())(i) })
+        .x_axis_formatter(move |m, _| if log[0] { log_tick_text(m) } else { tick_text(m, &xf) })
+        .y_axis_formatter(move |m, _| if log[1] { log_tick_text(m) } else { tick_text(m, &yf) })
         .legend(egui_plot::Legend::default().position(egui_plot::Corner::RightTop).text_style(egui::TextStyle::Small))
         .x_axis_label(x_label)
         .y_axis_label(y_label)
         .label_formatter(|h| match h {
             egui_plot::HoverPosition::NearDataPoint { plot_name, position, .. } =>
-                Some(format!("{plot_name}\nx = {}\ny = {}", num(position.x), num(position.y))),
+                Some(format!("{plot_name}\nx = {}\ny = {}", num(back(position.x, 0)), num(back(position.y, 1)))),
             _ => None,
         })
         .show(ui, |p| {
@@ -320,12 +357,16 @@ fn plot_y_on(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: 
             if let Some([lo, hi]) = y_range { p.set_plot_bounds_y(lo..=hi); }
             for (i, s) in series.iter().enumerate() {
                 let c = color_of(s, i, dark);
-                let pts: egui_plot::PlotPoints = s.points.clone().into();
+                let pts: Vec<[f64; 2]> = s.points.iter().map(|q| [to(q[0], 0), to(q[1], 1)]).collect();
+                // a point a log axis cannot show is left out; a line goes on through the next one it can
+                let pts: egui_plot::PlotPoints = pts.into_iter().filter(|q| q[0].is_finite() && q[1].is_finite()).collect::<Vec<_>>().into();
                 if s.markers {
                     p.add(egui_plot::Points::new(s.name.clone(), pts).color(c).radius(s.radius).shape(MARKERS[s.shape as usize % MARKERS.len()].1));
                     // under the same name: the legend entry hides a point's bar with it, and the bars count in autoscale
-                    for (q, b) in s.points.iter().zip(&s.bars).filter(|(_, b)| b[0].is_finite() && b[1].is_finite()) {
-                        p.add(egui_plot::Line::new(s.name.clone(), vec![[q[0], b[0]], [q[0], b[1]]]).color(c).width(1.0));
+                    for (q, b) in s.points.iter().zip(&s.bars) {
+                        let (x, b) = (to(q[0], 0), [to(b[0], 1), to(b[1], 1)]);
+                        if !(x.is_finite() && b[0].is_finite() && b[1].is_finite()) { continue; }
+                        p.add(egui_plot::Line::new(s.name.clone(), vec![[x, b[0]], [x, b[1]]]).color(c).width(1.0));
                     }
                 } else {
                     let style = [egui_plot::LineStyle::Solid, egui_plot::LineStyle::dashed_dense(), egui_plot::LineStyle::dotted_dense()][s.dash as usize % 3];

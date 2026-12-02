@@ -59,6 +59,8 @@ pub struct Project {
     pub line_styles: std::collections::BTreeMap<String, LineStyle>,
     /// Graph options: hold the y axis at [y_min, y_max] instead of autoscaling (#31, #39)
     pub y_fixed: bool, pub y_min: f64, pub y_max: f64,
+    /// Graph options: log10 x and y axes (values at or below 0 are not drawn)
+    pub log_x: bool, pub log_y: bool,
     /// Graph options: draw the grid, and its opacity (1 = egui_plot's own look)
     pub grid: bool, pub grid_strength: f32,
     /// Graph options, with the grid on: its vertical (x) and horizontal (y) lines, and each axis's minor lines between numbered ticks
@@ -81,7 +83,7 @@ impl Default for Project {
     fn default() -> Self {
         Project { id: String::new(), name: String::new(), created: 0, updated: 0, model: STARTER.into(), time_course: Default::default(),
                   scan: Default::default(), selection: vec![], x_axis: "time".into(), sliders: vec![], history: vec![],
-                  line_width: 2.0, colors: Default::default(), line_styles: Default::default(), y_fixed: false, y_min: 0.0, y_max: 1.0, grid: true, grid_strength: 1.0, grid_x: true, grid_y: true, grid_minor_x: true, grid_minor_y: true, scan_colors: 0, datasets: vec![], data: None, no_slider: vec![], workspaces: Default::default() }
+                  line_width: 2.0, colors: Default::default(), line_styles: Default::default(), y_fixed: false, y_min: 0.0, y_max: 1.0, log_x: false, log_y: false, grid: true, grid_strength: 1.0, grid_x: true, grid_y: true, grid_minor_x: true, grid_minor_y: true, scan_colors: 0, datasets: vec![], data: None, no_slider: vec![], workspaces: Default::default() }
     }
 }
 impl Project {
