@@ -313,13 +313,15 @@ impl State {
 
     fn refresh_projects(&mut self) { self.projects = self.store.list(); }
 
-    fn open(&mut self, p: Project) {
+    fn open(&mut self, mut p: Project) {
         self.save_now();
         self.settings.last_project = Some(p.id.clone());
         let _ = self.store.save_settings(&self.settings);
         self.editor = Editor::new(p.model.clone());
-        self.saved = fingerprint(&p);
         for w in self.workspaces.iter_mut().filter(|w| w.name() == "calibration") { w.restore(p.calibration.as_ref()); }
+        // the block as Calibrate writes it now: an old or missing one is no unsaved change
+        p.calibration = self.workspaces.iter().find(|w| w.name() == "calibration").and_then(|w| w.state());
+        self.saved = fingerprint(&p);
         self.project = Some(p);
         self.outcome = None;
         self.steady = None;
