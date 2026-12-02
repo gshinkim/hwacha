@@ -18,6 +18,12 @@ fn marks(name: String, xs: &Value, ys: &Value, bar: impl Fn(usize, f64) -> [f64;
     Series { bars, ..Series::markers(name, points) }
 }
 
+/// The smallest and largest of `xs`; none when there are none (a line between them would run to infinity).
+fn span(xs: impl Iterator<Item = f64>) -> Option<[f64; 2]> {
+    let (lo, hi) = xs.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(x), b.max(x)));
+    (lo <= hi).then_some([lo, hi])
+}
+
 /// One stem per residual, from the zero line to the residual.
 fn stems(name: String, xs: &Value, rs: &Value) -> Series { marks(name, xs, rs, |_, r| [0.0, r]) }
 
@@ -65,10 +71,9 @@ pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         if r.is_null() { ui.label(muted(ui, "The residuals of a fit appear here.")); return; }
         let res = &r["residuals"][&e];
         let shown: Vec<(usize, &String)> = obs.iter().enumerate().filter(|(_, o)| c.resid_show.get(&name(o)).copied().unwrap_or(true)).collect();
-        let xs: Vec<f64> = exp["time"].as_array().into_iter().flatten().map(f).collect();
-        let (lo, hi) = xs.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(*x), b.max(*x)));
         // all unnamed: no legend on the short residual plot (it would cover stems); Residuals… picks what shows
-        let mut series = vec![Series { rgb: Some(Theme::current(ui.ctx()).palette.text_faint), width: 1.0, ..Series::line("", vec![[lo, 0.0], [hi, 0.0]]) }];
+        let zero = span(exp["time"].as_array().into_iter().flatten().map(f)).map(|[lo, hi]| vec![[lo, 0.0], [hi, 0.0]]).unwrap_or_default();
+        let mut series = vec![Series { rgb: Some(Theme::current(ui.ctx()).palette.text_faint), width: 1.0, ..Series::line("", zero) }];
         series.extend(shown.iter().map(|(i, o)| stems(String::new(), &exp["time"], &res[o.as_str()]).styled(*i, 0)));
         // the project's Graph options without its fixed y range (that is for values): grid and grid strength only
         let mut g = ctx.graph.as_mut().map(|g| &mut *g.project);
@@ -104,8 +109,8 @@ pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
         }).collect();
         // the chart's text alternative: its axes and each observable's model and data point counts
         let text = series.chunks(2).map(|m| format!("{}: model {} points, data {} points", m[0].name, m[0].points.len(), m[1].points.len())).collect::<Vec<_>>().join("; ");
-        let r = plot_styled(ui, "cal_fit", &xl, "value", &series, ctx.graph.as_ref().map(|g| &*g.project)).response;
-        r.widget_info(|| egui::WidgetInfo { current_text_value: Some(text.clone()), ..egui::WidgetInfo::labeled(egui::accesskit::Role::Image, true, format!("Fit plot: value against {xl}")) });
+        let resp = plot_styled(ui, "cal_fit", &xl, "value", &series, ctx.graph.as_ref().map(|g| &*g.project)).response;
+        resp.widget_info(|| egui::WidgetInfo { current_text_value: Some(text.clone()), ..egui::WidgetInfo::labeled(egui::accesskit::Role::Image, true, format!("Fit plot: value against {xl}")) });
     });
 }
 
@@ -139,9 +144,12 @@ fn stats(c: &Calibrate, ui: &mut egui::Ui, st: &Value) {
             let (f0, thr) = (f(&st["fOpt"]), f(&st["threshold"]));
             let pts: Vec<[f64; 2]> = p["points"].as_array().into_iter().flatten().map(|q| [f(&q[0]), f(&q[1]) - f0]).collect();
             let pts = clip(pts, 5.0 * thr);
-            let (lo, hi) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q[0]), b.max(q[0])));
-            let line = Series { rgb: Some(pal.text_muted), dash: 1, width: 1.0, ..Series::line("threshold", vec![[lo, thr], [hi, thr]]) };
-            plot(ui, &format!("cal_prof_{id}"), &id, "Δ objective", &[Series::line(id.clone(), pts).styled(i, 0), line]);
+            // unnamed, so no legend over the curve's right arm: the x axis names the parameter
+            let line = span(pts.iter().map(|q| q[0])).map(|[lo, hi]| Series { rgb: Some(pal.text_muted), dash: 1, width: 1.0, ..Series::line("", vec![[lo, thr], [hi, thr]]) });
+            let text = format!("curve {} points{}", pts.len(), if line.is_some() { format!(", threshold at {}", crate::workspaces::num(thr)) } else { String::new() });
+            let series: Vec<Series> = std::iter::once(Series::line("", pts).styled(i, 0)).chain(line).collect();
+            let resp = plot(ui, &format!("cal_prof_{id}"), &id, "Δ objective", &series).response;
+            resp.widget_info(|| egui::WidgetInfo { current_text_value: Some(text.clone()), ..egui::WidgetInfo::labeled(egui::accesskit::Role::Image, true, format!("Profile plot: {id}")) });
         } else {
             let xs: Vec<f64> = p["values"].as_array().into_iter().flatten().map(f).filter(|x| x.is_finite()).collect();
             let (lo, hi) = xs.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(*x), b.max(*x)));
@@ -150,11 +158,13 @@ fn stats(c: &Calibrate, ui: &mut egui::Ui, st: &Value) {
             let mut count = vec![0.0; nb];
             for x in &xs { count[(((x - lo) / w) as usize).min(nb - 1)] += 1.0; }
             let bars = count.iter().enumerate().filter(|(_, n)| **n > 0.0).map(|(k, n)| Bar::new(lo + (k as f64 + 0.5) * w, *n).width(w)).collect();
-            Plot::new(format!("cal_boot_{id}")).x_axis_label(id.clone()).y_axis_label("replicates").show(ui, |pl| {
+            let text = format!("{} replicates in {} bars", xs.len(), count.iter().filter(|n| **n > 0.0).count());
+            let resp = Plot::new(format!("cal_boot_{id}")).x_axis_label(id.clone()).y_axis_label("replicates").show(ui, |pl| {
                 if refit(pl.ctx(), &format!("cal_boot_{id}")) { pl.set_auto_bounds(true); }
                 pl.bar_chart(BarChart::new(id.clone(), bars).color(series_color(i, dark)));
                 for k in ["lower", "upper"] { if let Some(x) = p[k].as_f64() { pl.vline(VLine::new("95% interval", x).color(pal.text_muted)); } }
-            });
+            }).response;
+            resp.widget_info(|| egui::WidgetInfo { current_text_value: Some(text.clone()), ..egui::WidgetInfo::labeled(egui::accesskit::Role::Image, true, format!("Bootstrap histogram: {id}")) });
         }
     });
 }
@@ -176,5 +186,21 @@ mod tests {
     fn profile_clipped_at_cap() {
         let c = super::clip(vec![[0.0, 100.0], [1.0, 0.0], [2.0, 20.0]], 10.0);
         assert_eq!(c, vec![[0.9, 10.0], [1.0, 0.0], [1.5, 10.0]]);
+    }
+
+    /// No x values, no span: the residual zero line and the profile threshold are left out, not drawn to ±inf.
+    #[test]
+    fn span_of_nothing_is_none() {
+        assert_eq!(super::span([].into_iter()), None);
+        assert_eq!(super::span([2.0, 0.5, 1.0].into_iter()), Some([0.5, 2.0]));
+    }
+
+    /// A profiled parameter with no points draws no threshold line.
+    #[test]
+    fn empty_profile_has_no_threshold() {
+        use egui_kittest::{Harness, kittest::{NodeT, Queryable}};
+        let st = json!({"kind": "profile", "fOpt": 1.0, "threshold": 1.92, "params": [{"id": "k1", "points": []}]});
+        let h = Harness::new_ui(|ui| super::stats(&super::super::Calibrate::default(), ui, &st));
+        assert_eq!(h.get_by_label("Profile plot: k1").accesskit_node().value(), Some("curve 0 points".into()));
     }
 }

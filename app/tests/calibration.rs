@@ -441,6 +441,9 @@ fn choose_scale(h: &mut Harness<'_, HwachaApp>, id: &str, scale: &str) {
 #[test]
 fn auto_log10_when_span_100() {
     let mut h = with_params("autolog");
+    // from a linear row: the suggested 0.003..30 is already log10
+    commit(&mut h, "k1 lower", "1");
+    assert_eq!(param(&h, "k1")["scale"], "lin");
     commit(&mut h, "k1 lower", "0.01");
     commit(&mut h, "k1 upper", "10");
     assert_eq!(param(&h, "k1")["scale"], "log10");
@@ -549,7 +552,9 @@ fn profile_view_shows_threshold() {
     h.get_by_label("Profile likelihood…").click();
     steps_until(&mut h, "the profile", |h| h.query_all_by_label_contains("k2: identifiable").next().is_some());
     assert!(h.query_all_by_label_contains("k1: identifiable").next().is_some());
-    assert!(h.query_all_by_label("threshold").next().is_some(), "the threshold series is drawn");
+    let v = h.get_by_label("Profile plot: k1").accesskit_node().value().expect("the profile plot's summary").to_string();
+    assert!(v.contains("threshold"), "the threshold line is drawn: {v}");
+    assert!(h.query_all_by_role_and_label(egui::accesskit::Role::CheckBox, "threshold").next().is_none(), "no legend entry over the curve");
 }
 
 /// Cancel stops a bootstrap and keeps the replicates done so far; Run works again.
@@ -574,6 +579,8 @@ fn bootstrap_cancel_returns_idle() {
     steps_until(&mut h, "the cancelled bootstrap", |h| h.query_all_by_label_contains("k1: median").next().is_some());
     assert!(!h.get_by_label("Run fit").accesskit_node().is_disabled());
     assert!(h.query_all_by_label_contains("cancelled: only the part that finished is shown").next().is_some(), "says the result is partial");
+    let v = h.get_by_label("Bootstrap histogram: k1").accesskit_node().value().expect("the histogram's summary").to_string();
+    assert!(!v.starts_with("0 replicates"), "the histogram has bars: {v}");
 }
 
 /// The fit plot's y range (the shared plot helper keeps the range shown).
@@ -731,4 +738,131 @@ fn save_mid_fit_keeps_consistent_pair() {
     h.get_by_label("Results").click();
     h.run_steps(4);
     assert_eq!(report(&h), rep, "the shown fit reads with the problem it was fitted on");
+}
+
+// ---------------------------------------------------------------- fix-results: parameter panel, Results tab, plots
+
+/// The accessible description of `label` (a disabled control's reason).
+fn why(h: &Harness<'_, HwachaApp>, label: &str) -> String {
+    h.get_by_label(label).accesskit_node().description().unwrap_or_default().to_string()
+}
+
+/// Open Bootstrap…, clear its Replicates field and type `n`.
+fn replicates(h: &mut Harness<'_, HwachaApp>, n: &str) {
+    if h.query_by_role_and_label(egui::accesskit::Role::TextInput, "Replicates").is_none() {
+        h.get_by_label("Bootstrap…").click();
+        h.run_steps(3);
+    }
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Replicates").click();
+    h.run_steps(2);
+    h.key_combination_modifiers(egui::Modifiers::COMMAND, &[egui::Key::A]);
+    h.key_press(egui::Key::Backspace);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Replicates").type_text(n);
+    h.run_steps(3);
+}
+
+/// A stale result's Apply would propose the old fit's model text: disabled, with the reason.
+#[test]
+fn apply_disabled_when_stale() {
+    let mut h = fitted("apply-stale");
+    assert!(!h.get_by_label("Apply to model…").accesskit_node().is_disabled());
+    let text = format!("{}\n// edited\n", h.state().editor_text());
+    h.state_mut().set_editor_text(&text);
+    h.run_steps(3);
+    assert!(h.get_by_label("Apply to model…").accesskit_node().is_disabled());
+    assert_eq!(why(&h, "Apply to model…"), "Model changed since this fit: fit it again first");
+}
+
+/// Relative weighting (the default) has no Python script: the button says so instead of failing on click.
+#[test]
+fn python_export_disabled_with_reason() {
+    let h = fitted("py-export");
+    assert!(h.get_by_label("Export Python script").accesskit_node().is_disabled());
+    assert_eq!(why(&h, "Export Python script"), "the Python script cannot express relative weighting");
+}
+
+/// The default optimizer's name shows in full at 1360x900.
+#[test]
+fn optimizer_label_not_truncated() {
+    let h = with_params("optimizer-width");
+    let w = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Optimizer").rect().width();
+    let st = h.ctx.global_style();
+    let text = h.ctx.fonts_mut(|f| f.layout_no_wrap("Levenberg-Marquardt".into(), egui::FontId::proportional(14.0), egui::Color32::WHITE).size().x);
+    let need = text + st.spacing.icon_spacing + st.spacing.icon_width + 2.0 * st.spacing.button_padding.x.round();
+    assert!(w >= need, "Optimizer is {w} wide, its label needs {need}");
+}
+
+/// The amber note goes on the next edit of its row, not before (another row's edit leaves it).
+#[test]
+fn note_clears_on_row_edit() {
+    let mut h = with_params("note-clear");
+    let note = "lower bound must be above zero for log10, scale set to linear";
+    commit(&mut h, "k1 lower", "0");
+    assert!(h.query_by_label(note).is_some());
+    set_cell(&mut h, "k2 start", "0.2");
+    assert!(h.query_by_label(note).is_some(), "another row's edit keeps the note");
+    set_cell(&mut h, "k1 start", "0.4");
+    assert!(h.query_by_label(note).is_none(), "the row's next edit clears its note");
+}
+
+/// A bound field shows six significant characters ("0.0035") without cutting them.
+#[test]
+fn bound_field_fits_six_chars() {
+    let mut h = with_params("bound-width");
+    set_cell(&mut h, "k1 lower", "0.0035");
+    let w = h.get_by_label("k1 lower").rect().width();
+    let text = h.ctx.fonts_mut(|f| f.layout_no_wrap("0.0035".into(), egui::FontId::proportional(14.0), egui::Color32::WHITE).size().x);
+    // TextInput's horizontal margin (control_padding_x / 2 each side) and a 1 pt caret
+    assert!(w >= text + 15.0, "k1 lower is {w} wide, 0.0035 needs {}", text + 15.0);
+}
+
+/// Profile and Bootstrap say why they are disabled: a profile or bootstrap already running, or a stale fit.
+#[test]
+fn stats_buttons_say_why() {
+    let mut h = fitted("stats-why");
+    replicates(&mut h, "100000");
+    h.get_by_label("Start bootstrap").click();
+    h.run_steps(3);
+    assert!(h.get_by_label("Profile likelihood…").accesskit_node().is_disabled());
+    assert_eq!(why(&h, "Profile likelihood…"), "Wait for the profile or bootstrap, or cancel it");
+    assert_eq!(why(&h, "Bootstrap…"), "Wait for the profile or bootstrap, or cancel it");
+    h.get_by_label("Cancel statistics").click();
+    steps_until(&mut h, "the cancelled bootstrap", |h| h.query_by_label("Cancel statistics").is_none());
+    let text = format!("{}\n// edited\n", h.state().editor_text());
+    h.state_mut().set_editor_text(&text);
+    h.run_steps(3);
+    assert_eq!(why(&h, "Bootstrap…"), "Model changed since this fit: fit it again first");
+}
+
+/// Replicates is a whole number: "1.5" does not start a bootstrap.
+#[test]
+fn bootstrap_replicates_whole_only() {
+    let mut h = fitted("boot-whole");
+    replicates(&mut h, "1.5");
+    assert!(h.get_by_label("Start bootstrap").accesskit_node().is_disabled());
+    replicates(&mut h, "2");
+    assert!(!h.get_by_label("Start bootstrap").accesskit_node().is_disabled());
+}
+
+/// A finished bootstrap's histograms, dark theme.
+#[test]
+fn bootstrap_snapshot_dark() {
+    let mut h = fitted("boot-snap");
+    replicates(&mut h, "40");
+    h.get_by_label("Start bootstrap").click();
+    steps_until(&mut h, "the bootstrap", |h| h.query_all_by_label_contains("k2: median").next().is_some() && h.query_by_label("Cancel statistics").is_none());
+    assert!(h.query_by_label("Bootstrap histogram: k1").is_some() && h.query_by_label("Bootstrap histogram: k2").is_some());
+    away(&mut h);
+    h.snapshot_options("calibration_bootstrap_dark", &SnapshotOptions::new().max_failed_pixels(400));
+}
+
+/// Imported +/- errors draw as error bars on the fit plot.
+#[test]
+fn error_bars_snapshot_dark() {
+    let mut h = pasted(false, "errbar-snap");
+    for (r, v) in [(1, "6.07 +/- 0.6"), (2, "3.68 +/- 0.6"), (3, "1.35 +/- 0.6")] { set_cell(&mut h, &format!("S1 (uM) row {r}"), v); }
+    steps_until(&mut h, "suggested parameters and validation", |h| h.query_by_label("Problem is valid.").is_some());
+    run_fit(&mut h);
+    away(&mut h);
+    h.snapshot_options("calibration_errorbars_dark", &SnapshotOptions::new().max_failed_pixels(400));
 }

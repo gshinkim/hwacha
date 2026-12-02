@@ -4,7 +4,7 @@ use super::{Calibrate, Param, f, muted, named, parse_num, s};
 use crate::workspaces::{AppCtx, num};
 use egui::{RichText, Role};
 use elegance::{Accent, Badge, BadgeTone, Button, ButtonSize, Callout, CalloutTone, Checkbox, Select, TextInput, Theme};
-use hwacha_engine::serde_json::json;
+use hwacha_engine::serde_json::{Value, json};
 
 /// FMX's optimizers (nitro). Differential Evolution and Particle Swarm are polished with Levenberg-Marquardt by default.
 const METHODS: [(&str, &str); 4] = [("lm", "Levenberg-Marquardt"), ("nelder", "Nelder-Mead"), ("de", "Differential Evolution"), ("pso", "Particle Swarm")];
@@ -59,7 +59,9 @@ fn header(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
             c.params = c.suggested.iter().cloned().chain(cond).collect();
         }
         let r = c.result.as_ref();
-        if ui.add(Button::new("Apply to model…").accent(Accent::Blue).enabled(r.is_some()).disabled_reason(r.is_none().then_some("No fit yet")))
+        // a stale result's antimony is the fit-time text: applying it would undo the edits since
+        let why = if r.is_none() { Some("No fit yet") } else if c.stale() { Some(super::results::STALE) } else { None };
+        if ui.add(Button::new("Apply to model…").accent(Accent::Blue).disabled_reason(why))
             .on_hover_text("Writes the fitted values into the model. Shows the change as a diff; nothing changes until you apply it").clicked() {
             let r = r.unwrap();
             let status = s(&r["status"]);
@@ -71,7 +73,7 @@ fn header(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
 
 /// A text field with an accessible name (the grid has no label above its fields).
 fn field(ui: &mut egui::Ui, text: &mut String, name: &str, salt: impl std::hash::Hash + std::fmt::Debug, hint: &str) -> egui::Response {
-    named(ui.add_sized([54.0, 22.0], TextInput::new(text).hint(hint).compact(true).desired_width(54.0).id_salt(salt)), Role::TextInput, name)
+    named(ui.add_sized([58.0, 22.0], TextInput::new(text).hint(hint).compact(true).desired_width(58.0).id_salt(salt)), Role::TextInput, name)
 }
 
 fn table(c: &mut Calibrate, ui: &mut egui::Ui) {
@@ -80,11 +82,12 @@ fn table(c: &mut Calibrate, ui: &mut egui::Ui) {
         return;
     }
     let fitted = c.result.as_ref().map(|r| r["parameters"].clone()).unwrap_or_default();
-    let mut note = None;
+    let (mut note, mut edited) = (None, None);
     egui::Grid::new("cal_pgrid").num_columns(8).spacing([8.0, 4.0]).striped(true).show(ui, |ui| {
         for h in ["Fit", "Parameter", "Initial", "Lower", "Upper", "Scale", "Fitted", "±"] { ui.label(muted(ui, h).small()); }
         ui.end_row();
         for (i, p) in c.params.iter_mut().enumerate() {
+            let before = (p.fit, p.value.clone(), p.lower.clone(), p.upper.clone(), p.log);
             ui.add(Checkbox::new(&mut p.fit, format!("fit {}", p.id)).hide_label());
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&p.id).monospace());
@@ -94,7 +97,6 @@ fn table(c: &mut Calibrate, ui: &mut egui::Ui) {
                     ui.add(Badge::new("heuristic", BadgeTone::Warning)).on_hover_text("Bounds suggested from the model value (value/100 to value*100), not from data. Check they are plausible.");
                 }
             });
-            let before = (p.lower.clone(), p.upper.clone());
             let left = field(ui, &mut p.value, &format!("{} start", p.id), ("cal_pv", i), "").lost_focus();
             // one grid cell each
             let mut bound_left = ui.add_enabled_ui(p.fit, |ui| field(ui, &mut p.lower, &format!("{} lower", p.id), ("cal_pl", i), "").lost_focus()).inner;
@@ -102,15 +104,16 @@ fn table(c: &mut Calibrate, ui: &mut egui::Ui) {
             let mut sc = if p.log { "log10" } else { "linear" }.to_string();
             if named(ui.add(Select::strings(("cal_ps", i), &mut sc, ["linear", "log10"]).enabled(p.fit).size(ButtonSize::Small).width(84.0)), Role::ComboBox, &format!("{} scale", p.id)).changed() {
                 (p.log, p.by_hand) = (sc == "log10", true);
-                if p.log && parse_num(&p.lower).is_some_and(|lo| lo <= 0.0) { (p.log, note) = (false, Some(LOG_LOWER.to_string())); }
+                if p.log && parse_num(&p.lower).is_some_and(|lo| lo <= 0.0) { (p.log, note) = (false, Some((i, LOG_LOWER.to_string()))); }
             }
-            if before != (p.lower.clone(), p.upper.clone()) && p.source != "condition" { p.source = "user".into(); }
+            if (&before.2, &before.3) != (&p.lower, &p.upper) && p.source != "condition" { p.source = "user".into(); }
             // the bounds act when their field is left, not per keystroke (typing "0.01" passes through "0"):
             // log10 with lower <= 0 reverts (said once), otherwise the bounds pick the scale
             if bound_left {
-                if p.log && parse_num(&p.lower).is_some_and(|lo| lo <= 0.0) { (p.log, note) = (false, Some(LOG_LOWER.to_string())); } else { p.rescale(); }
+                if p.log && parse_num(&p.lower).is_some_and(|lo| lo <= 0.0) { (p.log, note) = (false, Some((i, LOG_LOWER.to_string()))); } else { p.rescale(); }
             }
-            if (left || bound_left) && p.clamp() { note = Some(format!("initial value of {} moved into its bounds", p.id)); }
+            if (left || bound_left) && p.clamp() { note = Some((i, format!("initial value of {} moved into its bounds", p.id))); }
+            if before != (p.fit, p.value.clone(), p.lower.clone(), p.upper.clone(), p.log) { edited = Some(i); }
             let est = fitted.as_array().into_iter().flatten().find(|q| q["id"] == p.id.as_str());
             ui.label(RichText::new(est.map_or(String::new(), |q| num(f(&q["estimate"])))).monospace());
             // three significant digits: enough for an error
@@ -118,7 +121,10 @@ fn table(c: &mut Calibrate, ui: &mut egui::Ui) {
             ui.end_row();
         }
     });
-    if note.is_some() { c.note = note; }
+    // a note stays until the next edit of the row it is about
+    let row = egui::Id::unique("cal_note_row");
+    if edited.is_some() && edited == ui.data(|d| d.get_temp::<usize>(row)) { c.note = None; }
+    if let Some((i, n)) = note { c.note = Some(n); ui.data_mut(|d| d.insert_temp(row, i)); }
     // a row's own problem goes under the table, so no column of messages runs off the pane
     for p in &c.params {
         if let Some(m) = p.issue() { ui.label(RichText::new(format!("{}: {m}", p.id)).color(Theme::current(ui.ctx()).palette.red)); }
@@ -141,6 +147,11 @@ fn validation_line(c: &Calibrate, ui: &mut egui::Ui) {
     }
 }
 
+/// The running fit's line: objective evaluations so far and the best cost, SSR or, with estimated noise (gauss_nll), −log L.
+fn progress(l: Option<&Value>, lik: bool) -> String {
+    format!("evals {}  {} {}", l.map_or(0, |l| f(&l["evals"]) as u64), if lik { "−log L" } else { "SSR" }, l.map_or("…".into(), |l| num(f(&l["best"]))))
+}
+
 /// Optimizer [select] Max iter Tol / Polish, population, seed (global) / [Run] [Cancel] progress [More methods].
 fn run(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
     let running = c.fit.is_some();
@@ -150,7 +161,7 @@ fn run(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
             ui.label("Optimizer");
             // a More method, once picked, shows here too
             let opts = METHODS.iter().chain(MORE.iter().filter(|m| m.0 == c.method)).map(|(v, l)| (v.to_string(), *l)).collect::<Vec<_>>();
-            named(ui.add(Select::new("cal_method", &mut c.method).options(opts).width(180.0)), Role::ComboBox, "Optimizer");
+            named(ui.add(Select::new("cal_method", &mut c.method).options(opts)), Role::ComboBox, "Optimizer");
             ui.label("Max iter").on_hover_text("Iteration limit (global methods: generations); empty is the method's default");
             field(ui, &mut c.maxiter, "Max iterations", "cal_maxit", "auto");
             ui.label("Tol").on_hover_text("Tolerance: the local methods stop when the cost and the step change by less than this (relative)");
@@ -203,8 +214,7 @@ fn run(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 if running {
                     ui.spinner();
-                    let l = c.last.as_ref();
-                    ui.label(RichText::new(format!("iter {}  SSR {}", l.map_or(0, |l| f(&l["iter"]) as u64), l.map_or("…".into(), |l| num(f(&l["best"]))))).monospace());
+                    ui.label(RichText::new(progress(c.last.as_ref(), c.estimate)).monospace());
                 } else { validation_line(c, ui); }
             });
         });
@@ -212,4 +222,18 @@ fn run(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
     if let Some(n) = &c.note { ui.label(RichText::new(n).color(Theme::current(ui.ctx()).palette.amber)); }
     if let Some(e) = &c.error { Callout::new(CalloutTone::Danger).title("The fit did not run").body(e.clone()).tinted().show(ui, |_| {}); }
     ui.add_space(4.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use hwacha_engine::serde_json::json;
+
+    /// The engine's progress "iter" is its evaluation count, and under estimated noise the cost is −log L, not SSR.
+    #[test]
+    fn progress_says_evals_and_cost() {
+        let l = json!({"iter": 40, "evals": 40, "best": 2.5});
+        assert_eq!(super::progress(Some(&l), false), "evals 40  SSR 2.5");
+        assert_eq!(super::progress(Some(&l), true), "evals 40  −log L 2.5");
+        assert_eq!(super::progress(None, false), "evals 0  SSR …");
+    }
 }
