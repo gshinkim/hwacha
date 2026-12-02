@@ -486,3 +486,66 @@ fn script_refuses_dose() {
     let e = f(&Ctx::for_source(DOSE).unwrap(), &json!({"problem": p})).unwrap_err();
     assert!(e.message.contains("the Python script cannot express dose-response data"), "{}", e.message);
 }
+
+fn noisy_base() -> Value {
+    let mut p = base();
+    p["experiments"] = json!([noisy("e1", 0.05)]);
+    p
+}
+
+#[test]
+fn fmx_stats_match_formulas() {
+    // old sse payload: uniform weights, sigma 1, so weighted residuals are the raw residuals
+    let p = noisy_base();
+    let r = fit(&p);
+    let n = r["nPoints"].as_f64().unwrap();
+    let (mut ssr, mut ys) = (0.0, vec![]);
+    for s in ["S1", "S2"] {
+        for (res, y) in r["residuals"]["e1"][s].as_array().unwrap().iter().zip(p["experiments"][0]["observables"][s]["values"].as_array().unwrap()) {
+            ssr += res.as_f64().unwrap().powi(2);
+            ys.push(y.as_f64().unwrap());
+        }
+    }
+    let mean = ys.iter().sum::<f64>() / n;
+    let sst: f64 = ys.iter().map(|y| (y - mean).powi(2)).sum();
+    let k = 3.0;
+    let aic = n * (ssr / n).ln() + 2.0 * k;
+    let rel = |a: f64, b: f64| (a - b).abs() <= 1e-12 * b.abs().max(1e-300);
+    let got = |f: &str| r[f].as_f64().unwrap_or_else(|| panic!("{f}: {}", r[f]));
+    assert!(rel(got("ssr"), ssr), "{} {ssr}", r["ssr"]);
+    assert!(rel(got("ssr_aic"), aic), "{} {aic}", r["ssr_aic"]);
+    assert!(rel(got("ssr_aicc"), aic + 2.0 * k * (k + 1.0) / (n - k - 1.0)), "{}", r["ssr_aicc"]);
+    assert!(rel(got("r2"), 1.0 - ssr / sst), "{} {}", r["r2"], 1.0 - ssr / sst);
+    assert!(got("chi2") > 0.0 && r["iterations"].as_u64().unwrap() > 0 && r["converged"] == true, "{r}");
+    assert!(r["byObservable"]["e1"]["S2"]["r2"].as_f64().unwrap() > 0.9 && r["byObservable"]["e1"]["S1"]["rmse"].as_f64().is_some(), "{}", r["byObservable"]);
+    assert!(r["parameters"][0]["initial"] == 0.35 || (r["parameters"][0]["initial"].as_f64().unwrap() - 0.35).abs() < 1e-12);
+}
+
+#[test]
+fn log10_se_delta_method() {
+    let r = fit(&noisy_base());
+    let cov = r["cov"].as_array().unwrap();
+    for j in 0..2 {
+        let p = &r["parameters"][j];
+        let want = p["estimate"].as_f64().unwrap() * 10f64.ln() * cov[j * 2 + j].as_f64().unwrap().sqrt();
+        let se = p["se"].as_f64().unwrap();
+        assert!((se - want).abs() <= 1e-12 * want, "{se} {want}");
+    }
+}
+
+#[test]
+fn corr_diag_is_one() {
+    let r = fit(&noisy_base());
+    let c = r["corr"].as_array().unwrap();
+    assert_eq!(c.len(), 4);
+    for j in 0..2 { assert!((c[j * 2 + j].as_f64().unwrap() - 1.0).abs() < 1e-12, "{c:?}"); }
+}
+
+#[test]
+fn aicc_null_small_n() {
+    let y = synth(ANT, &TRUE, &[], &[0.0, 1.0, 2.0], &["S2"]).remove(0);
+    let p = json!({"experiments": [{"id": "e", "time": [0, 1, 2], "observables": {"S2": {"values": y}}, "weighting": "uniform"}],
+                   "parameters": params(&[("k1", 0.35), ("k2", 0.3)]), "method": "trf"});
+    let r = fit(&p);
+    assert!(r["ssr_aicc"].is_null() && r["ssr_aic"].is_f64() && r["nPoints"] == 3, "{r}");
+}

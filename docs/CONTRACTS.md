@@ -61,12 +61,18 @@ Problem (sent by UI, also the JSON export format):
 - `calib.suggestParameters` {} → {parameters:[...as above with boundSource]}
 - `calib.validate` {problem} → {ok, errors[], warnings[]}
 - `calib.fit` {problem} → progress {iter, best, evals, start?} → result:
-  `{status:"converged"|"maxiter"|"failed"|"cancelled", message, parameters:[{id,estimate,ci95:[lo,hi]|null,atBound}],
+  `{status:"converged"|"maxiter"|"failed"|"cancelled", message, parameters:[{id,estimate,initial,se|null,ci95:[lo,hi]|null,atBound}],
     cost, rmse, aic, aicc?, bic, nEvals, nFailures, runtimeSec, conditionNumber, starts:[{cost,status}],
     trajectories:{expId:{time:[...], obsId:[...]}} (dose experiments: {dose:[200 doses over the data's range], obsId:[steady states]}), residuals:{expId:{obsId:[...]}}, antimony:"<model with estimates>",
     sigma?:{expId:{obsId:σ}} (estimated sigmas), noise?:"how sigma was obtained", derivatives?:"sensitivities",
     noiseScale?:number (the scale above), share?:{expId:percent} (each experiment's weighted SSR / total × 100), objective:"sse"|"wlsq"|"gauss_nll" (what the weights
-    amount to: relative weights, only imported sds, or an estimated sigma); cost is the weighted SSR, or the nllh for gauss_nll}`
+    amount to: relative weights, only imported sds, or an estimated sigma); cost is the weighted SSR, or the nllh for gauss_nll,
+    ssr (weighted SSR), chi2 (weighted SSR with the relative sigmas rescaled by noiseScale), r2, byObservable:{expId:{obsId:{r2,rmse}}}
+    (r2 and rmse on raw residuals; overall r2 pools every measurement), ssr_aic (N ln(SSR/N) + 2K, K = fitted parameters + 1,
+    N = measurements; null when SSR = 0), ssr_aicc (ssr_aic + 2K(K+1)/(N-K-1); null when N ≤ K+1 or SSR = 0),
+    iterations (of the run that returned the estimate; global: generations, hybrid: generations + local iterations), converged:bool,
+    cov, corr (row-major over the fitted ids, on the fit scales (log10 for log parameters), from the engine's fisher with the
+    relative sigmas rescaled; null when the Jacobian or fisher fails), se (model units: sd, or value ln(10) sd_log10 for log10)}`
   (the optional fields come from engine methods; `aicc` comes from every method and is null when n ≤ k+1)
 - `calib.importPetab` {path} → {problem, antimony, notes[]} (PEtab YAML via the engine's PEtab reader; refused with reasons where Hwacha's problem cannot hold it)
 - `calib.script` {problem} → {python:"..."} (standalone `tellurium_nitro` + scipy reproduction for the user to run; not for pso/shade;

@@ -179,16 +179,16 @@ fn status(s: Status) -> &'static str {
     if s.converged() { "converged" } else { match s { Status::MaxEval => "maxiter", Status::Cancelled => "cancelled", _ => "failed" } }
 }
 
-/// One engine local run (trf, lm, nelder or lbfgsb) -> (x, status, why it stopped).
-fn local(run: &Run, m: &str, x0: &[f64], lb: &[f64], ub: &[f64], maxiter: Option<usize>, start: Option<usize>) -> (Vec<f64>, &'static str, &'static str) {
+/// One engine local run (trf, lm, nelder or lbfgsb) -> (x, status, why it stopped, iterations).
+fn local(run: &Run, m: &str, x0: &[f64], lb: &[f64], ub: &[f64], maxiter: Option<usize>, start: Option<usize>) -> (Vec<f64>, &'static str, &'static str, usize) {
     if m == "trf" || m == "lm" {
         let o = TrfOptions { max_nfev: maxiter.unwrap_or(0), ..Default::default() };
         let r = if m == "trf" { trf(&Lsq(run, start), x0, lb, ub, &o) } else { lm(&Lsq(run, start), x0, lb, ub, &o) };
-        return (r.x, status(r.status), r.status.message());
+        return (r.x, status(r.status), r.status.message(), r.nit);
     }
     if m == "nelder" {
         let r = nelder_mead(&Scalar(run, start), x0, lb, ub, &NmOptions { max_nfev: maxiter.unwrap_or(0), ..Default::default() });
-        return (r.x, status(r.status), r.status.message());
+        return (r.x, status(r.status), r.status.message(), r.nit);
     }
     // scipy's stopping rules, as Hwacha's lbfgsb always had (the engine's own defaults, ftol 1e-12 and gtol 1e-8,
     // end most fits on "no further decrease along the search direction" at the optimum)
@@ -198,7 +198,7 @@ fn local(run: &Run, m: &str, x0: &[f64], lb: &[f64], ub: &[f64], maxiter: Option
         LbfgsbStatus::Failed => Status::Failed, LbfgsbStatus::MaxIter | LbfgsbStatus::MaxEval => Status::MaxEval, LbfgsbStatus::Gtol => Status::Gtol,
         LbfgsbStatus::Ftol => Status::Ftol, LbfgsbStatus::LineSearch => Status::LineSearch, LbfgsbStatus::Cancelled => Status::Cancelled,
     };
-    (r.x, status(s), s.message())
+    (r.x, status(s), s.message(), r.nit)
 }
 
 /// Fit on the engine. `local_m`: trf, lm, nelder or lbfgsb (multistart, hybrid, ultra).
@@ -218,11 +218,12 @@ pub fn run(old: &Old, mp: &Mapped, method: &str, local_m: &str, opts: &Value, ct
     let np = old.ids.len();
     let full = |th: &[f64]| th.iter().chain(&mp.x0[np..]).copied().collect::<Vec<f64>>();
     let mut starts: Vec<Value> = vec![];
-    let (x, mut st, mut message) = match method {
+    // iterations: of the run that returned x (global: generations; hybrid: generations + local iterations)
+    let (x, mut st, mut message, iterations) = match method {
         "trf" | "lm" | "nelder" | "lbfgsb" => {
-            let (x, st, why) = local(&run, method, &mp.x0, &lb, &ub, maxiter, None);
+            let (x, st, why, it) = local(&run, method, &mp.x0, &lb, &ub, maxiter, None);
             starts.push(json!({"cost": run.cost(&x), "status": st}));
-            (x, st, why.to_string())
+            (x, st, why.to_string(), it)
         }
         "multistart" => {
             let k = (opts["starts"].as_f64().filter(|s| *s != 0.0).unwrap_or(20.0) as usize).max(1);
@@ -237,17 +238,17 @@ pub fn run(old: &Old, mp: &Mapped, method: &str, local_m: &str, opts: &Value, ct
             }
             let same = costs.iter().filter(|c| (*c - costs[b]).abs() <= 1e-6 * costs[b].abs().max(1.0)).count();
             let sampled = if sampler == "sobol" || sampler == "random" { sampler } else { "Latin hypercube (engine)" };
-            (res[b].0.clone(), res[b].1, format!("best of {} {local_m} starts ({same} reached the same cost; starts: {sampled}); global optimality not guaranteed", res.len()))
+            (res[b].0.clone(), res[b].1, format!("best of {} {local_m} starts ({same} reached the same cost; starts: {sampled}); global optimality not guaranteed", res.len()), res[b].3)
         }
         "ultra" => {
             // engine DE, k Sobol starts and the 5 best distinct candidates refined with the engine's local method
             let o = GlobalOptions { max_evals: Global::De.default_population(lb.len()) * maxiter.unwrap_or(1000), ..Default::default() };
             let gr = minimize(&Scalar(&run, None), Global::De, &lb, &ub, &[mp.x0.clone()], seed, &o)?;
-            let mut cands: Vec<(Vec<f64>, f64, &'static str, String)> = vec![(gr.x.clone(), run.h(gr.f), status(gr.status), "de".into())];
+            let mut cands: Vec<(Vec<f64>, f64, &'static str, String, usize)> = vec![(gr.x.clone(), run.h(gr.f), status(gr.status), "de".into(), gr.ngen)];
             let k = (opts["starts"].as_f64().filter(|s| *s != 0.0).unwrap_or(128.0) as usize).max(8);
             let pts = sample(old, k, "sobol", seed);
             let res: Vec<_> = pts.par_iter().enumerate().map(|(i, t)| local(&run, local_m, &full(t), &lb, &ub, maxiter, Some(i + 1))).collect();
-            cands.extend(res.into_iter().map(|(x, st, _)| { let c = run.cost(&x); (x, c, st, "sobol".to_string()) }));
+            cands.extend(res.into_iter().map(|(x, st, _, it)| { let c = run.cost(&x); (x, c, st, "sobol".to_string(), it) }));
             let mut order: Vec<usize> = (0..cands.len()).collect();
             order.sort_by(|a, b| cands[*a].1.total_cmp(&cands[*b].1));
             let mut picked: Vec<usize> = vec![];
@@ -257,12 +258,12 @@ pub fn run(old: &Old, mp: &Mapped, method: &str, local_m: &str, opts: &Value, ct
                 if picked.len() == 5 { break; }
             }
             let refined: Vec<_> = picked.par_iter().map(|&q| local(&run, local_m, &cands[q].0, &lb, &ub, maxiter, None)).collect();
-            cands.extend(refined.into_iter().map(|(x, st, _)| { let c = run.cost(&x); (x, c, st, format!("refine {local_m}")) }));
+            cands.extend(refined.into_iter().map(|(x, st, _, it)| { let c = run.cost(&x); (x, c, st, format!("refine {local_m}"), it) }));
             let b = (0..cands.len()).fold(0, |b, i| if cands[i].1 < cands[b].1 { i } else { b });
             let same = cands.iter().filter(|c| (c.1 - cands[b].1).abs() <= 1e-6 * cands[b].1.abs().max(1.0)).count();
             for c in cands.iter().filter(|c| c.2 != "cancelled") { starts.push(json!({"cost": c.1, "status": c.2, "stage": c.3, "estimate": c.0[..np]})); }
             (cands[b].0.clone(), cands[b].2, format!("ultra: differential evolution (engine) + {k} Sobol {local_m} starts, top {} refined; \
-                best found by {} ({same} of {} candidates reached it); global optimality not guaranteed", picked.len(), cands[b].3, cands.len()))
+                best found by {} ({same} of {} candidates reached it); global optimality not guaranteed", picked.len(), cands[b].3, cands.len()), cands[b].4)
         }
         _ => { // de, pso, shade; hybrid = de then a local fit from its best member
             let g = Global::parse(if method == "hybrid" { "de" } else { method })?;
@@ -273,15 +274,17 @@ pub fn run(old: &Old, mp: &Mapped, method: &str, local_m: &str, opts: &Value, ct
             let what = format!("{} ({}; {} generations, {} evaluations)", match g { Global::De => "differential evolution (engine DE/rand/1/bin)",
                 Global::Pso => "particle swarm (engine SPSO-2011)", Global::Shade => "SHADE" }, gr.status.message(), gr.ngen, gr.nfev);
             if method == "hybrid" && gst != "cancelled" {
-                let (x, st, why) = local(&run, local_m, &gr.x, &lb, &ub, maxiter, Some(1));
+                let (x, st, why, it) = local(&run, local_m, &gr.x, &lb, &ub, maxiter, Some(1));
                 starts.push(json!({"cost": run.cost(&x), "status": st, "stage": local_m}));
-                (x, st, format!("{what} then {local_m}: {why}; global optimality not guaranteed"))
-            } else { (gr.x, gst, format!("{what}; stochastic global search; global optimality not guaranteed")) }
+                (x, st, format!("{what} then {local_m}: {why}; global optimality not guaranteed"), gr.ngen + it)
+            } else { (gr.x, gst, format!("{what}; stochastic global search; global optimality not guaranteed"), gr.ngen) }
         }
     };
     if ctx.is_some_and(|c| c.cancelled()) { (st, message) = ("cancelled", "cancelled; returning best parameters evaluated so far".into()); }
     let mut out = summarize(old, mp, &run, &x, st.to_string(), message, starts);
     out["runtimeSec"] = json!(t0.elapsed().as_secs_f64());
+    out["iterations"] = json!(iterations);
+    out["converged"] = json!(out["status"] == "converged");
     Ok(out)
 }
 
@@ -330,7 +333,7 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
     };
     let cp = ci_p.as_ref().unwrap_or(p);
     let th = &x[..np];
-    let (mut cond, mut ci, mut why) = (None, vec![Value::Null; np], None::<String>);
+    let (mut cond, mut ci, mut why, mut fi) = (None, vec![Value::Null; np], None::<String>, None);
     match cp.evaluate(th, false, true) {
         Err(e) => why = Some(format!("the Jacobian could not be computed ({e})")),
         Ok(e) => {
@@ -341,8 +344,10 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
                 let sv = (jm.transpose() * &jm).svd(false, false).singular_values;
                 let c = sv.max() / sv.min();
                 if c.is_finite() { cond = Some(c); } else { why = why.or(Some("J^T J is singular (condition number not finite)".into())); }
+                // covariance and correlation whenever the Jacobian is finite; intervals only when well-conditioned
+                let f = fisher(cp, th, 0.95);
                 if c.is_finite() && c < COND_MAX && n > np {
-                    match fisher(cp, th, 0.95) {
+                    match &f {
                         Ok(f) => for j in (0..np).filter(|&j| f.identifiable[j]) {
                             let h = f.upper[j] - th[j];
                             let (mut lo, mut hi) = (th.to_vec(), th.to_vec());
@@ -350,9 +355,10 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
                             hi[j] += h;
                             ci[j] = json!([old.to_x(&lo)[j], old.to_x(&hi)[j]]);
                         },
-                        Err(e) => why = Some(e),
+                        Err(e) => why = Some(e.clone()),
                     }
                 }
+                fi = f.ok();
             }
         }
     }
@@ -362,11 +368,37 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
         else if let Some(w) = &why { message += &format!("; confidence intervals withheld: {w}"); }
     } else { message += &format!("; confidence intervals withheld: {}", why.as_deref().unwrap_or("no condition number")); }
 
-    let xs = old.to_x(th);
+    let (xs, x0) = (old.to_x(th), old.to_x(&old.theta0));
     let params: Vec<Value> = old.ids.iter().enumerate().map(|(j, id)| {
         let span = old.hi[j] - old.lo[j];
-        json!({"id": id, "estimate": xs[j], "ci95": ci[j], "atBound": th[j] - old.lo[j] <= 1e-3 * span || old.hi[j] - th[j] <= 1e-3 * span})
+        // standard error in model units: the delta method for log10 (value ln(10) sd_log10)
+        let se = fi.as_ref().map_or(Value::Null, |f| num(if old.log[j] { xs[j] * std::f64::consts::LN_10 * f.sd[j] } else { f.sd[j] }));
+        json!({"id": id, "estimate": xs[j], "initial": x0[j], "se": se, "ci95": ci[j], "atBound": th[j] - old.lo[j] <= 1e-3 * span || old.hi[j] - th[j] <= 1e-3 * span})
     }).collect();
+    let nums = |v: &[f64]| json!(v.iter().map(|v| num(*v)).collect::<Vec<_>>());
+
+    // FMX statistics: ssr, chi2 and the ssr AIC / AICc on weighted residuals (chi2 with the relative sigmas
+    // rescaled), r2 and rmse on raw residuals, overall and per observable
+    let chi2 = table.as_ref().map(|t| t.iter().zip(&mp.rel).map(|(r, rel)| (r[4] / if *rel { scale } else { 1.0 }).powi(2)).sum::<f64>());
+    let r2_rmse = |rows: &[&[f64; 5]]| {
+        let m = rows.len() as f64;
+        let mean = rows.iter().map(|r| r[0]).sum::<f64>() / m;
+        let (res, tot) = rows.iter().fold((0.0, 0.0), |(a, b), r| (a + r[3] * r[3], b + (r[0] - mean).powi(2)));
+        json!({"r2": num(1.0 - res / tot), "rmse": num((res / m).sqrt())})
+    };
+    let (mut by_obs, mut r2) = (Map::new(), Value::Null);
+    if let Some(t) = &table {
+        r2 = r2_rmse(&t.iter().collect::<Vec<_>>())["r2"].take();
+        for (ei, e) in old.exps.iter().enumerate() {
+            let mut m = Map::new();
+            for (oi, o) in e.obs.iter().enumerate() {
+                m.insert(o.id.clone(), r2_rmse(&mp.at.iter().zip(t).filter(|(a, _)| a.0 == ei && a.1 == oi).map(|(_, r)| r).collect::<Vec<_>>()));
+            }
+            by_obs.insert(e.id.clone(), Value::Object(m));
+        }
+    }
+    // N ln(SSR/N) + 2K is the AIC of the Gaussian log-likelihood -N/2 ln(SSR/N) (constants dropped), K = np + 1
+    let fmx = wssr.filter(|s| *s > 0.0 && n > 0).map(|s| information_criteria(-0.5 * n as f64 * (s / n as f64).ln(), np + 1, n));
 
     // trajectories: the observables on a fine grid, from the engine (sigma fixed, no objective)
     let mut tdef = mp.def.clone();
@@ -435,7 +467,10 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
            "aic": ic.map(|c| num(c.0)), "aicc": ic.map(|c| num(c.1)), "bic": ic.map(|c| num(c.2)),
            "nEvals": run.evals.load(Relaxed), "nFailures": nf, "conditionNumber": cond, "starts": starts,
            "trajectories": traj, "residuals": resid, "nPoints": n, "objective": old.objective,
-           "sigma": sig, "noise": noise, "derivatives": "sensitivities", "share": share, "noiseScale": num(scale)})
+           "sigma": sig, "noise": noise, "derivatives": "sensitivities", "share": share, "noiseScale": num(scale),
+           "ssr": wssr, "chi2": chi2.map(num), "r2": r2, "byObservable": by_obs,
+           "ssr_aic": fmx.map(|c| num(c.0)), "ssr_aicc": fmx.map(|c| num(c.1)),
+           "cov": fi.as_ref().map(|f| nums(&f.cov)), "corr": fi.as_ref().map(|f| nums(&f.corr))})
 }
 
 /// calib.importPetab: a PEtab problem (YAML; v1 or v2, read by the engine's `fit::petab::load`) as Hwacha's
