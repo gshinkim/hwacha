@@ -206,8 +206,35 @@ pub fn reset_view_button(ui: &mut egui::Ui) {
     if ui.add(elegance::Button::icon_text(elegance::glyphs::REFRESH, "Reset view").outline()).on_hover_text("Fit every plot to its data again (or double-click a plot)").clicked() { reset_all_views(ui.ctx()); }
 }
 
+/// The plot background picked in Preferences (#45), set each frame from Settings; `None` = the theme's.
+pub fn plot_bg(ctx: &egui::Context) -> Option<egui::Color32> { ctx.data(|d| d.get_temp(egui::Id::unique("plot_bg"))) }
+/// Palette and dark flag to draw a plot with: the light or dark theme's, whichever reads on the plot background.
+/// The palette's `card` is the background itself.
+pub fn plot_palette(ctx: &egui::Context) -> (elegance::Palette, bool) {
+    let Some(bg) = plot_bg(ctx) else { return (Theme::current(ctx).palette, ctx.global_style().visuals.dark_mode) };
+    let light = bg.r() as u32 * 299 + bg.g() as u32 * 587 + bg.b() as u32 * 114 > 128_000; // perceived brightness
+    let mut p = crate::app::theme(light).palette;
+    p.card = bg;
+    (p, !light)
+}
+/// True when plot colours should be the dark theme's.
+pub fn plot_dark(ctx: &egui::Context) -> bool { plot_palette(ctx).1 }
+/// Draw an egui_plot inside `f` on the plot background: axes, grid, legend and text switch to colours that read on it.
+pub fn on_plot_bg<R>(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let Some(bg) = plot_bg(ui.ctx()) else { return f(ui) };
+    let (pal, dark) = plot_palette(ui.ctx());
+    egui::Frame::NONE.fill(bg).show(ui, |ui| {
+        let v = ui.visuals_mut();
+        (v.dark_mode, v.extreme_bg_color, v.override_text_color, v.widgets.noninteractive.bg_stroke.color) = (dark, bg, Some(pal.text), pal.border);
+        f(ui)
+    }).inner
+}
+
 /// `grid`: the grid's opacity (1 = default), `None` hides it.
 pub fn plot_y(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series], y_range: Option<[f64; 2]>, grid: Option<f32>) -> egui_plot::PlotResponse<()> {
+    on_plot_bg(ui, |ui| plot_y_on(ui, id, x_label, y_label, series, y_range, grid))
+}
+fn plot_y_on(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series], y_range: Option<[f64; 2]>, grid: Option<f32>) -> egui_plot::PlotResponse<()> {
     let dark = ui.visuals().dark_mode;
     let key = egui::Id::unique((id, "y_fixed"));
     let was_fixed = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or(key, false), y_range.is_some()));

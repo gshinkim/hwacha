@@ -317,8 +317,9 @@ impl Bifurcation {
 
     fn diagram(&mut self, ui: &mut egui::Ui) {
         let yi = self.ran.1.iter().position(|s| *s == self.y).or_else(|| self.species.iter().position(|s| *s == self.y)).unwrap_or(0);
-        let theme = Theme::current(ui.ctx());
-        let dark = ui.visuals().dark_mode;
+        let mut theme = Theme::current(ui.ctx());
+        theme.palette = super::plot_palette(ui.ctx()).0; // marks and text over the plot read on its background (#45)
+        let dark = crate::workspaces::plot_dark(ui.ctx());
         let line_c = series_color(0, dark);
         let mark_c = theme.palette.text;
         let empty = self.branches.iter().all(|b| b.pts.is_empty());
@@ -327,7 +328,7 @@ impl Bifurcation {
         let special = &self.special;
         let sy = |s: &Value| s["u"][yi].as_f64().unwrap_or(f64::NAN);
         let fit = std::mem::take(&mut self.fit) | super::refit(ui.ctx(), "bif_plot");
-        let resp = Plot::new("bif_plot").id(egui::Id::unique("bif_plot"))
+        let resp = super::on_plot_bg(ui, |ui| Plot::new("bif_plot").id(egui::Id::unique("bif_plot"))
             .legend(Legend::default().position(Corner::LeftTop))
             .x_axis_label(&self.ran.0).y_axis_label(&self.y)
             .label_formatter(|h| {
@@ -363,7 +364,7 @@ impl Bifurcation {
                         plot.points(Points::new("", vec![at]).shape(MarkerShape::Circle).color(theme.palette.amber).filled(false).radius(10.0));
                     }
                 }
-            });
+            }));
         // labels painted in screen space: up and right of the marker, clear of the curve and the
         // selection ring, and not part of the plot's auto-bounds
         let painter = ui.painter_at(resp.response.rect);

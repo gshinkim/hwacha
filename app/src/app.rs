@@ -218,6 +218,8 @@ impl HwachaApp {
     pub fn show(&mut self, ui: &mut egui::Ui) {
         let light = self.st.settings.light;
         theme(light).install(ui.ctx());
+        let bg = egui::Id::unique("plot_bg"); // read by workspaces::plot_bg
+        ui.ctx().data_mut(|d| match self.st.settings.plot_bg { Some([r, g, b]) => { d.insert_temp(bg, egui::Color32::from_rgb(r, g, b)); } None => { d.remove::<egui::Color32>(bg); } });
         let pal = Theme::current(ui.ctx()).palette;
         let st = &mut self.st;
         st.poll(ui.ctx());
@@ -964,6 +966,16 @@ impl State {
                 font_spin(ui, &mut self.settings.editor_font);
             });
             ui.add(elegance::Checkbox::new(&mut self.settings.auto_simulate, "Simulate an example as soon as it is selected"));
+            // a white plot for figures in a paper, on either theme (#45)
+            let mut own = self.settings.plot_bg.is_some();
+            ui.horizontal(|ui| {
+                ui.add(elegance::Checkbox::new(&mut own, "Plot background"));
+                if !own { self.settings.plot_bg = None; return; }
+                let [r, g, b] = *self.settings.plot_bg.get_or_insert([255; 3]);
+                let mut c = egui::Color32::from_rgb(r, g, b);
+                if ui.add(elegance::ColorPicker::new("plot_bg", &mut c)).changed() { self.settings.plot_bg = Some([c.r(), c.g(), c.b()]); }
+                if ui.add(Button::new("White").outline()).clicked() { self.settings.plot_bg = Some([255; 3]); }
+            });
         });
         self.prefs = open;
         if self.settings != before { let _ = self.store.save_settings(&self.settings); }
