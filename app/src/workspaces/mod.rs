@@ -188,7 +188,7 @@ pub fn series_color(i: usize, dark: bool) -> egui::Color32 {
 /// A line chart with legend (click an entry to hide it), drag to pan, scroll/pinch to zoom,
 /// double-click to reset, and a hover readout of the nearest point.
 pub fn plot(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series]) -> egui_plot::PlotResponse<()> {
-    plot_y(ui, id, x_label, y_label, series, None, Some(1.0))
+    plot_y(ui, id, x_label, y_label, series, None, Some(Grid::default()))
 }
 
 /// [`plot`] with the y axis held at `y_range` (no vertical pan or zoom); `None` autoscales it again.
@@ -232,11 +232,30 @@ pub fn on_plot_bg<R>(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui) -> R) -> R
     }).inner
 }
 
-/// `grid`: the grid's opacity (1 = default), `None` hides it.
-pub fn plot_y(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series], y_range: Option<[f64; 2]>, grid: Option<f32>) -> egui_plot::PlotResponse<()> {
+/// The plot grid: its opacity (1 = egui_plot's own look), its vertical (x) and horizontal (y) lines, and the minor lines.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grid { pub strength: f32, pub x: bool, pub y: bool, pub minor: bool }
+impl Default for Grid { fn default() -> Self { Grid { strength: 1.0, x: true, y: true, minor: true } } }
+
+/// egui_plot's own grid (powers of 10). Without `minor`, only the lines at numbered ticks: a mark closer than
+/// `label_px` (egui_plot's label spacing for the axis) to the next of its size gets step 0, so neither the grid nor
+/// the axis draws it. The axis numbers come from the same marks and only ever label the wider ones, so they stay.
+fn grid_spacer(minor: bool, label_px: f64) -> impl Fn(egui_plot::GridInput) -> Vec<egui_plot::GridMark> {
+    let base = egui_plot::log_grid_spacer(10);
+    move |input: egui_plot::GridInput| {
+        // base_step_size is egui_plot's 8 px minimum grid spacing, in plot units
+        let px = 8.0 / input.base_step_size;
+        let mut marks = base(input);
+        if !minor { for m in &mut marks { if m.step_size * px <= label_px { m.step_size = 0.0; } } }
+        marks
+    }
+}
+
+/// `grid`: which grid lines and how strong; `None` hides it.
+pub fn plot_y(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series], y_range: Option<[f64; 2]>, grid: Option<Grid>) -> egui_plot::PlotResponse<()> {
     on_plot_bg(ui, |ui| plot_y_on(ui, id, x_label, y_label, series, y_range, grid))
 }
-fn plot_y_on(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series], y_range: Option<[f64; 2]>, grid: Option<f32>) -> egui_plot::PlotResponse<()> {
+fn plot_y_on(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series], y_range: Option<[f64; 2]>, grid: Option<Grid>) -> egui_plot::PlotResponse<()> {
     let dark = ui.visuals().dark_mode;
     let key = egui::Id::unique((id, "y_fixed"));
     let was_fixed = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or(key, false), y_range.is_some()));
@@ -249,7 +268,11 @@ fn plot_y_on(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: 
     egui_plot::Plot::new(id)
         .allow_drag([true, free]).allow_zoom([true, free])
         // ponytail: egui_plot 0.38 strokes grid lines at a fixed 1 px, so only opacity is adjustable
-        .show_grid(grid.is_some()).grid_color(ui.visuals().text_color().gamma_multiply(grid.unwrap_or(1.0)))
+        .show_grid(grid.map_or([false, false], |g| [g.x, g.y]))
+        .grid_color(ui.visuals().text_color().gamma_multiply(grid.map_or(1.0, |g| g.strength)))
+        // egui_plot's label spacing: 60 px on x (labels are wide), 20 px on y
+        .x_grid_spacer(grid_spacer(grid.is_none_or(|g| g.minor), 60.0))
+        .y_grid_spacer(grid_spacer(grid.is_none_or(|g| g.minor), 20.0))
         .legend(egui_plot::Legend::default().position(egui_plot::Corner::RightTop).text_style(egui::TextStyle::Small))
         .x_axis_label(x_label)
         .y_axis_label(y_label)
