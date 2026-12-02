@@ -154,6 +154,22 @@ fn gillespie_runs_kept() {
     assert_eq!(hwacha_engine::gillespie(vol, &TimeCourseRequest { stochastic: Some(Stochastic::default()), ..tc(&["S1"]) }, &NO).unwrap().rows[0][1], 20.0);
 }
 
+/// A run used to hang: J3's k3*S2*S2 stays positive at S2 = 1, so S2 went -1, -3, ... and the
+/// propensity grew until time stopped moving. Amounts stay >= 0 now, and a real blow-up stops with a message.
+#[test]
+fn gillespie_no_hang() {
+    let m = "J0: S2 -> S1+S2; k0*S2; J1: S0 -> S2+S0; k1*S0; J2: S1 -> S2+S2; k2*S1;
+J3: S2 + S2 -> S0; k3*S2*S2; J4: S0 + S1 -> S1; k4*S0*S1; J5: S2 + S1 -> S1; k5*S2*S1;
+k0 = 21.687531065174966; k1 = 216.94299320358684; k2 = 9.039435011673994;
+k3 = 38.895226144954194; k4 = 5.154621647781178; k5 = 43.47092825312671; S0 = 1.0; S1 = 5.0; S2 = 9.0";
+    let p = |n| TimeCourseRequest { end_time: 20.0, number_of_points: 201, stochastic: Some(Stochastic { replicates: n, seed: 1 }), ..tc(&["S0", "S1", "S2"]) };
+    let g = hwacha_engine::gillespie(m, &p(8), &NO).unwrap();
+    assert!(g.rows.iter().all(|r| r[1..4].iter().all(|&v| v >= 0.0)), "amounts never negative");
+    let boom = "J1: S -> S + S; k*S; k = 50; S = 10"; // 10 e^(50 t): unbounded
+    let e = hwacha_engine::gillespie(boom, &TimeCourseRequest { selection_list: vec!["S".into()], ..p(1) }, &NO).unwrap_err();
+    assert!(e.message.contains("without bound"), "{e}");
+}
+
 #[test]
 fn registry_and_ctx() {
     let reg = Registry::new(vec![hwacha_engine::handlers()]);

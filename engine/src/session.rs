@@ -2,7 +2,7 @@
 //! plus loadModel / timeCourse (ODE and Gillespie) / steadyState with the same rules and messages.
 //! Non-finite numbers stay NaN/inf in these structs (the GUI shows a gap).
 use crate::Error;
-use roadrunner_nitro::rr::{Matrix, RoadRunner};
+use roadrunner_nitro::rr::{Matrix, RoadRunner, Value};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -261,6 +261,11 @@ fn time_first(names: &[String]) -> Vec<String> {
     std::iter::once("time".to_string()).chain(names.iter().filter(|s| *s != "time").cloned()).collect()
 }
 
+/// Reaction firings allowed in one output interval of one run (~1 s of engine time). More means a
+/// species grows without bound, and the run would never reach the end time.
+/// ponytail: a fixed cap, a setting if a real model needs more.
+pub const MAX_FIRINGS_PER_INTERVAL: i64 = 10_000_000;
+
 /// Gillespie SSA on a fixed grid, by the engine's ensemble (`gillespie_runs`); species in amounts. n > 1 returns the mean plus
 /// "X + sd" / "X - sd" species columns. On cancel it stops and returns the replicates done so far.
 pub fn gillespie(source: &str, p: &TimeCourseRequest, cancel: &AtomicBool) -> Result<TimeCourse, Error> {
@@ -286,6 +291,11 @@ pub fn gillespie_with_progress(source: &str, p: &TimeCourseRequest, traces: usiz
     let s: Vec<String> = selectors(&g, &sel).into_iter()
         .map(|x| x.strip_prefix('[').and_then(|y| y.strip_suffix(']')).map_or(x.clone(), str::to_string)).collect();
     g.set_selections(&s)?;
+    // a rate like k*S*S stays positive at S = 1: without this, S2 + S2 -> .. took S to -1, -3, .. and
+    // the growing rate froze time. Blocking such a firing is the same process with that rate 0 there.
+    let gi = g.integrator_named("gillespie").unwrap();
+    gi.set("nonnegative", Value::Bool(true))?;
+    gi.set("maximum_num_steps", Value::Int(MAX_FIRINGS_PER_INTERVAL))?;
     // The engine's ensemble (run i: seed + i, all cores) has no cancel hook: call it a core-count
     // chunk at a time and check between chunks.
     // Replicate i keeps its old stream: rr.simulate after set_seed(s) draws from s + 0x9E37_79B9_7F4A_7C15
@@ -296,7 +306,10 @@ pub fn gillespie_with_progress(source: &str, p: &TimeCourseRequest, traces: usiz
     while runs.len() < n && !cancel.load(Ordering::Relaxed) {
         let m = chunk.min(n - runs.len());
         let y = g.gillespie_runs(m, p.start_time, p.end_time, nrow, Some(base.wrapping_add(runs.len() as u64)))?;
-        if y.iter().any(|v| v.is_nan()) { return Err(Error::runtime("A Gillespie replicate failed (non-finite values).")); }
+        if y.iter().any(|v| v.is_nan()) {
+            return Err(Error::runtime(format!("A run was stopped: it fired more than {MAX_FIRINGS_PER_INTERVAL} reactions in one output \
+                interval (a species grows without bound) or a rate went non-finite. Try a shorter End time, or check the rate laws.")));
+        }
         runs.extend(y.chunks(nrow * ncol).map(|r| r.chunks(ncol).map(<[f64]>::to_vec).collect()));
         progress(runs.len(), n);
     }
