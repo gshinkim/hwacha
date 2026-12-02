@@ -106,6 +106,26 @@ impl Store {
     /// Where saved assistant chats live.
     pub fn chats_dir(&self) -> PathBuf { self.root.join("chats") }
     fn path(&self, id: &str) -> PathBuf { self.dir().join(format!("{id}.json")) }
+    /// User example models (#42): model files dropped here join the bundled examples, under "User".
+    pub fn examples_dir(&self) -> PathBuf { self.root.join("examples") }
+    /// Bundled examples, then the user's (sorted by name).
+    pub fn examples(&self) -> Vec<Example> {
+        let mut user: Vec<Example> = std::fs::read_dir(self.examples_dir()).into_iter().flatten().flatten().map(|e| e.path())
+            .filter(|p| p.extension().and_then(|x| x.to_str()).is_some_and(|x| USER_EXT.contains(&x.to_lowercase().as_str())))
+            .filter_map(|p| Some(Example { name: format_name(p.file_name()?.to_str()?), text: "", preset: None, x_axis: None, path: Some(p) }))
+            .collect();
+        user.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut v = examples();
+        v.append(&mut user);
+        v
+    }
+    /// Save `text` as a user example named `base` (or `base 2`, ...); returns the file written.
+    pub fn add_example(&self, base: &str, text: &str) -> std::io::Result<PathBuf> {
+        let (dir, base) = (self.examples_dir(), base.replace(['/', '\\', ':'], "-"));
+        let path = (1..).map(|i| dir.join(if i == 1 { format!("{base}.ant") } else { format!("{base} {i}.ant") })).find(|p| !p.exists()).unwrap();
+        write_atomic(&path, text.as_bytes())?;
+        Ok(path)
+    }
 
     pub fn settings(&self) -> Settings {
         std::fs::read(self.root.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
@@ -152,8 +172,17 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
-/// Bundled example: display name, text, time-course preset (start, end, points), x axis.
-pub struct Example { pub name: String, pub text: &'static str, pub preset: Option<(f64, f64, usize)>, pub x_axis: Option<&'static str> }
+/// Example: display name, text, time-course preset (start, end, points), x axis; `path` = a user example, read when loaded.
+pub struct Example { pub name: String, pub text: &'static str, pub preset: Option<(f64, f64, usize)>, pub x_axis: Option<&'static str>, pub path: Option<PathBuf> }
+impl Example {
+    /// The model as Antimony: the bundled text, or the user's file (SBML converted).
+    pub fn model(&self) -> Result<String, String> {
+        let Some(p) = &self.path else { return Ok(self.text.into()) };
+        let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        if p.extension().is_some_and(|e| e == "xml" || e == "sbml") { hwacha_sbml_import::sbml_to_antimony(&text).map(|i| i.antimony) } else { Ok(text) }
+    }
+}
+const USER_EXT: [&str; 5] = ["ant", "antimony", "txt", "xml", "sbml"];
 
 macro_rules! ex { ($f:literal) => { ($f, include_str!(concat!("../assets/examples/", $f))) } }
 const FILES: &[(&str, &str)] = &[
@@ -193,7 +222,7 @@ pub fn examples() -> Vec<Example> {
     FILES.iter().map(|(f, text)| {
         let stem = f.split('.').next().unwrap();
         let p = PRESETS.iter().find(|p| p.0 == stem);
-        Example { name: format_name(f), text, preset: p.map(|p| (p.1, p.2, p.3)), x_axis: p.and_then(|p| p.4) }
+        Example { name: format_name(f), text, preset: p.map(|p| (p.1, p.2, p.3)), x_axis: p.and_then(|p| p.4), path: None }
     }).collect()
 }
 
@@ -244,6 +273,25 @@ mod tests {
         while !p.sliders.is_empty() { moved |= p.remove_slider(0); }
         assert!(moved);
         assert_eq!(p.no_slider, ["a", "b"]);
+    }
+
+    /// #42: files in the user examples folder are listed after the bundled ones and load from disk.
+    #[test]
+    fn user_examples() {
+        let dir = std::env::temp_dir().join(format!("hwacha-ex-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Store::new(Some(dir.clone()));
+        assert_eq!(s.examples().len(), examples().len());
+        let p = s.add_example("my-class-model", "A -> B; k*A; k = 1; A = 1").unwrap();
+        assert_eq!(s.add_example("my-class-model", "x = 1").unwrap().file_name().unwrap(), "my-class-model 2.ant");
+        std::fs::write(s.examples_dir().join("notes.md"), "not a model").unwrap();
+        let ex = s.examples();
+        assert_eq!(ex.len(), examples().len() + 2);
+        let u = ex.iter().find(|e| e.path.as_ref() == Some(&p)).unwrap();
+        assert_eq!((u.name.as_str(), u.model().unwrap().as_str()), ("My Class Model", "A -> B; k*A; k = 1; A = 1"));
+        std::fs::remove_file(&p).unwrap();
+        assert_eq!(s.examples().len(), examples().len() + 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
