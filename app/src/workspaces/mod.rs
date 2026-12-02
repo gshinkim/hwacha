@@ -54,7 +54,7 @@ mod bifurcation;
 mod calibration;
 mod pathway;
 pub mod stochastic;
-mod validation;
+pub(crate) mod validation;
 use crate::jobs::Runner;
 pub use crate::jobs::Job;
 use elegance::{BadgeTone, Theme, Toast};
@@ -133,6 +133,9 @@ impl Series {
     pub fn styled(mut self, color: usize, dash: u8) -> Series { (self.color, self.dash) = (Some(color), dash); self }
 }
 
+/// The colour `s` is drawn in at list position `i`: the plot, the colour list and the data table all use this.
+pub fn color_of(s: &Series, i: usize, dark: bool) -> egui::Color32 { s.rgb.unwrap_or_else(|| series_color(s.color.unwrap_or(i), dark)) }
+
 /// Categorical series colours (Okabe-Ito first), readable on both elegance palettes; repeats after 12.
 pub fn series_color(i: usize, dark: bool) -> egui::Color32 {
     const DARK: [u32; 12] = [0x56B4E9, 0xE69F00, 0x009E73, 0xF0E442, 0xCC79A7, 0xD55E00, 0x7FA6FF, 0xBBBBBB, 0x9EDC6B, 0xFF8FA3, 0x4FD1C5, 0xC9A2FF];
@@ -170,7 +173,7 @@ pub fn plot_y(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series:
                 None => {}
             }
             for (i, s) in series.iter().enumerate() {
-                let c = s.rgb.unwrap_or_else(|| series_color(s.color.unwrap_or(i), dark));
+                let c = color_of(s, i, dark);
                 let pts: egui_plot::PlotPoints = s.points.clone().into();
                 if s.markers {
                     p.add(egui_plot::Points::new(s.name.clone(), pts).color(c).radius(2.5));

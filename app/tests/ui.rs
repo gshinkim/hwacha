@@ -446,3 +446,35 @@ fn graph_options_many_series() {
     h.run_steps(2);
     assert!(h.query_by_label("Fix y-axis").is_none(), "Escape closes the pane");
 }
+
+/// Measured data over the plot: a column named like a curve is drawn in exactly that curve's colour,
+/// also after the user picks one; other columns take the next palette colour.
+#[test]
+fn data_overlay_matches_curve_colours() {
+    let mut h = harness("data", false);
+    settle(&mut h);
+    h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = 10\nB = 0\n");
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    let d = hwacha_engine::serde_json::json!({"time": [0.0, 1.0, 2.0], "series": {"B": [0.0, null, 6.3], "C": [1.0, 2.0, 3.0]}});
+    h.state_mut().project_mut().unwrap().data = Some(("obs.csv".into(), d));
+    let colour = |h: &Harness<'_, HwachaApp>, name: &str| {
+        let s = h.state().plotted();
+        let i = s.iter().position(|s| s.name == name).unwrap_or_else(|| panic!("{name} not plotted"));
+        hwacha::workspaces::color_of(&s[i], i, true)
+    };
+    let b = h.state().plotted().into_iter().find(|s| s.name == "B (data)").unwrap();
+    assert!(b.markers && b.points == [[0.0, 0.0], [2.0, 6.3]], "markers, missing cell skipped: {:?}", b.points);
+    assert_eq!(colour(&h, "B (data)"), colour(&h, "B"));
+    assert_eq!(colour(&h, "C (data)"), hwacha::workspaces::series_color(2, true), "unmatched: next palette colour");
+    h.state_mut().project_mut().unwrap().colors.insert("B".into(), [255, 0, 0]);
+    assert_eq!(colour(&h, "B (data)"), egui::Color32::from_rgb(255, 0, 0));
+    assert_eq!(colour(&h, "B (data)"), colour(&h, "B"));
+    h.get_by_label("Graph options").click();
+    h.run_steps(3);
+    h.get_by_label("Show table").click();
+    h.state_mut().hide_run_time();
+    h.run_steps(4);
+    h.snapshot_options("graph_data_dark", &SnapshotOptions::new().max_failed_pixels(400));
+}

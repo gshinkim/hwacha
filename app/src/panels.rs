@@ -43,6 +43,56 @@ fn num_field(ui: &mut egui::Ui, fields: &mut HashMap<String, NumField>, key: &st
     changed
 }
 
+/// A numeric table (Text View, data table) with headers tinted per column, scrolling within `max`.
+fn table(ui: &mut egui::Ui, id: &str, t: &sim::Table, tint: &[Option<egui::Color32>], max: egui::Vec2) {
+    let pal = Theme::current(ui.ctx()).palette;
+    let w = 104.0;
+    egui::ScrollArea::horizontal().id_salt((id, "h")).max_width(max.x).show(ui, |ui| {
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| for (i, c) in t.columns.iter().enumerate() {
+                let head = RichText::new(c).strong().monospace();
+                let head = match tint.get(i).copied().flatten() { Some(c) => head.color(c), None => head };
+                ui.add_sized([w, 18.0], egui::Label::new(head).truncate());
+            });
+            let h = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0;
+            egui::ScrollArea::vertical().id_salt((id, "v")).max_height(max.y).auto_shrink([false, max.y.is_finite()]).show_rows(ui, h, t.rows.len(), |ui, range| {
+                for r in &t.rows[range] {
+                    ui.horizontal(|ui| for v in r {
+                        ui.add_sized([w, h], egui::Label::new(RichText::new(num(*v)).monospace().color(pal.text)));
+                    });
+                }
+            });
+        });
+    });
+}
+
+/// `parse_data` output as a table: time, then one column per variable (missing = NaN).
+fn data_table(d: &hwacha_engine::serde_json::Value) -> sim::Table {
+    let f = |v: &hwacha_engine::serde_json::Value| v.as_f64().unwrap_or(f64::NAN);
+    let cols: Vec<(&String, &Vec<_>)> = d["series"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k, v.as_array()?))).collect();
+    let time = d["time"].as_array().cloned().unwrap_or_default();
+    sim::Table {
+        columns: std::iter::once("time".to_string()).chain(cols.iter().map(|c| c.0.clone())).collect(),
+        rows: time.iter().enumerate().map(|(r, t)| std::iter::once(f(t)).chain(cols.iter().map(|c| c.1.get(r).map_or(f64::NAN, f))).collect()).collect(),
+    }
+}
+
+/// Measured data as markers over the curves: a column named like a curve takes that curve's colour slot and
+/// override (so [`workspaces::color_of`] gives both the same colour); other columns take the next palette slots.
+fn data_series(s: &mut Vec<Series>, d: &hwacha_engine::serde_json::Value) {
+    let t = data_table(d);
+    let (n, mut next) = (s.len(), s.len());
+    for (i, c) in t.columns.iter().enumerate().skip(1) {
+        let pts = t.column(0).zip(t.column(i)).filter(|(a, b)| a.is_finite() && b.is_finite()).map(|(a, b)| [a, b]).collect();
+        let mut m = Series::markers(format!("{c} (data)"), pts);
+        match s[..n].iter().position(|l| l.name == *c) {
+            Some(j) => (m.color, m.rgb) = (Some(s[j].color.unwrap_or(j)), s[j].rgb),
+            None => { m.color = Some(next); next += 1; }
+        }
+        s.push(m);
+    }
+}
+
 fn section(ui: &mut egui::Ui, text: &str) {
     ui.add_space(6.0);
     ui.label(RichText::new(text).strong().size(12.0).color(Theme::current(ui.ctx()).palette.text_muted));
@@ -351,7 +401,7 @@ impl State {
         let xs: Vec<f64> = t.column(x).collect();
         let per = match &self.outcome { Some(Outcome::Scan { per_value, .. }) => *per_value, _ => 0 };
         // column 0 is time (or the scanned value): never a curve, also when another variable is the x axis (#34)
-        let s = t.columns.iter().enumerate().filter(|(i, _)| *i != x && *i != 0).map(|(i, c)| {
+        let mut s: Vec<Series> = t.columns.iter().enumerate().filter(|(i, _)| *i != x && *i != 0).map(|(i, c)| {
             let pts = xs.iter().zip(t.column(i)).filter(|(a, b)| a.is_finite() && b.is_finite()).map(|(a, b)| [*a, b]).collect();
             if per == 0 { return Series::line(c.clone(), pts); }
             // time-course scan: one colour per scan value, one dash style per variable; legend reads "[k1=0.1] S1"
@@ -364,6 +414,7 @@ impl State {
             }
             s
         }).collect();
+        if t.columns[x] == "time" && let Some((_, d)) = self.project.as_ref().and_then(|p| p.data.as_ref()) { data_series(&mut s, d); }
         (t.columns[x].clone(), s)
     }
 
@@ -391,22 +442,25 @@ impl State {
             if ui.add(Button::icon_text(glyphs::FILE_IMAGE, "Export PDF").outline()).on_hover_text("Vector PDF, for publication").clicked() { self.push(Action::ExportPdf); }
             if ui.add(Button::icon_text(glyphs::COPY, "Copy PNG").outline()).on_hover_text("Copy the plot to the clipboard as an image").clicked() { self.push(Action::CopyPng); }
             if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Export CSV").outline()).clicked() { self.push(Action::ExportCsv); }
-            let b = ui.add(Button::new("Graph options").outline()).on_hover_text("Y axis limits, line width and colours");
+            let b = ui.add(Button::new("Graph options").outline()).on_hover_text("Y axis limits, line width, colours and measured data");
             if b.clicked() { open = !open; }
             let pal = Theme::current(ui.ctx()).palette;
             ui.add(egui::Label::new(RichText::new("Click a legend entry to hide it. Drag to pan, scroll to zoom, double-click to fit.").small().color(pal.text_faint)).truncate());
             b.rect.left_bottom()
         }).inner;
         if open && ui.input(|i| i.key_pressed(egui::Key::Escape)) { open = false; }
+        let mut load = false;
         if let Some(p) = self.project.as_mut().filter(|_| open) {
             // a non-modal window, not a popover: each colour picker opens its own popover, which would close an outer one
             let dark = ui.visuals().dark_mode;
             let pos = anchor + egui::vec2(0.0, 4.0);
             let view: Option<[f64; 2]> = ui.data(|d| d.get_temp(view_id));
             let fields = &mut self.fields;
-            egui::Window::new("Graph options").open(&mut open).collapsible(false).resizable([false, true])
-                .pivot(egui::Align2::LEFT_TOP).current_pos(pos).max_height((ui.ctx().content_rect().bottom() - pos.y - 12.0).max(160.0))
-                .show(ui.ctx(), |ui| {
+            let max_h = (ui.ctx().content_rect().bottom() - pos.y - 12.0).max(160.0);
+            egui::Window::new("Graph options").open(&mut open).collapsible(false).resizable(false)
+                .pivot(egui::Align2::LEFT_TOP).current_pos(pos).max_height(max_h)
+                // the window fits its content up to the screen bottom, then scrolls: nothing is cut off
+                .show(ui.ctx(), |ui| egui::ScrollArea::vertical().id_salt("graph_options").max_height(max_h - 48.0).min_scrolled_height(max_h - 48.0).show(ui, |ui| {
                     section(ui, "Y axis");
                     if ui.add(Checkbox::new(&mut p.y_fixed, "Fix y-axis")).on_hover_text("Hold the y axis still while sliders move or runs repeat").changed()
                         && p.y_fixed && let Some([lo, hi]) = view { (p.y_min, p.y_max) = (lo, hi); }
@@ -421,8 +475,9 @@ impl State {
                     ui.add(Slider::new(&mut p.line_width, 0.5..=6.0).label("Line width").desired_width(160.0));
                     section(ui, "Colours");
                     egui::ScrollArea::vertical().id_salt("graph_colours").max_height(240.0).show(ui, |ui| {
-                        for (i, s) in series.iter().enumerate() {
-                            let mut c = s.rgb.unwrap_or_else(|| workspaces::series_color(s.color.unwrap_or(i), dark));
+                        // data markers take their curve's colour, so they get no row of their own
+                        for (i, s) in series.iter().enumerate().filter(|s| !s.1.markers) {
+                            let mut c = workspaces::color_of(s, i, dark);
                             // one row per curve: swatch, then its name
                             ui.horizontal(|ui| {
                                 let r = ui.add(ColorPicker::new(("series_color", i), &mut c));
@@ -432,7 +487,35 @@ impl State {
                         }
                     });
                     if ui.add(Button::new("Default colours").outline()).clicked() { p.colors.clear(); }
-                });
+                    section(ui, "Data");
+                    ui.horizontal(|ui| {
+                        load = ui.add(Button::new("Load CSV…").outline()).on_hover_text("A time column, one column per variable; blank cells are missing").clicked();
+                        if let Some((file, _)) = &p.data {
+                            ui.label(file.as_str());
+                            if ui.add(Button::new("Remove").outline()).clicked() { p.data = None; }
+                        }
+                    });
+                    if let Some((_, d)) = &p.data {
+                        let table_id = egui::Id::unique("graph_data_table");
+                        let mut show = ui.data(|m| m.get_temp(table_id).unwrap_or(false));
+                        ui.add(Checkbox::new(&mut show, "Show table"));
+                        ui.data_mut(|m| m.insert_temp(table_id, show));
+                        if show {
+                            let t = data_table(d);
+                            // each header in its plot colour, to match table to plot
+                            let tint: Vec<_> = t.columns.iter().map(|c| series.iter().enumerate()
+                                .find(|s| s.1.markers && s.1.name == format!("{c} (data)")).map(|(i, s)| workspaces::color_of(s, i, dark))).collect();
+                            table(ui, "graph_data", &t, &tint, egui::vec2(420.0, 220.0));
+                        }
+                    }
+                }));
+        }
+        if load && let Some(path) = rfd::FileDialog::new().add_filter("Data table", &["csv", "tsv", "txt"]).pick_file() {
+            let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+            match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| workspaces::validation::parse_data(&t)) {
+                Ok(d) => if let Some(p) = &mut self.project { p.data = Some((file, d)); },
+                Err(e) => self.error("Data not loaded", e),
+            }
         }
         ui.data_mut(|d| d.insert_temp(open_id, open));
         let kind = self.outcome.as_ref().map(Outcome::kind).unwrap_or("");
@@ -466,21 +549,7 @@ impl State {
             if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Download CSV").outline()).clicked() { self.push(Action::ExportCsv); }
             ui.label(RichText::new(format!("{} rows × {} columns", t.rows.len(), t.columns.len())).small().color(Theme::current(ui.ctx()).palette.text_muted));
         });
-        let pal = Theme::current(ui.ctx()).palette;
-        let w = 104.0;
-        egui::ScrollArea::horizontal().id_salt("text_h").show(ui, |ui| {
-            ui.vertical(|ui| {
-                ui.horizontal(|ui| for c in &t.columns { ui.add_sized([w, 18.0], egui::Label::new(RichText::new(c).strong().monospace()).truncate()); });
-                let h = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0;
-                egui::ScrollArea::vertical().id_salt("text_v").auto_shrink([false, false]).show_rows(ui, h, t.rows.len(), |ui, range| {
-                    for r in &t.rows[range] {
-                        ui.horizontal(|ui| for v in r {
-                            ui.add_sized([w, h], egui::Label::new(RichText::new(num(*v)).monospace().color(pal.text)));
-                        });
-                    }
-                });
-            });
-        });
+        table(ui, "text", &t, &[], egui::Vec2::INFINITY);
     }
 
     /// The script Export > Python script writes, for the current model and time-course settings (#25).
