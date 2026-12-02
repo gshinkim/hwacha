@@ -173,8 +173,12 @@ fn experiment(c: &mut Calibrate, ui: &mut egui::Ui) {
         named(ui.add(Select::new(("cal_w", sel), &mut e.weighting).options(WEIGHTINGS.map(|(v, l)| (v.to_string(), l))).width(150.0)), Role::ComboBox, "Weighting")
             .on_hover_text("How each measurement's error is scaled. Imported value +/- error cells take precedence.");
         ui.label("Multiplier");
-        named(ui.add(TextInput::new(&mut e.multiplier).desired_width(40.0).id_salt(("cal_mult", sel))), Role::TextInput, "Multiplier")
-            .on_hover_text("Scales this experiment's weight in the fit");
+        let m = named(ui.add(TextInput::new(&mut e.multiplier).desired_width(40.0).id_salt(("cal_mult", sel))), Role::TextInput, "Multiplier");
+        if parse_num(&e.multiplier).is_some_and(|m| m > 0.0) { m.on_hover_text("Scales this experiment's weight in the fit"); }
+        else {
+            ui.painter().rect_stroke(m.rect, 2.0, egui::Stroke::new(1.5, Theme::current(ui.ctx()).palette.red), egui::StrokeKind::Inside);
+            m.on_hover_text("The multiplier must be a positive number");
+        }
         ui.add(egui::Label::new(muted(ui, format!("{} rows, {} mapped", e.cells.len(), mapped(e)))).wrap_mode(egui::TextWrapMode::Extend))
             .on_hover_text(format!("{}: {layout} layout, time column: {}", e.file, time.as_deref().unwrap_or("none")));
     });

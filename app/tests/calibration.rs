@@ -248,6 +248,23 @@ fn bad_cell_blocks_run() {
     assert!(h.query_by_label_contains("row 0 column S1").is_some(), "Run's hover names the bad cell");
 }
 
+/// A Multiplier that does not read as a number ("0,5") goes to the engine as typed: validation names it and Run waits.
+#[test]
+fn bad_multiplier_blocks_run() {
+    let mut h = pasted(false, "mult");
+    steps_until(&mut h, "suggested parameters and validation", |h| h.query_by_label("Problem is valid.").is_some());
+    let m = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Multiplier");
+    m.click();
+    h.run_steps(2);
+    h.key_combination_modifiers(egui::Modifiers::COMMAND, &[egui::Key::A]);
+    h.key_press(egui::Key::Backspace);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Multiplier").type_text("0,5");
+    h.run_steps(3);
+    assert_eq!(problem(&h)["experiments"][0]["multiplier"], "0,5", "sent as typed, not as 1");
+    steps_until(&mut h, "validation", |h| h.query_by_label_contains("multiplier must be a positive number").is_some());
+    assert!(h.get_by_label("Run fit").accesskit_node().is_disabled(), "Run is disabled while the multiplier is bad");
+}
+
 #[test]
 fn dose_kind_shows_quantity() {
     let mut h = pasted(false, "dose");

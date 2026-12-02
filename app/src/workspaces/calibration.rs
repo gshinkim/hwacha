@@ -238,7 +238,7 @@ impl Experiment {
         }
         let cond: serde_json::Map<String, Value> = self.cond.iter().map(|(k, v)| (k.clone(), parse_num(v).map_or(json!(v), |x| json!(x)))).collect();
         let mut e = json!({"id": self.id, "conditions": cond, "time": x.map(col), "observables": obs, "kind": self.kind,
-                           "weighting": if estimate { "estimate" } else { self.weighting.as_str() }, "multiplier": parse_num(&self.multiplier).unwrap_or(1.0)});
+                           "weighting": if estimate { "estimate" } else { self.weighting.as_str() }, "multiplier": parse_num(&self.multiplier).map_or(json!(self.multiplier), |m| json!(m))});
         if self.kind == "dose" { e["dose"] = json!(self.dose); }
         e
     }
