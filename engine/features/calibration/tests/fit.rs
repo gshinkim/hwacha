@@ -549,3 +549,60 @@ fn aicc_null_small_n() {
     let r = fit(&p);
     assert!(r["ssr_aicc"].is_null() && r["ssr_aic"].is_f64() && r["nPoints"] == 3, "{r}");
 }
+
+fn call(name: &str, ctx: &Ctx, payload: Value) -> Value {
+    let f = handlers().into_iter().find(|h| h.0 == name).unwrap().1;
+    f(ctx, &payload).unwrap()
+}
+
+/// noisy_base fitted: the problem and its estimate {id: value}
+fn fitted() -> (Value, Value) {
+    let p = noisy_base();
+    let e: serde_json::Map<String, Value> = est(&fit(&p)).into_iter().map(|(k, v)| (k, json!(v))).collect();
+    (p, Value::Object(e))
+}
+
+#[test]
+fn profile_closed_for_identifiable() {
+    let (p, e) = fitted();
+    let r = call("calib.profile", &Ctx::for_source(ANT).unwrap(), json!({"problem": p, "estimate": e, "params": ["k1"]}));
+    let q = &r["params"][0];
+    let (lo, x, hi) = (q["lower"].as_f64().unwrap(), e["k1"].as_f64().unwrap(), q["upper"].as_f64().unwrap());
+    assert!(q["id"] == "k1" && q["identifiable"] == true && lo < x && x < hi, "{r}");
+    assert!(r["threshold"].as_f64().unwrap() > 1.9 && q["points"].as_array().unwrap().len() > 2, "{r}");
+}
+
+#[test]
+fn profile_open_for_unidentifiable() {
+    let src = ANT.replace("end", "  k3 = 1;\nend");
+    let (mut p, mut e) = fitted();
+    p["parameters"] = params(&[("k1", 0.35), ("k2", 0.3), ("k3", 1.0)]);
+    e["k3"] = json!(1.0);
+    let r = call("calib.profile", &Ctx::for_source(&src).unwrap(), json!({"problem": p, "estimate": e, "params": ["k3"]}));
+    let q = &r["params"][0];
+    assert!(q["identifiable"] == false && (q["endLower"] == "bound" || q["endUpper"] == "bound"), "{r}");
+}
+
+#[test]
+fn bootstrap_interval_contains_estimate() {
+    let (p, e) = fitted();
+    let r = call("calib.bootstrap", &Ctx::for_source(ANT).unwrap(), json!({"problem": p, "estimate": e, "n": 50, "seed": 1}));
+    for q in r["params"].as_array().unwrap() {
+        let x = e[q["id"].as_str().unwrap()].as_f64().unwrap();
+        assert!(q["lower"].as_f64().unwrap() <= x && x <= q["upper"].as_f64().unwrap(), "{r}");
+    }
+    assert_eq!(r["params"][0]["values"].as_array().unwrap().len() + r["nFailed"].as_u64().unwrap() as usize, 50);
+}
+
+#[test]
+fn bootstrap_cancel_keeps_partial() {
+    let (p, e) = fitted();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut s = Session::new();
+    s.model(Some(ANT)).unwrap();
+    let c2 = cancel.clone();
+    let ctx = Ctx::new(Arc::new(Mutex::new(s)), move |m: Value| if m["done"].as_u64() >= Some(5) { c2.store(true, Ordering::Relaxed) }, cancel);
+    let r = call("calib.bootstrap", &ctx, json!({"problem": p, "estimate": e, "n": 50}));
+    let n = r["params"][0]["values"].as_array().unwrap().len();
+    assert!(r["status"] == "cancelled" && (5..50).contains(&n), "{} {n}", r["status"]);
+}

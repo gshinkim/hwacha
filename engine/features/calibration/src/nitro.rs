@@ -10,12 +10,12 @@
 //! evaluation (engine PR #5).
 use super::{base_id, expr::Expr, fmt_g, sample, Problem as Old, COND_MAX, DOSE_POINTS, FINE_POINTS};
 use hwacha_engine::roadrunner_nitro::fit::{
-    self, fisher,
+    self, fisher, BootstrapOptions, End, Kind, ProfileOptions, Replicate,
     global::{minimize, Cost, Global, GlobalOptions},
     lbfgsb::{lbfgsb, LbfgsbOptions, LbfgsbStatus, Objective},
     lm::lm,
     nm::{nelder_mead, NmOptions},
-    optimize::{information_criteria, latin_hypercube},
+    optimize::{information_criteria, latin_hypercube, normal_quantile},
     trf::{trf, Residuals, Status, TrfOptions},
     Measurement, Noise, ObservableDef, ParamDef, ProblemDef, Scale, Value as V,
 };
@@ -129,6 +129,84 @@ pub fn noise_scale(prob: &Mapped, theta: &[f64]) -> f64 {
     prob.p.residual_table(theta).map_or(f64::NAN, |t| {
         (t.iter().zip(&prob.rel).filter(|(_, r)| **r).map(|(r, _)| r[4] * r[4]).sum::<f64>() / (n - k) as f64).sqrt()
     })
+}
+
+/// The engine problem with every relative sigma multiplied by `scale` (imported sds kept).
+fn rescaled(mp: &Mapped, scale: f64) -> ProblemDef {
+    let mut def = mp.def.clone();
+    for (m, _) in def.measurements.iter_mut().zip(&mp.rel).filter(|(_, r)| **r) {
+        if let Some(V::Num(s)) = m.noise_parameters.first_mut() { *s *= scale; }
+    }
+    def
+}
+
+/// The problem for profiles and bootstraps at the start values (the estimate): relative sigmas rescaled by the
+/// noise scale there; estimated sigmas stay free (re-fitted with the others), starting at the residual RMS.
+fn at_estimate(mp: &Mapped) -> Result<fit::Problem, String> {
+    let scale = noise_scale(mp, &mp.x0);
+    if !scale.is_finite() { return Err("simulations fail at the estimate".into()); }
+    fit::Problem::new(rescaled(mp, scale))
+}
+
+/// Free parameter k on its scale -> model units.
+fn unscale(old: &Old, k: usize, v: f64) -> f64 { if old.log[k] { 10f64.powf(v) } else { v } }
+
+fn end(e: End) -> &'static str {
+    match e { End::Threshold => "threshold", End::Bound => "bound", End::MaxPoints => "maxPoints", End::Failed => "failed", End::Cancelled => "cancelled" }
+}
+
+/// calib.profile: one engine profile per parameter from the estimate (mp's start), each streamed as progress
+/// `partial`. Values in model units; objective the engine's nllh.
+pub fn profile(old: &Old, mp: &Mapped, o: &Value, ctx: &Ctx) -> Result<Value, String> {
+    let p = at_estimate(mp)?;
+    let ks: Vec<usize> = match o["params"].as_array() {
+        Some(a) => a.iter().map(|id| old.ids.iter().position(|x| Some(x.as_str()) == id.as_str()).ok_or(format!("{id} is not a fitted parameter"))).collect::<Result<_, _>>()?,
+        None => (0..old.ids.len()).collect(),
+    };
+    let level = o["level"].as_f64().unwrap_or(0.95);
+    let f_opt = p.evaluate(&mp.x0, false, false)?.nllh;
+    let z = normal_quantile(0.5 + level / 2.0);
+    let cancel = |_: usize, _: usize, _: f64| ctx.cancelled();
+    let (mut params, mut better) = (vec![], None::<(f64, Vec<f64>)>);
+    for (q, &k) in ks.iter().enumerate() {
+        if ctx.cancelled() { break; }
+        ctx.progress(json!({"done": q, "total": ks.len(), "param": old.ids[k]}));
+        let r = fit::profile(&p, &mp.x0, &ProfileOptions { level, params: vec![k], ..Default::default() }, Some(&cancel))?;
+        if let Some(b) = r.better.filter(|b| better.as_ref().is_none_or(|c| b.0 < c.0)) { better = Some(b); }
+        let pp = &r.params[0];
+        if pp.end_lower == End::Cancelled || pp.end_upper == End::Cancelled { break; }
+        let v = |x: Option<f64>| x.map(|x| unscale(old, k, x));
+        let entry = json!({"id": old.ids[k], "points": pp.points.iter().map(|t| [unscale(old, k, t.value), t.nllh]).collect::<Vec<_>>(),
+                           "lower": v(pp.lower), "upper": v(pp.upper), "endLower": end(pp.end_lower), "endUpper": end(pp.end_upper),
+                           "identifiable": pp.identifiable()});
+        ctx.progress(json!({"done": q + 1, "total": ks.len(), "param": old.ids[k], "partial": entry}));
+        params.push(entry);
+    }
+    let mut out = json!({"status": if ctx.cancelled() { "cancelled" } else { "done" }, "threshold": 0.5 * z * z, "fOpt": f_opt, "params": params});
+    if let Some((f, x)) = better {
+        let e: Map<String, Value> = old.ids.iter().enumerate().map(|(k, id)| (id.clone(), json!(unscale(old, k, x[k])))).collect();
+        out["better"] = json!({"objective": f, "estimate": e});
+    }
+    Ok(out)
+}
+
+/// calib.bootstrap: engine replicates from the estimate (default 200 nonparametric), percentile intervals and the
+/// replicates' estimates in model units.
+pub fn bootstrap(old: &Old, mp: &Mapped, o: &Value, ctx: &Ctx) -> Result<Value, String> {
+    let p = at_estimate(mp)?;
+    let opts = BootstrapOptions { kind: Kind::parse(o["kind"].as_str().unwrap_or("nonparametric"))?, n: o["n"].as_u64().unwrap_or(200) as usize,
+                                  seed: o["seed"].as_u64().unwrap_or(0), level: o["level"].as_f64().unwrap_or(0.95), ..Default::default() };
+    let cb = |done: usize, total: usize, _: f64| { ctx.progress(json!({"done": done, "total": total})); ctx.cancelled() };
+    let b = fit::bootstrap(&p, &mp.x0, &opts, Some(&cb))?;
+    // the replicates the engine's intervals use (ended at a minimum)
+    let ok: Vec<&Replicate> = b.replicates.iter().filter(|r| !matches!(r.status, Status::Failed | Status::MaxEval | Status::Cancelled) && r.nllh.is_finite()).collect();
+    let params: Vec<Value> = old.ids.iter().enumerate().map(|(k, id)| {
+        let u = |v: f64| if v.is_finite() { json!(unscale(old, k, v)) } else { Value::Null };
+        json!({"id": id, "lower": u(b.lower[k]), "upper": u(b.upper[k]), "median": u(b.median[k]),
+               "values": ok.iter().map(|r| unscale(old, k, r.x[k])).collect::<Vec<_>>()})
+    }).collect();
+    let n_failed = b.replicates.iter().filter(|r| r.status != Status::Cancelled).count() - ok.len();
+    Ok(json!({"status": if ctx.cancelled() { "cancelled" } else { "done" }, "params": params, "nFailed": n_failed}))
 }
 
 /// Evaluation counters, progress frames and cancel for the engine's optimizers.
@@ -324,11 +402,8 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
         m
     });
     let ci_p = if mp.sigma.is_empty() && scale == 1.0 { None } else {
-        let mut def = mp.def.clone();
+        let mut def = rescaled(mp, scale);
         for ((_, _, f), s) in mp.sigma.iter().zip(&sigmas) { let r = &mut def.params[np + old.fixed.len() + (f - np)]; r.estimate = false; r.nominal = *s; }
-        for (m, _) in def.measurements.iter_mut().zip(&mp.rel).filter(|(_, r)| **r) {
-            if let Some(V::Num(s)) = m.noise_parameters.first_mut() { *s *= scale; }
-        }
         fit::Problem::new(def).ok()
     };
     let cp = ci_p.as_ref().unwrap_or(p);

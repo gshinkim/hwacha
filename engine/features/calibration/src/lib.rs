@@ -1,5 +1,5 @@
 //! Calibration (fit model to data): `calib.parseData`, `calib.suggestMapping`, `calib.suggestParameters`,
-//! `calib.validate`, `calib.fit`, `calib.importPetab`. Port of server/features/calibration*.py; problem and result shapes in
+//! `calib.validate`, `calib.fit`, `calib.profile`, `calib.bootstrap`, `calib.importPetab`. Port of server/features/calibration*.py; problem and result shapes in
 //! docs/CONTRACTS.md, design and statistics in docs/CALIBRATION.md. `calib.script` returns the
 //! standalone Python reproduction script as text (for the user's own Python; Hwacha never runs it).
 //!
@@ -38,6 +38,7 @@ pub const WEIGHTINGS: [&str; 5] = ["uniform", "mean", "meansq", "sd", "estimate"
 pub fn handlers() -> Vec<(&'static str, Handler)> {
     vec![("calib.parseData", data::parse_data), ("calib.suggestMapping", data::suggest_mapping),
          ("calib.suggestParameters", h_suggest), ("calib.validate", h_validate), ("calib.fit", h_fit),
+         ("calib.profile", h_profile), ("calib.bootstrap", h_bootstrap),
          ("calib.script", h_script), ("calib.importPetab", h_import_petab)]
 }
 
@@ -565,6 +566,32 @@ fn h_fit(ctx: &Ctx, payload: &Value) -> Result<Value, Error> {
     let est: Vec<(String, f64)> = res["parameters"].as_array().unwrap().iter().map(|p| (p["id"].as_str().unwrap().to_string(), p["estimate"].as_f64().unwrap())).collect();
     res["antimony"] = json!(substitute_antimony(&src, &est));
     Ok(res)
+}
+
+/// The compiled and engine problems with the fitted parameters at `payload.estimate` (model units).
+fn at_estimate(ctx: &Ctx, payload: &Value) -> Result<(Problem, nitro::Mapped), Error> {
+    let mut problem = problem_of(payload)?.clone();
+    let est = payload.get("estimate").filter(|e| e.is_object()).ok_or_else(|| Error::value("payload.estimate must be an object"))?;
+    for p in problem["parameters"].as_array_mut().into_iter().flatten() {
+        if let Some(v) = p["id"].as_str().and_then(|id| est.get(id)).filter(|v| v.is_number()) { p["value"] = v.clone(); }
+    }
+    let src = ctx.source().unwrap_or_default();
+    let mut rr = hwacha_engine::load(&src)?;
+    let (errors, _) = validate_problem(&problem, &mut rr);
+    if !errors.is_empty() { return Err(Error::value(format!("invalid calibration problem: {}", errors.join("; ")))); }
+    let prob = Problem::new(&problem, &src, rr)?;
+    let mp = nitro::map(&prob, &src).map_err(|e| format!("the engine's fitting core cannot express this problem: {e}"))?;
+    Ok((prob, mp))
+}
+
+fn h_profile(ctx: &Ctx, payload: &Value) -> Result<Value, Error> {
+    let (prob, mp) = at_estimate(ctx, payload)?;
+    Ok(nitro::profile(&prob, &mp, payload, ctx)?)
+}
+
+fn h_bootstrap(ctx: &Ctx, payload: &Value) -> Result<Value, Error> {
+    let (prob, mp) = at_estimate(ctx, payload)?;
+    Ok(nitro::bootstrap(&prob, &mp, payload, ctx)?)
 }
 
 // ---------------------------------------------------------------- calib.script

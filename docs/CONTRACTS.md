@@ -74,6 +74,19 @@ Problem (sent by UI, also the JSON export format):
     cov, corr (row-major over the fitted ids, on the fit scales (log10 for log parameters), from the engine's fisher with the
     relative sigmas rescaled; null when the Jacobian or fisher fails), se (model units: sd, or value ln(10) sd_log10 for log10)}`
   (the optional fields come from engine methods; `aicc` comes from every method and is null when n ≤ k+1)
+- `calib.profile` {problem, estimate:{id:value}, params?:[id] (default every fitted parameter), level?:0.95} → progress
+  {done, total, param, partial?} → result `{status:"done"|"cancelled", threshold, fOpt, params:[{id, points:[[value, objective]],
+  lower|null, upper|null, endLower, endUpper, identifiable}], better?:{objective, estimate:{id:value}}}`. Engine profile likelihood
+  (`fit::profile`) from the estimate, one call per parameter; each finished parameter arrives as progress `partial` (its `params`
+  entry). Relative sigmas are rescaled by the noise scale at the estimate, imported sds kept, estimated sigmas re-fitted with
+  the others. objective and fOpt are the engine's nllh; threshold = chi2_1(level)/2 (1.92 at 0.95). Values in model units.
+  end*: "threshold" (closed), "bound", "maxPoints", "failed" (open sides; identifiable only when both are "threshold").
+  better: a profile point below fOpt (the estimate was not the optimum). Cancelled: the parameters finished so far.
+- `calib.bootstrap` {problem, estimate:{id:value}, n?:200, kind?:"nonparametric"|"parametric", seed?:0, level?:0.95} → progress
+  {done, total} → result `{status:"done"|"cancelled", params:[{id, lower, upper, median, values:[...]}], nFailed}`. Engine
+  bootstrap (`fit::bootstrap`, same sigma rescaling as calib.profile), each replicate a local fit warm-started at the estimate.
+  values: the estimates of the replicates that ended at a minimum (model units); lower / upper / median their percentiles
+  (null when none). nFailed: replicates that failed or ran out of evaluations. Cancelled: the replicates finished so far.
 - `calib.importPetab` {path} → {problem, antimony, notes[]} (PEtab YAML via the engine's PEtab reader; refused with reasons where Hwacha's problem cannot hold it)
 - `calib.script` {problem} → {python:"..."} (standalone `tellurium_nitro` + scipy reproduction for the user to run; not for pso/shade;
   refused with `the Python script cannot express relative weighting` unless every experiment's weighting is what `objective` means to the script and its multiplier is 1;
