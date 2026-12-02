@@ -383,6 +383,23 @@ fn font_size_spin_buttons() {
     assert_eq!(h.state_mut().settings_mut().editor_font, 12.0);
 }
 
+/// Text View: the table's text size steps with − / + and is kept in the settings.
+#[test]
+fn text_view_size_spin() {
+    let mut h = harness("textsize", false);
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    h.state_mut().show_tab(Tab::Text);
+    h.run_steps(4);
+    h.get_by_label("+").click();
+    h.run_steps(4);
+    assert_eq!(h.state_mut().settings_mut().text_font, 14.0);
+    h.get_by_label("+").click();
+    h.run_steps(4);
+    assert_eq!(h.state_mut().settings_mut().text_font, 15.0);
+}
+
 /// #35: a bad number in End Time is refused with a message that stays until the value is fixed.
 #[test]
 fn bad_number_message_stays() {

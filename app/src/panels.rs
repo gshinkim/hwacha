@@ -434,17 +434,23 @@ impl State {
         ui.horizontal(|ui| {
             if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Download CSV").outline()).clicked() { self.push(Action::ExportCsv); }
             ui.label(RichText::new(format!("{} rows × {} columns", t.rows.len(), t.columns.len())).small().color(Theme::current(ui.ctx()).palette.text_muted));
+            ui.label("Text size");
+            let before = self.settings.text_font;
+            crate::app::font_spin(ui, &mut self.settings.text_font);
+            if self.settings.text_font != before { let _ = self.store.save_settings(&self.settings); }
         });
         let pal = Theme::current(ui.ctx()).palette;
-        let w = 104.0;
+        // cells scale with the text size (13 pt: 104 px wide)
+        let s = self.settings.text_font;
+        let w = 8.0 * s;
+        let h = ui.fonts_mut(|f| f.row_height(&egui::FontId::monospace(s))) + 2.0;
         egui::ScrollArea::horizontal().id_salt("text_h").show(ui, |ui| {
             ui.vertical(|ui| {
-                ui.horizontal(|ui| for c in &t.columns { ui.add_sized([w, 18.0], egui::Label::new(RichText::new(c).strong().monospace()).truncate()); });
-                let h = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0;
+                ui.horizontal(|ui| for c in &t.columns { ui.add_sized([w, h + 4.0], egui::Label::new(RichText::new(c).strong().monospace().size(s)).truncate()); });
                 egui::ScrollArea::vertical().id_salt("text_v").auto_shrink([false, false]).show_rows(ui, h, t.rows.len(), |ui, range| {
                     for r in &t.rows[range] {
                         ui.horizontal(|ui| for v in r {
-                            ui.add_sized([w, h], egui::Label::new(RichText::new(num(*v)).monospace().color(pal.text)));
+                            ui.add_sized([w, h], egui::Label::new(RichText::new(num(*v)).monospace().size(s).color(pal.text)));
                         });
                     }
                 });

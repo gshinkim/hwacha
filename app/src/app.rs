@@ -33,6 +33,13 @@ pub(crate) enum Action {
 #[derive(Default)]
 pub(crate) struct NumField { pub text: String, pub msg: Option<String>, pub synced: Option<f64> }
 
+/// A font size spin box, 8 to 32 pt: − / + step by 1, or drag / type the number (#33).
+pub(crate) fn font_spin(ui: &mut egui::Ui, f: &mut f32) {
+    if ui.add_enabled(*f > 8.0, egui::Button::new("−")).on_hover_text("Smaller").clicked() { *f = (*f - 1.0).round().max(8.0); }
+    ui.add(egui::DragValue::new(f).range(8.0..=32.0).speed(0.2).suffix(" pt"));
+    if ui.add_enabled(*f < 32.0, egui::Button::new("+")).on_hover_text("Larger").clicked() { *f = (*f + 1.0).round().min(32.0); }
+}
+
 pub struct State {
     pub(crate) runner: Runner,
     pub(crate) store: Store,
@@ -897,11 +904,7 @@ impl State {
         Modal::new("prefs", &mut open).heading("Preferences").max_width(420.0).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Editor font size");
-                // a spin box: step with − / + instead of typing (#33)
-                let f = &mut self.settings.editor_font;
-                if ui.add_enabled(*f > 8.0, egui::Button::new("−")).on_hover_text("Smaller").clicked() { *f = (*f - 1.0).round().max(8.0); }
-                ui.add(egui::DragValue::new(f).range(8.0..=32.0).speed(0.2).suffix(" pt"));
-                if ui.add_enabled(*f < 32.0, egui::Button::new("+")).on_hover_text("Larger").clicked() { *f = (*f + 1.0).round().min(32.0); }
+                font_spin(ui, &mut self.settings.editor_font);
             });
             ui.add(elegance::Checkbox::new(&mut self.settings.auto_simulate, "Simulate an example as soon as it is selected"));
         });

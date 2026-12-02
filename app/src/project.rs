@@ -59,9 +59,11 @@ pub struct Settings {
     pub light: bool, pub last_project: Option<String>, pub show_sliders: bool,
     /// Antimony editor font size (points); `auto_simulate`: picking an example also runs the current panel.
     pub editor_font: f32, pub auto_simulate: bool,
+    /// Text View table font size (points).
+    pub text_font: f32,
 }
 impl Default for Settings {
-    fn default() -> Self { Settings { light: false, last_project: None, show_sliders: false, editor_font: 13.0, auto_simulate: false } }
+    fn default() -> Self { Settings { light: false, last_project: None, show_sliders: false, editor_font: 13.0, auto_simulate: false, text_font: 13.0 } }
 }
 
 /// Summary row for the start screen.
@@ -196,6 +198,7 @@ mod tests {
         assert_eq!(s.list().len(), 1);
         // settings written before the font and auto-simulate options existed get their defaults
         assert_eq!(serde_json::from_str::<Settings>(r#"{"light":true,"hide_sliders":true}"#).unwrap().editor_font, 13.0);
+        assert_eq!(serde_json::from_str::<Settings>(r#"{"editor_font":17.0}"#).unwrap().text_font, 13.0);
         let set = Settings { light: true, last_project: Some(a.id.clone()), editor_font: 17.0, auto_simulate: true, ..Default::default() };
         s.save_settings(&set).unwrap();
         assert_eq!(s.settings(), set);
