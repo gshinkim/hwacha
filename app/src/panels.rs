@@ -520,28 +520,77 @@ impl State {
                                        ("Concentration Control", &ss.concentration_control, ""), ("Elasticities", &ss.elasticities, "")] {
                 CollapsingSection::new(title, title).default_open(true).show(ui, |ui| {
                     if m.rows.is_empty() { ui.label(RichText::new("Not available: the model needs floating species (and reactions for control coefficients).").color(pal.text_muted)); return; }
-                    if ui.add(Button::icon_text(glyphs::DOWNLOAD, "CSV").outline()).on_hover_text(format!("Download {title} as CSV")).clicked() {
-                        let cols: Vec<String> = std::iter::once(if corner.is_empty() { String::new() } else { corner.to_string() }).chain(m.columns.iter().cloned()).collect();
-                        let mut body = sim::csv(&cols, &[]);
-                        for (r, row) in m.rows.iter().zip(&m.values) { body.push_str(&format!("{r},{}\n", row.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(","))); }
-                        save_file(self, "CSV", &["csv"], &format!("{}.csv", title.to_lowercase().replace(' ', "_")), || Ok(body.into_bytes()));
+                    // row selection (click, shift-click range, cmd-click toggle) and the table cmd+C copies, kept in egui memory
+                    let (sel_id, active_id) = (egui::Id::unique(("ss_sel", title)), egui::Id::unique("ss_active"));
+                    let (mut sel, mut anchor): (Vec<usize>, usize) = ui.data(|d| d.get_temp(sel_id)).unwrap_or_default();
+                    sel.retain(|&i| i < m.rows.len());
+                    let mut copy = false;
+                    ui.horizontal(|ui| {
+                        if ui.add(Button::icon_text(glyphs::DOWNLOAD, "CSV").outline()).on_hover_text(format!("Download {title} as CSV")).clicked() {
+                            let cols: Vec<String> = std::iter::once(if corner.is_empty() { String::new() } else { corner.to_string() }).chain(m.columns.iter().cloned()).collect();
+                            let mut body = sim::csv(&cols, &[]);
+                            for (r, row) in m.rows.iter().zip(&m.values) { body.push_str(&format!("{r},{}\n", row.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(","))); }
+                            save_file(self, "CSV", &["csv"], &format!("{}.csv", title.to_lowercase().replace(' ', "_")), || Ok(body.into_bytes()));
+                        }
+                        if ui.add(Button::new("Select all").outline()).on_hover_text("Select every row").clicked() {
+                            sel = (0..m.rows.len()).collect();
+                            ui.data_mut(|d| d.insert_temp(active_id, title));
+                        }
+                        copy = ui.add(Button::icon_text(glyphs::COPY, "Copy").outline())
+                            .on_hover_text("Copy the selected rows (or the whole table) with headers, tab separated, for Excel or Numbers (⌘C)").clicked();
+                    });
+                    let active = ui.data(|d| d.get_temp::<&str>(active_id)) == Some(title);
+                    copy |= active && !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy)));
+                    if copy {
+                        let rows: Vec<usize> = if sel.is_empty() { (0..m.rows.len()).collect() } else { sel.clone() };
+                        ui.ctx().copy_text(tsv(corner, m, &rows));
+                        self.toast(&format!("{title}: {} rows copied", rows.len()), None);
                     }
                     egui::ScrollArea::horizontal().id_salt(title).show(ui, |ui| {
                         egui::Grid::new(("grid", title)).striped(true).spacing([14.0, 2.0]).show(ui, |ui| {
                             ui.label(RichText::new(corner).strong());
                             for c in &m.columns { ui.label(RichText::new(c).strong().monospace()); }
                             ui.end_row();
-                            for (r, row) in m.rows.iter().zip(&m.values) {
-                                ui.label(RichText::new(r).monospace().strong());
-                                for v in row { ui.label(RichText::new(f(*v)).monospace()); }
+                            for (i, (r, row)) in m.rows.iter().zip(&m.values).enumerate() {
+                                let on = sel.contains(&i);
+                                let mut cell = |t: RichText| ui.add(egui::Label::new(if on { t.background_color(pal.blue.gamma_multiply(0.35)) } else { t }).sense(egui::Sense::click())).clicked();
+                                let mut hit = cell(RichText::new(r).monospace().strong());
+                                for v in row { hit |= cell(RichText::new(f(*v)).monospace()); }
                                 ui.end_row();
+                                if hit {
+                                    let k = ui.input(|i| i.modifiers);
+                                    if k.shift && !sel.is_empty() { sel = (anchor.min(i)..=anchor.max(i)).collect(); }
+                                    else if k.command { if on { sel.retain(|&j| j != i); } else { sel.push(i); sel.sort_unstable(); } anchor = i; }
+                                    else { sel = vec![i]; anchor = i; }
+                                    ui.data_mut(|d| d.insert_temp(active_id, title));
+                                }
                             }
                         });
                     });
+                    ui.data_mut(|d| d.insert_temp(sel_id, (sel, anchor)));
                 });
             }
         });
     }
+}
+
+/// Rows `rows` of `m` as tab-separated text with a header row and the row names, for pasting into a spreadsheet.
+fn tsv(corner: &str, m: &NamedMatrix, rows: &[usize]) -> String {
+    let mut s = std::iter::once(corner).chain(m.columns.iter().map(String::as_str)).collect::<Vec<_>>().join("\t");
+    for &i in rows {
+        s.push('\n');
+        s.push_str(&m.rows[i]);
+        for v in &m.values[i] { s.push('\t'); s.push_str(&v.to_string()); }
+    }
+    s + "\n"
+}
+
+#[cfg(test)]
+#[test]
+fn steady_tsv() {
+    let m = NamedMatrix { rows: vec!["J1".into(), "J2".into()], columns: vec!["S1".into(), "S2".into()], values: vec![vec![1.0, -0.5], vec![0.25, 2.0]] };
+    assert_eq!(tsv("", &m, &[0, 1]), "\tS1\tS2\nJ1\t1\t-0.5\nJ2\t0.25\t2\n");
+    assert_eq!(tsv("#", &m, &[1]), "#\tS1\tS2\nJ2\t0.25\t2\n");
 }
 
 /// A 3D view's export button to its action.
