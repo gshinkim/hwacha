@@ -313,7 +313,7 @@ fn plot_style_width_and_colour() {
     h.state_mut().run_task(Task::TimeCourse);
     settle(&mut h);
     assert!(h.state().plotted().iter().all(|s| s.width >= 2.0 && s.rgb.is_none()));
-    h.get_by_label("Plot style").click();
+    h.get_by_label("Graph options").click();
     h.run_steps(2);
     assert!(h.query_by_role_and_label(egui::accesskit::Role::Slider, "Line width").is_some());
     // B's colour swatch (the wide one; the panel and legend check boxes are named B too) opens its picker
@@ -429,4 +429,116 @@ fn bad_number_message_stays() {
     h.run_steps(30);
     assert!(h.query_by_label_contains("Not a number").is_some(), "the error is gone");
     assert_eq!(h.state_mut().project_mut().unwrap().time_course.end, 20.0, "the bad value is refused");
+}
+
+/// #34: with u on the x axis, time is not drawn as a curve against u, and unselecting every variable leaves no curve.
+#[test]
+fn x_axis_variable_is_not_a_curve() {
+    let mut h = harness("xaxis", false);
+    settle(&mut h);
+    h.state_mut().load_example("Lorenz Attractor");
+    settle(&mut h);
+    assert_eq!(h.state_mut().project_mut().unwrap().x_axis, "u");
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    let names = |h: &Harness<'_, HwachaApp>| h.state().plotted().into_iter().map(|s| s.name).collect::<Vec<_>>();
+    assert_eq!(names(&h), ["v", "w"]);
+    h.state_mut().project_mut().unwrap().selection = vec![String::new()];
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    assert!(names(&h).is_empty(), "{:?}", names(&h));
+}
+
+/// #31, #39: Graph options holds the y axis at typed limits through re-runs, rejects Min >= Max out loud,
+/// and autoscales again when unticked.
+#[test]
+fn fixed_y_axis_holds_through_runs() {
+    let mut h = harness("yfix", false);
+    settle(&mut h);
+    h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = 10\nB = 0\n");
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    let view = |h: &Harness<'_, HwachaApp>| h.ctx.data(|d| d.get_temp::<[f64; 2]>(egui::Id::unique("results_plot_view"))).unwrap();
+    h.get_by_label("Graph options").click();
+    h.run_steps(3);
+    let auto = view(&h);
+    h.get_by_label("Fix y-axis").click();
+    h.run_steps(3);
+    let p = h.state_mut().project_mut().unwrap();
+    assert!(p.y_fixed && [p.y_min, p.y_max] == auto, "ticking holds the present view");
+    (p.y_min, p.y_max) = (-5.0, 7.0);
+    h.run_steps(3);
+    assert_eq!(view(&h), [-5.0, 7.0]);
+    // a re-run with values far outside the limits (as a slider move does) keeps them
+    h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = 100\nB = 0\n");
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    assert_eq!(view(&h), [-5.0, 7.0]);
+    // Min >= Max is refused with a visible message, the old value kept
+    h.query_all_by_label("Min").last().unwrap().focus();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.query_all_by_label("Min").last().unwrap().type_text("9");
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("Must be below Max").is_some(), "no error shown");
+    assert_eq!(h.state_mut().project_mut().unwrap().y_min, -5.0);
+    assert_eq!(view(&h), [-5.0, 7.0]);
+    h.get_by_label("Fix y-axis").click();
+    h.run_steps(3);
+    assert!(view(&h)[1] > 90.0, "unticked, the axis fits the data again: {:?}", view(&h));
+}
+
+/// The Graph options pane with many curves: the colour list scrolls inside the window, nothing is cut off.
+#[test]
+fn graph_options_many_series() {
+    let mut h = harness("gopts", false);
+    settle(&mut h);
+    h.state_mut().load_example("Jana Wolf Glycolytic Model");
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    assert!(h.state().plotted().len() >= 10);
+    h.get_by_label("Graph options").click();
+    h.state_mut().hide_run_time();
+    h.run_steps(6);
+    h.snapshot_options("graph_options_dark", &SnapshotOptions::new().max_failed_pixels(400));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(h.query_by_label("Fix y-axis").is_none(), "Escape closes the pane");
+}
+
+/// Measured data over the plot: a column named like a curve is drawn in exactly that curve's colour,
+/// also after the user picks one; other columns take the next palette colour.
+#[test]
+fn data_overlay_matches_curve_colours() {
+    let mut h = harness("data", false);
+    settle(&mut h);
+    h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = 10\nB = 0\n");
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    let d = hwacha_engine::serde_json::json!({"time": [0.0, 1.0, 2.0], "series": {"B": [0.0, null, 6.3], "C": [1.0, 2.0, 3.0]}});
+    h.state_mut().project_mut().unwrap().data = Some(("obs.csv".into(), d));
+    let colour = |h: &Harness<'_, HwachaApp>, name: &str| {
+        let s = h.state().plotted();
+        let i = s.iter().position(|s| s.name == name).unwrap_or_else(|| panic!("{name} not plotted"));
+        hwacha::workspaces::color_of(&s[i], i, true)
+    };
+    let b = h.state().plotted().into_iter().find(|s| s.name == "B (data)").unwrap();
+    assert!(b.markers && b.points == [[0.0, 0.0], [2.0, 6.3]], "markers, missing cell skipped: {:?}", b.points);
+    assert_eq!(colour(&h, "B (data)"), colour(&h, "B"));
+    assert_eq!(colour(&h, "C (data)"), hwacha::workspaces::series_color(2, true), "unmatched: next palette colour");
+    h.state_mut().project_mut().unwrap().colors.insert("B".into(), [255, 0, 0]);
+    assert_eq!(colour(&h, "B (data)"), egui::Color32::from_rgb(255, 0, 0));
+    assert_eq!(colour(&h, "B (data)"), colour(&h, "B"));
+    h.get_by_label("Graph options").click();
+    h.run_steps(3);
+    h.get_by_label("Show table").click();
+    h.state_mut().hide_run_time();
+    h.run_steps(4);
+    h.snapshot_options("graph_data_dark", &SnapshotOptions::new().max_failed_pixels(400));
 }
