@@ -162,7 +162,7 @@ impl State {
     }
 
     /// X Axis (time course only) and the grouped Y Axis list (§7.1).
-    fn y_axis(&mut self, ui: &mut egui::Ui, x_axis: bool) {
+    pub(crate) fn y_axis(&mut self, ui: &mut egui::Ui, x_axis: bool) {
         let Some(info) = &self.info else {
             if let ModelStatus::Error(_) = self.status { ui.label(RichText::new("Fix the model error to choose variables.").color(Theme::current(ui.ctx()).palette.text_muted)); }
             return;

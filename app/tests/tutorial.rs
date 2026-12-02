@@ -508,7 +508,7 @@ fn tutorial() {
     t.say("Stochastic runs Gillespie: settings left, model middle, plot right");
     t.toolbar("Stochastic");
     t.idle(0.4);
-    t.fill("Runs", "1000");
+    t.fill("Repeats", "1000");
     t.say("An ensemble of 1000 runs, with a progress bar");
     t.click("Run stochastic");
     t.wait("ensemble", 4.0, |h| h.query_by_label_contains("1000 runs, seed").is_some());

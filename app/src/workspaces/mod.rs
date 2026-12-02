@@ -96,6 +96,9 @@ pub struct AppCtx<'a> {
     pub(crate) theme: &'a Theme,
     pub(crate) proposal: &'a mut Option<Proposal>,
     pub(crate) runner: &'a Runner,
+    /// The Time Course panel's request (variables with the X Axis one, slider values) and its X Axis
+    pub(crate) time_course: hwacha_engine::TimeCourseRequest,
+    pub(crate) x_axis: String,
 }
 
 impl AppCtx<'_> {

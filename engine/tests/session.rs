@@ -124,6 +124,36 @@ fn gillespie() {
     assert!(g.cancelled == Some(true) && g.replicates.unwrap() < 1000, "{:?}", g.replicates);
 }
 
+/// #29: individual runs come back (first `traces` of them), their mean is the reported mean, a seed
+/// repeats them; with event times each run has a row per firing (S1: 40 -> 0 is 40 firings, plus the start and end rows).
+#[test]
+fn gillespie_runs_kept() {
+    let p = TimeCourseRequest { end_time: 200.0, number_of_points: 9, stochastic: Some(Stochastic { replicates: 6, seed: 3 }), ..tc(&["S1", "S2"]) };
+    let go = |traces, ev| gillespie_with_progress(SSA, &p, traces, ev, &NO, &|_, _| {}).unwrap();
+    assert!(hwacha_engine::gillespie(SSA, &p, &NO).unwrap().runs.is_empty());
+    let g = go(10, false);
+    assert_eq!(g.runs.len(), 6);
+    assert!(g.runs.iter().all(|r| r.len() == 9 && r[0].len() == 3));
+    for (i, row) in g.rows.iter().enumerate() {
+        for c in 0..3 {
+            let m = g.runs.iter().map(|r| r[i][c]).sum::<f64>() / 6.0;
+            assert!((row[c] - m).abs() < 1e-9, "row {i} col {c}: {} vs {m}", row[c]);
+        }
+    }
+    assert_eq!(g.runs, go(10, false).runs, "same seed, same runs");
+    assert_eq!(go(2, false).runs, g.runs[..2]);
+    let e = go(2, true);
+    assert_eq!(e.rows, g.rows, "the mean stays on the grid");
+    for r in &e.runs {
+        assert_eq!((r.len(), r[0][1], r.last().unwrap()[1]), (42, 40.0, 0.0), "start, a row per firing, end");
+        assert!(r.windows(2).all(|w| w[1][0] > w[0][0]) && r.last().unwrap()[0] == 200.0);
+    }
+    assert_eq!(e.runs, go(2, true).runs);
+    // species come back as amounts (molecules): concentration 10 in volume 2 is 20
+    let vol = "compartment C = 2; species S1 in C; J1: S1 -> ; k*S1; k = 0.1; S1 = 10";
+    assert_eq!(hwacha_engine::gillespie(vol, &TimeCourseRequest { stochastic: Some(Stochastic::default()), ..tc(&["S1"]) }, &NO).unwrap().rows[0][1], 20.0);
+}
+
 #[test]
 fn registry_and_ctx() {
     let reg = Registry::new(vec![hwacha_engine::handlers()]);
