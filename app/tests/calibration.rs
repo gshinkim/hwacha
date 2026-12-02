@@ -604,3 +604,16 @@ fn dose_fit_plots_vs_dose() {
     let text = plot.accesskit_node().value().expect("the fit plot's summary");
     assert!(text.contains("model 200 points") && text.contains("data 4 points"), "{text}");
 }
+
+/// The fit plot takes the project's Graph options (fixed y axis, grid); the residual plot keeps its own y range.
+#[test]
+fn fit_plot_uses_graph_options() {
+    let mut h = fitted("graph-options");
+    let p = h.state_mut().project_mut().unwrap();
+    (p.y_fixed, p.y_min, p.y_max, p.grid) = (true, -5.0, 70.0, false);
+    h.run_steps(4);
+    assert_eq!(fit_view(&h), [-5.0, 70.0], "the fit plot holds the project's y range");
+    let res = h.ctx.data(|d| d.get_temp::<[f64; 2]>(egui::Id::unique("cal_res_view"))).expect("the residual plot");
+    assert_ne!(res, [-5.0, 70.0], "residuals are not on the time course's y range");
+    assert!(res[1] - res[0] < 1.0, "the residuals autoscale: {res:?}");
+}

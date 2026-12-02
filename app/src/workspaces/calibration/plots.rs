@@ -21,7 +21,7 @@ fn marks(name: String, xs: &Value, ys: &Value, bar: impl Fn(usize, f64) -> [f64;
 /// One stem per residual, from the zero line to the residual.
 fn stems(name: String, xs: &Value, rs: &Value) -> Series { marks(name, xs, rs, |_, r| [0.0, r]) }
 
-pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, _ctx: &mut AppCtx) {
+pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &mut AppCtx) {
     let r = c.result.clone().unwrap_or(Value::Null);
     let ids: Vec<String> = r["trajectories"].as_object().map_or(vec![], |o| o.keys().cloned().collect());
     if !ids.contains(&c.plot_exp) { c.plot_exp = ids.first().cloned().unwrap_or_default(); }
@@ -70,7 +70,11 @@ pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, _ctx: &mut AppCtx) {
         // all unnamed: no legend on the short residual plot (it would cover stems); Residuals… picks what shows
         let mut series = vec![Series { rgb: Some(Theme::current(ui.ctx()).palette.text_faint), width: 1.0, ..Series::line("", vec![[lo, 0.0], [hi, 0.0]]) }];
         series.extend(shown.iter().map(|(i, o)| stems(String::new(), &exp["time"], &res[o.as_str()]).styled(*i, 0)));
-        plot_styled(ui, "cal_res", &xl, "residual", &series, None);
+        // the project's Graph options without its fixed y range (that is for values): grid and grid strength only
+        let mut g = ctx.graph.as_mut().map(|g| &mut *g.project);
+        let fixed = g.as_mut().map(|p| std::mem::replace(&mut p.y_fixed, false));
+        plot_styled(ui, "cal_res", &xl, "residual", &series, g.as_deref());
+        if let (Some(p), Some(f)) = (g, fixed) { p.y_fixed = f; }
     });
     egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
         // while a fit runs, and until its result is in, the best cost so far
@@ -100,7 +104,7 @@ pub(super) fn show(c: &mut Calibrate, ui: &mut egui::Ui, _ctx: &mut AppCtx) {
         }).collect();
         // the chart's text alternative: its axes and each observable's model and data point counts
         let text = series.chunks(2).map(|m| format!("{}: model {} points, data {} points", m[0].name, m[0].points.len(), m[1].points.len())).collect::<Vec<_>>().join("; ");
-        let r = plot_styled(ui, "cal_fit", &xl, "value", &series, None).response;
+        let r = plot_styled(ui, "cal_fit", &xl, "value", &series, ctx.graph.as_ref().map(|g| &*g.project)).response;
         r.widget_info(|| egui::WidgetInfo { current_text_value: Some(text.clone()), ..egui::WidgetInfo::labeled(egui::accesskit::Role::Image, true, format!("Fit plot: value against {xl}")) });
     });
 }
