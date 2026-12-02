@@ -818,7 +818,8 @@ impl State {
                 ui.separator();
                 if ui.add(MenuItem::new("About Hwacha")).clicked() { out.push(Action::About); }
             });
-            let Some(p) = &mut self.project else { bar.trailing(|_| {}); return };
+            // BioModels search at the top right edge (#43): the menu row has the room the toolbar lacks
+            let Some(p) = &mut self.project else { bar.trailing(|ui| { ui.allocate_ui(egui::vec2(240.0, 30.0), |ui| self.biomodels.search_box(ui, &self.runner)); }); return };
             let ui = bar.ui();
             ui.add_space(16.0);
             match &mut self.renaming {
@@ -841,6 +842,7 @@ impl State {
                 if ui.add(Button::icon(glyphs::X, "Close project").outline()).clicked() {
                     out.push(Action::CloseProject);
                 }
+                { ui.allocate_ui(egui::vec2(240.0, 30.0), |ui| self.biomodels.search_box(ui, &self.runner)); };
             });
         });
         self.pending.extend(out);
@@ -875,8 +877,11 @@ impl State {
             }
             for i in (0..self.workspaces.len()).filter(|&i| Some(i) != ssa) { ws_button(self, ui, i); }
             ui.separator();
-            if icon(ui, "tb-prefs", include_bytes!("../assets/toolbar/preferences.png"), "Preferences", "Editor font size and example loading", true) { self.push(Action::Prefs); }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.biomodels.search_box(ui, &self.runner));
+            // icon only so the toolbar fits 1280 px; the accessible name stays "Preferences"
+            let img = egui::Image::new(&texture(ui.ctx(), "tb-prefs", include_bytes!("../assets/toolbar/preferences.png"))).fit_to_exact_size(egui::vec2(18.0, 18.0));
+            let r = ui.add(egui::Button::image(img).min_size(egui::vec2(30.0, 30.0))).on_hover_text("Preferences: editor font size, example loading, plot background");
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Preferences"));
+            if r.clicked() { self.push(Action::Prefs); }
         });
     }
 
