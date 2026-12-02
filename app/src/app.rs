@@ -318,9 +318,9 @@ impl State {
         self.settings.last_project = Some(p.id.clone());
         let _ = self.store.save_settings(&self.settings);
         self.editor = Editor::new(p.model.clone());
-        for w in self.workspaces.iter_mut().filter(|w| w.name() == "calibration") { w.restore(p.calibration.as_ref()); }
-        // the block as Calibrate writes it now: an old or missing one is no unsaved change
-        p.calibration = self.workspaces.iter().find(|w| w.name() == "calibration").and_then(|w| w.state());
+        for w in &mut self.workspaces { w.restore(p.workspaces.get(w.name())); }
+        // the blocks as the workspaces write them now: an old or missing one is no unsaved change
+        keep_states(&mut p, &self.workspaces);
         self.saved = fingerprint(&p);
         self.project = Some(p);
         self.outcome = None;
@@ -334,7 +334,7 @@ impl State {
     pub(crate) fn save_now(&mut self) -> bool {
         let Some(p) = &mut self.project else { return true };
         p.model = self.editor.text.clone();
-        p.calibration = self.workspaces.iter().find(|w| w.name() == "calibration").and_then(|w| w.state());
+        keep_states(p, &self.workspaces);
         let fp = fingerprint(p);
         if fp == self.saved { return true; }
         p.updated = project::now();
@@ -1015,6 +1015,13 @@ pub(crate) fn png_texture(ctx: &egui::Context, key: &str, png: impl FnOnce() -> 
     });
     ctx.data_mut(|d| d.insert_temp(id, t.clone()));
     t
+}
+
+/// Each workspace's `state()` into the project, under its name.
+fn keep_states(p: &mut Project, workspaces: &[Box<dyn Workspace>]) {
+    for w in workspaces {
+        match w.state() { Some(v) => p.workspaces.insert(w.name().into(), v), None => p.workspaces.remove(w.name()) };
+    }
 }
 
 fn fingerprint(p: &Project) -> Vec<u8> {
