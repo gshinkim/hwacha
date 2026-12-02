@@ -45,6 +45,8 @@ pub struct Project {
     pub y_fixed: bool, pub y_min: f64, pub y_max: f64,
     /// Graph options: draw the grid, and its opacity (1 = egui_plot's own look)
     pub grid: bool, pub grid_strength: f32,
+    /// Graph options: gradient a time-course scan's curves run through (index into `workspaces::SCAN_GRADIENTS`)
+    pub scan_colors: usize,
     /// measured data drawn over the plot: (file name, `parse_data` output; null = missing)
     pub data: Option<(String, serde_json::Value)>,
     /// parameters whose slider the user removed: not given one again when the model reloads
@@ -54,7 +56,7 @@ impl Default for Project {
     fn default() -> Self {
         Project { id: String::new(), name: String::new(), created: 0, updated: 0, model: STARTER.into(), time_course: Default::default(),
                   scan: Default::default(), selection: vec![], x_axis: "time".into(), sliders: vec![], history: vec![],
-                  line_width: 2.0, colors: Default::default(), y_fixed: false, y_min: 0.0, y_max: 1.0, grid: true, grid_strength: 1.0, data: None, no_slider: vec![] }
+                  line_width: 2.0, colors: Default::default(), y_fixed: false, y_min: 0.0, y_max: 1.0, grid: true, grid_strength: 1.0, scan_colors: 0, data: None, no_slider: vec![] }
     }
 }
 impl Project {
