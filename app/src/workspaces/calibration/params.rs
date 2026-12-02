@@ -204,7 +204,7 @@ fn run(c: &mut Calibrate, ui: &mut egui::Ui, ctx: &AppCtx) {
                 if running {
                     ui.spinner();
                     let l = c.last.as_ref();
-                    ui.label(RichText::new(format!("iter {}  chi2 {}", l.map_or(0, |l| f(&l["iter"]) as u64), l.map_or("…".into(), |l| num(f(&l["best"]))))).monospace());
+                    ui.label(RichText::new(format!("iter {}  SSR {}", l.map_or(0, |l| f(&l["iter"]) as u64), l.map_or("…".into(), |l| num(f(&l["best"]))))).monospace());
                 } else { validation_line(c, ui); }
             });
         });

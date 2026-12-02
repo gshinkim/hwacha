@@ -474,6 +474,22 @@ fn mixed_imported_and_relative_scale() {
     assert!((got - want).abs() < 1e-9 * want, "{got} {want}");
 }
 
+/// chi-square sums the squared sd-weighted residuals of the imported-sd measurements only (a's), not b's relative ones.
+#[test]
+fn chi2_over_imported_sd_only() {
+    let mut ea = noisy("a", 0.05);
+    for s in ["S1", "S2"] { ea["observables"][s]["sd"] = json!(vec![0.05; 21]); }
+    let mut eb = noisy("b", 0.2);
+    eb["weighting"] = json!("mean");
+    let mut p = base();
+    p.as_object_mut().unwrap().remove("objective");
+    p["experiments"] = json!([ea, eb]);
+    let r = fit(&p);
+    let want: f64 = ["S1", "S2"].iter().flat_map(|s| r["residuals"]["a"][s].as_array().unwrap().clone()).map(|x| (x.as_f64().unwrap() / 0.05).powi(2)).sum();
+    let got = r["chi2"].as_f64().unwrap_or_else(|| panic!("chi2 {}", r["chi2"]));
+    assert!((got - want).abs() <= 1e-9 * want, "{got} {want}");
+}
+
 const DOSE: &str = "$X -> S; Vm*X/(Km+X); S -> ; kd*S; Vm=2; Km=1; kd=1; X=1; S=0";
 
 fn dose_problem(doses: &[f64], vm: f64) -> Value {
@@ -543,7 +559,8 @@ fn fmx_stats_match_formulas() {
     assert!(rel(got("ssr_aic"), aic), "{} {aic}", r["ssr_aic"]);
     assert!(rel(got("ssr_aicc"), aic + 2.0 * k * (k + 1.0) / (n - k - 1.0)), "{}", r["ssr_aicc"]);
     assert!(rel(got("r2"), 1.0 - ssr / sst), "{} {}", r["r2"], 1.0 - ssr / sst);
-    assert!(got("chi2") > 0.0 && r["iterations"].as_u64().unwrap() > 0 && r["converged"] == true, "{r}");
+    // relative weights only: no measurement error is known, so no chi-square
+    assert!(r["chi2"].is_null() && r["iterations"].as_u64().unwrap() > 0 && r["converged"] == true, "{r}");
     assert!(r["byObservable"]["e1"]["S2"]["r2"].as_f64().unwrap() > 0.9 && r["byObservable"]["e1"]["S1"]["rmse"].as_f64().is_some(), "{}", r["byObservable"]);
     assert!(r["parameters"][0]["initial"] == 0.35 || (r["parameters"][0]["initial"].as_f64().unwrap() - 0.35).abs() < 1e-12);
 }

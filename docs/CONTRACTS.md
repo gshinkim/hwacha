@@ -77,7 +77,8 @@ Problem (sent by UI, also the JSON export format):
     sigma?:{expId:{obsId:σ}} (estimated sigmas), noise?:"how sigma was obtained", derivatives?:"sensitivities",
     noiseScale?:number (the scale above), share?:{expId:percent} (each experiment's weighted SSR / total × 100), objective:"sse"|"wlsq"|"gauss_nll" (what the weights
     amount to: relative weights, only imported sds, or an estimated sigma); cost is the weighted SSR, or the nllh for gauss_nll,
-    ssr (weighted SSR), chi2 (weighted SSR with the relative sigmas rescaled by noiseScale), r2, byObservable:{expId:{obsId:{r2,rmse}}}
+    ssr (weighted SSR), chi2 (sum of squared sd-weighted residuals over the imported-sd measurements only, a true chi-square; null when no
+    measurement has an imported sd), r2, byObservable:{expId:{obsId:{r2,rmse}}}
     (r2 and rmse on raw residuals; overall r2 pools every measurement), ssr_aic (N ln(SSR/N) + 2K, K = fitted parameters + 1,
     N = measurements; null when SSR = 0), ssr_aicc (ssr_aic + 2K(K+1)/(N-K-1); null when N ≤ K+1 or SSR = 0),
     iterations (of the run that returned the estimate; global: generations, hybrid: generations + local iterations), converged:bool,

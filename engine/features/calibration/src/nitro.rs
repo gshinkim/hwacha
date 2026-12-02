@@ -463,9 +463,11 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
     }).collect();
     let nums = |v: &[f64]| json!(v.iter().map(|v| num(*v)).collect::<Vec<_>>());
 
-    // FMX statistics: ssr, chi2 and the ssr AIC / AICc on weighted residuals (chi2 with the relative sigmas
-    // rescaled), r2 and rmse on raw residuals, overall and per observable
-    let chi2 = table.as_ref().map(|t| t.iter().zip(&mp.rel).map(|(r, rel)| (r[4] / if *rel { scale } else { 1.0 }).powi(2)).sum::<f64>());
+    // FMX statistics: ssr and the ssr AIC / AICc on weighted residuals, r2 and rmse on raw residuals, overall and per
+    // observable. chi2 is a true chi-square: the imported-sd measurements only (relative and estimated sigmas are not
+    // a known measurement error); null without any.
+    let sd = |k: usize| !mp.rel[k] && matches!(mp.def.measurements[k].noise_parameters.first(), Some(V::Num(_)));
+    let chi2 = table.as_ref().filter(|_| (0..n).any(sd)).map(|t| t.iter().enumerate().filter(|(k, _)| sd(*k)).map(|(_, r)| r[4] * r[4]).sum::<f64>());
     let r2_rmse = |rows: &[&[f64; 5]]| {
         let m = rows.len() as f64;
         let mean = rows.iter().map(|r| r[0]).sum::<f64>() / m;
