@@ -168,7 +168,14 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project:
                             // every curve at once: a change here drops the curves' own widths
                             // the label beside the slider, not above it, so the row's controls line up with its groove
                             ui.label("All lines");
-                            if ui.add(Slider::new(&mut p.line_width, 0.5..=6.0).desired_width(140.0)).accessible_name("All lines").on_hover_text("Width of every line").changed() {
+                            // elegance draws its slider inside a ui.vertical, which egui places at the top of the row, not centred
+                            // like the label and button: push it down by half the difference (its height is elegance's row_h)
+                            let slider_h = 14f32.max(Theme::current(ui.ctx()).typography.label + 2.0);
+                            let changed = ui.vertical(|ui| {
+                                ui.add_space(((row.y - slider_h) / 2.0).max(0.0));
+                                ui.add(Slider::new(&mut p.line_width, 0.5..=6.0).desired_width(140.0)).accessible_name("All lines").on_hover_text("Width of every line").changed()
+                            }).inner;
+                            if changed {
                                 for st in p.line_styles.values_mut() { st.width = None; }
                             }
                             ui.add_space(24.0);
