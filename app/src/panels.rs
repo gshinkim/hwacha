@@ -160,7 +160,11 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project:
                         });
                     }
                     2 => {
-                        ui.horizontal(|ui| {
+                        // one row of fixed height, every control centred in it: a plain ui.horizontal centres each control on the
+                        // row as tall as it is so far, so the slider (shorter than the button after it) would sit higher
+                        let row = egui::vec2(ui.available_width(), 32.0);
+                        ui.allocate_ui_with_layout(row, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.set_min_height(row.y);
                             // every curve at once: a change here drops the curves' own widths
                             // the label beside the slider, not above it, so the row's controls line up with its groove
                             ui.label("All lines");
