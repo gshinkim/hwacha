@@ -184,7 +184,7 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project:
                                 if ui.add(ColorPicker::new(("series_color", i), &mut c)).labelled_by(l.id).changed() { p.colors.insert(s.name.clone(), [c.r(), c.g(), c.b()]); }
                                 let st = p.line_styles.entry(s.name.clone()).or_default();
                                 let mut w = st.width.unwrap_or(p.line_width);
-                                if ui.add(egui::DragValue::new(&mut w).range(0.5..=6.0).speed(0.05).fixed_decimals(1)).on_hover_text(format!("Width of {}", s.name)).changed() { st.width = Some(w); }
+                                if crate::app::spin(ui, &mut w, 0.5..=6.0, 0.5, 1, "") { st.width = Some(w); }
                                 let mut d = st.dash.unwrap_or(s.dash % 3);
                                 if ui.add(Select::new(("line_dash", i), &mut d).options([(0u8, "Solid"), (1, "Dashed"), (2, "Dotted")]).width(96.0)).changed() { st.dash = Some(d); }
                                 ui.end_row();
