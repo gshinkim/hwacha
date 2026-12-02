@@ -344,9 +344,10 @@ pub fn parse_data(_: &Ctx, payload: &Value) -> Result<Value, Error> {
     // raw text of every body cell, and each unreadable cell in a column that also holds numbers
     let cells: Vec<Vec<String>> = body.iter().map(|r| r.iter().map(|v| match v { Value::Null => String::new(), Value::String(s) => s.clone(), o => py_str(o) }).collect()).collect();
     let mut errors: Vec<Value> = vec![];
+    let has_num: Vec<bool> = (0..width).map(|j| rows.iter().any(|r| matches!(r[j], Cell::Num(_)))).collect();
     for (i, r) in rows.iter().enumerate() {
         for (j, c) in r.iter().enumerate() {
-            if let (Cell::Str(_), true) = (c, rows.iter().any(|r| matches!(r[j], Cell::Num(_)))) {
+            if let (Cell::Str(_), true) = (c, has_num[j]) {
                 if let Err(m) = cell(&cells[i][j]) { errors.push(json!({"row": i, "column": columns[j], "message": m})); }
             }
         }

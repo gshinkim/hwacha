@@ -345,6 +345,16 @@ fn parse_data_reports_bad_cells() {
     assert_eq!(r["errors"], json!([]));
 }
 
+/// A long label column parses in linear time (it was scanned once per cell).
+#[test]
+fn parse_data_label_column_linear() {
+    let h = handlers().into_iter().find(|x| x.0 == "calib.parseData").unwrap().1;
+    let text: String = std::iter::once("t,name\n".to_string()).chain((0..40000).map(|i| format!("{i},x{i}\n"))).collect();
+    let t0 = std::time::Instant::now();
+    let r = h(&Ctx::for_source(ANT).unwrap(), &json!({"text": text, "format": "csv"})).unwrap();
+    assert!(r["errors"] == json!([]) && t0.elapsed().as_secs_f64() < 1.0, "{:?}", t0.elapsed());
+}
+
 #[test]
 fn empty_column_is_validation_error() {
     let mut e = exp("a", &[], &["S1"], ANT, &TRUE);
