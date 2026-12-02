@@ -413,13 +413,14 @@ impl State {
         let mut s: Vec<Series> = t.columns.iter().enumerate().filter(|(i, _)| *i != x && *i != 0).map(|(i, c)| {
             let pts = xs.iter().zip(t.column(i)).filter(|(a, b)| a.is_finite() && b.is_finite()).map(|(a, b)| [*a, b]).collect();
             if per == 0 { return Series::line(c.clone(), pts); }
-            // time-course scan: one colour per scan value, one dash style per variable; legend reads "[k1=0.1] S1"
+            // time-course scan: solid lines on a gradient across the scan values, one gradient per variable (the 3D view still uses the slot); legend reads "[k1=0.1] S1"
             let name = c.rsplit_once(" [").map_or(c.clone(), |(v, k)| format!("[{k} {v}"));
-            Series::line(name, pts).styled((i - 1) / per, ((i - 1) % per) as u8)
+            let g = self.project.as_ref().map_or(0, |p| p.scan_colors) + (i - 1) % per;
+            Series { rgb: Some(workspaces::scan_color(g, (i - 1) / per, (t.columns.len() - 1) / per)), ..Series::line(name, pts).styled((i - 1) / per, 0) }
         }).map(|mut s: Series| {
             if let Some(p) = &self.project {
                 s.width = p.line_width;
-                s.rgb = p.colors.get(&s.name).map(|c| egui::Color32::from_rgb(c[0], c[1], c[2]));
+                if let Some(c) = p.colors.get(&s.name) { s.rgb = Some(egui::Color32::from_rgb(c[0], c[1], c[2])); }
             }
             s
         }).collect();
@@ -452,7 +453,7 @@ impl State {
             if ui.add(Button::icon_text(glyphs::COPY, "Copy PNG").outline()).on_hover_text("Copy the plot to the clipboard as an image").clicked() { self.push(Action::CopyPng); }
             if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Export CSV").outline()).clicked() { self.push(Action::ExportCsv); }
             workspaces::reset_view_button(ui);
-            let b = ui.add(Button::new("Graph options").outline()).on_hover_text("Y axis limits, line width, colours and measured data");
+            let b = ui.add(Button::new("Graph options").outline()).on_hover_text("Y axis limits, grid, line width, colours and measured data");
             if b.clicked() { open = !open; }
             let pal = Theme::current(ui.ctx()).palette;
             ui.add(egui::Label::new(RichText::new("Click a legend entry to hide it. Drag to pan, scroll to zoom, double-click to fit.").small().color(pal.text_faint)).truncate());
@@ -460,6 +461,7 @@ impl State {
         }).inner;
         if open && ui.input(|i| i.key_pressed(egui::Key::Escape)) { open = false; }
         let mut load = false;
+        let scan = matches!(self.outcome, Some(Outcome::Scan { per_value: 1.., .. }));
         if let Some(p) = self.project.as_mut().filter(|_| open) {
             // a non-modal window, not a popover: each colour picker opens its own popover, which would close an outer one
             let dark = ui.visuals().dark_mode;
@@ -481,9 +483,16 @@ impl State {
                     });
                     if ui.add(Button::new("Use current view").outline()).on_hover_text("Copy the plot's present y range into Min and Max").clicked()
                         && let Some([lo, hi]) = view { (p.y_min, p.y_max) = (lo, hi); }
+                    section(ui, "Grid");
+                    ui.add(Checkbox::new(&mut p.grid, "Show grid"));
+                    ui.add_enabled(p.grid, Slider::new(&mut p.grid_strength, 0.1..=1.0).label("Grid strength").desired_width(160.0));
                     section(ui, "Lines");
                     ui.add(Slider::new(&mut p.line_width, 0.5..=6.0).label("Line width").desired_width(160.0));
                     section(ui, "Colours");
+                    if scan {
+                        ui.add(Select::new("scan_colors", &mut p.scan_colors).options(workspaces::SCAN_GRADIENTS.iter().enumerate().map(|(i, g)| (i, g.0)))
+                            .label("Scan colours")).on_hover_text("First scan value at the start, last at the end. Each further variable takes the next gradient.");
+                    }
                     egui::ScrollArea::vertical().id_salt("graph_colours").max_height(240.0).show(ui, |ui| {
                         // data markers take their curve's colour, so they get no row of their own
                         for (i, s) in series.iter().enumerate().filter(|s| !s.1.markers) {
@@ -532,7 +541,8 @@ impl State {
         let y = if kind.starts_with("Steady") { "steady-state value" } else { "value" };
         let top = ui.cursor().min;
         let fixed = self.project.as_ref().filter(|p| p.y_fixed && p.y_min < p.y_max).map(|p| [p.y_min, p.y_max]);
-        let r = workspaces::plot_y(ui, "results_plot", &x, y, &series, fixed);
+        let grid = self.project.as_ref().map_or(Some(1.0), |p| p.grid.then_some(p.grid_strength));
+        let r = workspaces::plot_y(ui, "results_plot", &x, y, &series, fixed, grid);
         let b = r.transform.bounds();
         ui.data_mut(|d| d.insert_temp(view_id, [b.min()[1], b.max()[1]]));
         // the whole widget, axes and their labels included (response.rect is only the data area)

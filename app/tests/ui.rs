@@ -104,6 +104,16 @@ fn parameter_scan_light() {
     assert_eq!(h.state().run_error(), None);
     // default scan: first parameter, 5 values -> 5 curves per plotted species
     assert_eq!(h.state().plotted().len() % 5, 0);
+    // solid lines, one gradient per variable: first scan value at the gradient start, last at its end
+    let s = h.state().plotted();
+    let per = s.len() / 5;
+    let rgb = |x: u32| Some(egui::Color32::from_rgb((x >> 16) as u8, (x >> 8) as u8, x as u8));
+    let g = hwacha::workspaces::SCAN_GRADIENTS;
+    assert!(s.iter().all(|s| s.dash == 0));
+    for v in 0..per {
+        let tab = g[v % g.len()].1;
+        assert_eq!((s[v].rgb, s[4 * per + v].rgb), (rgb(tab[0]), rgb(tab[tab.len() - 1])), "{}", s[v].name);
+    }
     h.state_mut().show_tab(Tab::Plot);
     h.state_mut().hide_run_time();
     h.run_steps(6);
@@ -490,6 +500,27 @@ fn fixed_y_axis_holds_through_runs() {
     h.get_by_label("Fix y-axis").click();
     h.run_steps(3);
     assert!(view(&h)[1] > 90.0, "unticked, the axis fits the data again: {:?}", view(&h));
+}
+
+/// Graph options: unticking Show grid is saved in the project and the plot still draws.
+#[test]
+fn show_grid_toggle() {
+    let mut h = harness("grid", false);
+    settle(&mut h);
+    h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = 10\nB = 0\n");
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    assert!(h.state_mut().project_mut().unwrap().grid, "on by default");
+    h.get_by_label("Graph options").click();
+    h.run_steps(3);
+    h.get_by_label("Show grid").click();
+    h.run_steps(3);
+    assert!(!h.state_mut().project_mut().unwrap().grid);
+    let key = egui::Id::unique("results_plot_view");
+    h.ctx.data_mut(|d| d.remove::<[f64; 2]>(key));
+    h.run_steps(2);
+    assert!(h.ctx.data(|d| d.get_temp::<[f64; 2]>(key)).is_some(), "plot drawn without grid");
 }
 
 /// The Graph options pane with many curves: the colour list scrolls inside the window, nothing is cut off.

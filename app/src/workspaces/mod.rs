@@ -136,6 +136,21 @@ impl Series {
 /// The colour `s` is drawn in at list position `i`: the plot, the colour list and the data table all use this.
 pub fn color_of(s: &Series, i: usize, dark: bool) -> egui::Color32 { s.rgb.unwrap_or_else(|| series_color(s.color.unwrap_or(i), dark)) }
 
+/// Time-course scan gradients: first scan value at the first stop, last value at the last.
+pub const SCAN_GRADIENTS: [(&str, &[u32]); 6] = [
+    ("Blue → Red", &[0x2166AC, 0xD6604D]), ("Green → Red", &[0x1A9850, 0xD73027]), ("Blue → Green", &[0x2166AC, 0x1A9850]),
+    ("Purple → Orange", &[0x762A83, 0xE08214]), ("Viridis", &[0x440154, 0x3B528B, 0x21918C, 0x5EC962, 0xFDE725]), ("Grayscale", &[0x404040, 0xD0D0D0]),
+];
+
+/// Colour of scan value `j` of `n` on gradient `g` (wraps past the last preset), interpolated in linear RGB.
+pub fn scan_color(g: usize, j: usize, n: usize) -> egui::Color32 {
+    let tab = SCAN_GRADIENTS[g % SCAN_GRADIENTS.len()].1;
+    let c = |x: u32| egui::Rgba::from(egui::Color32::from_rgb((x >> 16) as u8, (x >> 8) as u8, x as u8));
+    let t = j as f32 / (n.max(2) - 1) as f32 * (tab.len() - 1) as f32;
+    let i = (t as usize).min(tab.len() - 2);
+    (c(tab[i]) * (1.0 - (t - i as f32)) + c(tab[i + 1]) * (t - i as f32)).into()
+}
+
 /// Categorical series colours (Okabe-Ito first), readable on both elegance palettes; repeats after 12.
 pub fn series_color(i: usize, dark: bool) -> egui::Color32 {
     const DARK: [u32; 12] = [0x56B4E9, 0xE69F00, 0x009E73, 0xF0E442, 0xCC79A7, 0xD55E00, 0x7FA6FF, 0xBBBBBB, 0x9EDC6B, 0xFF8FA3, 0x4FD1C5, 0xC9A2FF];
@@ -147,7 +162,7 @@ pub fn series_color(i: usize, dark: bool) -> egui::Color32 {
 /// A line chart with legend (click an entry to hide it), drag to pan, scroll/pinch to zoom,
 /// double-click to reset, and a hover readout of the nearest point.
 pub fn plot(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series]) -> egui_plot::PlotResponse<()> {
-    plot_y(ui, id, x_label, y_label, series, None)
+    plot_y(ui, id, x_label, y_label, series, None, Some(1.0))
 }
 
 /// [`plot`] with the y axis held at `y_range` (no vertical pan or zoom); `None` autoscales it again.
@@ -167,7 +182,8 @@ pub fn reset_view_button(ui: &mut egui::Ui) {
     if ui.add(elegance::Button::icon_text(elegance::glyphs::REFRESH, "Reset view").outline()).on_hover_text("Fit every plot to its data again (or double-click a plot)").clicked() { reset_all_views(ui.ctx()); }
 }
 
-pub fn plot_y(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series], y_range: Option<[f64; 2]>) -> egui_plot::PlotResponse<()> {
+/// `grid`: the grid's opacity (1 = default), `None` hides it.
+pub fn plot_y(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series], y_range: Option<[f64; 2]>, grid: Option<f32>) -> egui_plot::PlotResponse<()> {
     let dark = ui.visuals().dark_mode;
     let key = egui::Id::unique((id, "y_fixed"));
     let was_fixed = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or(key, false), y_range.is_some()));
@@ -179,6 +195,8 @@ pub fn plot_y(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series:
     let fit = refit(ui.ctx(), id) | new_data | (free && was_fixed);
     egui_plot::Plot::new(id)
         .allow_drag([true, free]).allow_zoom([true, free])
+        // ponytail: egui_plot 0.38 strokes grid lines at a fixed 1 px, so only opacity is adjustable
+        .show_grid(grid.is_some()).grid_color(ui.visuals().text_color().gamma_multiply(grid.unwrap_or(1.0)))
         .legend(egui_plot::Legend::default().position(egui_plot::Corner::RightTop).text_style(egui::TextStyle::Small))
         .x_axis_label(x_label)
         .y_axis_label(y_label)
