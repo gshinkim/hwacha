@@ -77,7 +77,7 @@ Problem (sent by UI, also the JSON export format):
     cost, rmse, aic, aicc?, bic, nEvals, nFailures, runtimeSec, conditionNumber, starts:[{cost,status}],
     trajectories:{expId:{time:[...], obsId:[...]}} (dose experiments: {dose:[200 doses over the data's range], obsId:[steady states]}), residuals:{expId:{obsId:[...]}}, antimony:"<model with estimates>",
     sigma?:{expId:{obsId:σ}} (estimated sigmas), noise?:"how sigma was obtained", derivatives?:"sensitivities",
-    noiseScale?:number (the scale above), share?:{expId:percent} (each experiment's weighted SSR / total × 100), objective:"sse"|"wlsq"|"gauss_nll" (what the weights
+    noiseScale?:number (the scale above), share?:{expId:percent} (each experiment's weighted SSR / total × 100, relative residuals divided by the noise scale first so every experiment is on the same footing), objective:"sse"|"wlsq"|"gauss_nll" (what the weights
     amount to: relative weights, only imported sds, or an estimated sigma); cost is the weighted SSR, or the nllh for gauss_nll,
     ssr (weighted SSR), chi2 (sum of squared sd-weighted residuals over the imported-sd measurements only, a true chi-square; null when no
     measurement has an imported sd), r2, byObservable:{expId:{obsId:{r2,rmse}}}

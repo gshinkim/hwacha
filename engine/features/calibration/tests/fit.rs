@@ -470,10 +470,31 @@ fn mixed_imported_and_relative_scale() {
     p.as_object_mut().unwrap().remove("objective");
     p["experiments"] = json!([ea, eb]);
     let r = fit(&p);
-    let ssr_b = r["share"]["b"].as_f64().unwrap() / 100.0 * r["cost"].as_f64().unwrap();
+    let sig = sigmas(&p).unwrap();
+    let ssr_b: f64 = ["S1", "S2"].iter().enumerate().flat_map(|(j, s)| r["residuals"]["b"][s].as_array().unwrap().iter().zip(&sig[2 + j])
+        .map(|(x, sd)| (x.as_f64().unwrap() / sd).powi(2)).collect::<Vec<_>>()).sum();
     let want = (ssr_b / (42.0 - 2.0)).sqrt();
     let got = r["noiseScale"].as_f64().unwrap();
     assert!((got - want).abs() < 1e-9 * want, "{got} {want}");
+}
+
+/// Shares on the objective's footing: b's relative residuals over the noise scale, a's sd-weighted ones as they are.
+#[test]
+fn share_mixed_like_for_like() {
+    let mut ea = noisy("a", 0.05);
+    for s in ["S1", "S2"] { ea["observables"][s]["sd"] = json!(vec![0.05; 21]); }
+    let mut eb = noisy("b", 0.2);
+    eb["weighting"] = json!("mean");
+    let mut p = base();
+    p.as_object_mut().unwrap().remove("objective");
+    p["experiments"] = json!([ea, eb]);
+    let r = fit(&p);
+    let (sig, scale) = (sigmas(&p).unwrap(), r["noiseScale"].as_f64().unwrap());
+    let z2 = |e: &str, k: usize| -> f64 { ["S1", "S2"].iter().enumerate().flat_map(|(j, s)| r["residuals"][e][s].as_array().unwrap().iter().zip(&sig[k + j])
+        .map(|(x, sd)| (x.as_f64().unwrap() / sd).powi(2)).collect::<Vec<_>>()).sum() };
+    let (a, b) = (z2("a", 0), z2("b", 2) / (scale * scale));
+    let got = r["share"]["a"].as_f64().unwrap();
+    assert!((got - 100.0 * a / (a + b)).abs() < 1e-9, "{got} {}", 100.0 * a / (a + b));
 }
 
 /// chi-square sums the squared sd-weighted residuals of the imported-sd measurements only (a's), not b's relative ones.

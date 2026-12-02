@@ -404,11 +404,15 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
     // Fisher intervals on the model parameters: estimated sigmas fixed at their estimates, relative sigmas
     // multiplied by the noise scale (imported sds kept)
     let scale = noise_scale(mp, x);
+    // each experiment's share on the intervals' footing: relative residuals over the noise scale, imported-sd and
+    // estimated-sigma ones as they are
     let share = table.as_ref().map(|t| {
+        let z2: Vec<f64> = t.iter().zip(&mp.rel).map(|(r, rel)| (r[4] / if *rel { scale } else { 1.0 }).powi(2)).collect();
+        let tot: f64 = z2.iter().sum();
         let mut m = Map::new();
         for (ei, e) in old.exps.iter().enumerate() {
-            let s: f64 = mp.at.iter().zip(t).filter(|(a, _)| a.0 == ei).map(|(_, r)| r[4] * r[4]).sum();
-            m.insert(e.id.clone(), num(100.0 * s / wssr.unwrap()));
+            let s: f64 = mp.at.iter().zip(&z2).filter(|(a, _)| a.0 == ei).map(|(_, z)| z).sum();
+            m.insert(e.id.clone(), num(100.0 * s / tot));
         }
         m
     });
