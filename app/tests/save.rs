@@ -26,7 +26,7 @@ fn read(path: &Path) -> Value { serde_json::from_slice(&std::fs::read(path).unwr
 
 fn start(dir: PathBuf) -> Harness<'static, HwachaApp> {
     let app = HwachaApp::new(egui::Context::default(), Some(dir));
-    let mut h = Harness::builder().with_size(egui::vec2(1360.0, 900.0)).with_pixels_per_point(1.0).wgpu()
+    let mut h = Harness::builder().with_size(egui::vec2(1360.0, 900.0)).with_pixels_per_point(1.0)
         .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app);
     h.run_steps(4);
     h
@@ -44,6 +44,25 @@ fn opening_old_project_keeps_updated() {
     let mut app = HwachaApp::new(egui::Context::default(), Some(dir.clone()));
     app.on_exit(None);
     assert_eq!(read(&dir.join("projects/old.json"))["updated"], 5);
+}
+
+#[test]
+fn pre_change_project_restores_history_without_run_settings() {
+    let model = "A -> B; k*A\nk = 0.5\nA = 10\nB = 0\n";
+    let dir = dir_with("legacy-history", json!({"history": [{
+        "kind": "Time Course", "when": 5, "model": model,
+        "result": {"TimeCourse": {"columns": ["time", "A"], "rows": [[0.0, 10.0], [1.0, 6.065306597]]}}
+    }]}), json!({}));
+    let mut h = start(dir.clone());
+    assert!(h.state_mut().project_mut().unwrap().history[0].settings.is_none());
+    h.get_by_label("History").click();
+    h.run_steps(4);
+    h.get_by_label_contains("Time Course ·").click();
+    h.run_steps(4);
+    assert_eq!(h.state().editor_text(), model);
+    assert!(h.state().shows(hwacha::Tab::Plot));
+    assert_eq!(h.state().plotted()[0].points, [[0.0, 10.0], [1.0, 6.065306597]]);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// An edit in Calibrate reaches the project file.

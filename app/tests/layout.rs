@@ -13,7 +13,7 @@ fn harness(tag: &str, light: bool, size: (f32, f32)) -> Harness<'static, HwachaA
     let _ = std::fs::remove_dir_all(&dir);
     let mut app = HwachaApp::new(egui::Context::default(), Some(dir));
     app.set_light(light);
-    Harness::builder().with_size(egui::vec2(size.0, size.1)).with_pixels_per_point(1.0).wgpu()
+    Harness::builder().with_size(egui::vec2(size.0, size.1)).with_pixels_per_point(1.0)
         .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app)
 }
 
@@ -177,10 +177,11 @@ fn every_workspace_keeps_three_columns() {
         for _ in 0..20 { h.step(); if h.query_all_by_label_contains(control).next().is_some() { break } std::thread::sleep(std::time::Duration::from_millis(20)); }
         h.run_steps(4);
         if let Ok(dir) = std::env::var("MEASURE_DIR") { h.render().unwrap().save(std::path::Path::new(&dir).join(format!("columns_{ws}.png"))).unwrap(); }
-        assert!(h.state().shows(Tab::Workspace(i)), "{ws}: its output tab is not in front");
+        let (tab, label) = if ws == "Stochastic" { (Tab::Plot, "Plotting") } else { (Tab::Workspace(i), ws) };
+        assert!(h.state().shows(tab), "{ws}: its output tab is not in front");
         let c = h.query_all_by_label_contains(control).next().unwrap_or_else(|| panic!("{ws}: no {control} in the control panel")).rect();
         let m = h.query_all_by_label("Model").find(|n| tab_y(n.rect())).expect("Model tab").rect();
-        let o = h.query_all(by().role(Role::Button).label(ws)).find(|n| tab_y(n.rect())).unwrap_or_else(|| panic!("{ws}: no output tab")).rect();
+        let o = h.query_all(by().role(Role::Button).label(label)).find(|n| tab_y(n.rect())).unwrap_or_else(|| panic!("{ws}: no output tab")).rect();
         if ws == "Pathway" || ws == "Calibrate" {
             // the documented exceptions: no control panel, the controls inside the output, right of Model
             assert!(m.min.x < 40.0 && c.min.x > m.max.x && c.min.y > o.max.y, "{ws}: controls {c:?} are not in a bar on the output right of Model {m:?}");
@@ -193,10 +194,10 @@ fn every_workspace_keeps_three_columns() {
     h.query_all(by().role(Role::Button).label("Validate")).find(|n| tab_y(n.rect())).expect("Validate tab in view").click();
     h.run_steps(4);
     assert!(h.query_all_by_label_contains("Run stochastic").next().is_none() && h.query_all_by_label_contains("Run all").next().is_some(), "the Validate tab did not bring its controls");
-    // and a results tab brings back the time-course panel
+    // Plotting brings back the simulation panel last picked from the toolbar
     h.state_mut().show_tab(Tab::Plot);
     h.run_steps(4);
-    assert!(h.query_all_by_label_contains("Run all").next().is_none() && h.query_by_label("Simulate").is_some(), "Plotting did not bring back the task panel");
+    assert!(h.query_all_by_label_contains("Run all").next().is_none() && h.query_by_label("Run stochastic").is_some(), "Plotting did not bring back the task panel");
 }
 
 #[test]

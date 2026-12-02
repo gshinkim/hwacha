@@ -43,13 +43,53 @@ impl Default for Dataset {
 pub struct LineStyle { pub width: Option<f32>, /** 0 solid, 1 dashed, 2 dotted */ pub dash: Option<u8> }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct HistoryEntry { pub kind: String, pub when: u64, pub model: String, pub result: crate::sim::Outcome }
+pub struct HistoryEntry {
+    pub kind: String,
+    pub when: u64,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<crate::sim::Outcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<RunSettings>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RunSettings {
+    pub time_course: TimeCourseSettings,
+    pub sliders: Vec<SliderState>,
+    pub no_slider: Vec<String>,
+    pub selection: Vec<String>,
+    pub x_axis: String,
+    pub trajectory: Option<[String; 3]>,
+    pub scan: Option<ScanSettings>,
+    pub stochastic: Option<StochasticRunSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuation: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StochasticRunSettings { pub repeats: usize, pub fixed_grid: bool, pub seed: u64 }
+
+impl HistoryEntry {
+    pub fn summary(&self) -> String {
+        let Some(s) = &self.settings else { return self.kind.clone() };
+        let t = &s.time_course;
+        if let Some(st) = &s.stochastic {
+            format!("Stochastic, {}-{}, {} repeats, seed {}", t.start, t.end, st.repeats, st.seed)
+        } else if self.kind == "Steady State" || s.scan.as_ref().is_some_and(|s| s.steady) {
+            format!("{}, ODE", self.kind)
+        } else {
+            format!("{}, ODE, {}-{}, {} pts", self.kind, t.start, t.end, t.points)
+        }
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Project {
     pub id: String, pub name: String, pub created: u64, pub updated: u64, pub model: String,
     pub time_course: TimeCourseSettings, pub scan: ScanSettings,
+    pub stochastic: crate::workspaces::stochastic::Settings,
     /// plotted variables (UI names); empty = all floating species
     pub selection: Vec<String>, pub x_axis: String,
     pub sliders: Vec<SliderState>, pub history: Vec<HistoryEntry>,
@@ -82,7 +122,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Project { id: String::new(), name: String::new(), created: 0, updated: 0, model: STARTER.into(), time_course: Default::default(),
-                  scan: Default::default(), selection: vec![], x_axis: "time".into(), sliders: vec![], history: vec![],
+                  scan: Default::default(), stochastic: Default::default(), selection: vec![], x_axis: "time".into(), sliders: vec![], history: vec![],
                   line_width: 2.0, colors: Default::default(), line_styles: Default::default(), y_fixed: false, y_min: 0.0, y_max: 1.0, log_x: false, log_y: false, grid: true, grid_strength: 1.0, grid_x: true, grid_y: true, grid_minor_x: true, grid_minor_y: true, scan_colors: 0, datasets: vec![], data: None, no_slider: vec![], workspaces: Default::default() }
     }
 }
@@ -265,12 +305,16 @@ mod tests {
         let b = s.create("Starter Project", "x = 1").unwrap();
         assert_eq!(b.name, "Starter Project 2");
         a.time_course.end = 42.0;
+        a.stochastic.restore(&TimeCourseSettings { end: 8.0, points: 41, ..Default::default() },
+            &StochasticRunSettings { repeats: 12, fixed_grid: false, seed: u64::MAX });
         a.selection = vec!["A".into()];
         a.sliders.push(SliderState { name: "k".into(), label: "k".into(), value: 2.0, min: 0.1, max: 10.0, model_value: 1.0 });
         s.save(&a).unwrap();
         let back = s.load(&a.id).unwrap();
         assert_eq!((back.model.as_str(), back.time_course.end, back.selection.clone()), (a.model.as_str(), 42.0, a.selection.clone()));
         assert_eq!(back.sliders, a.sliders);
+        let (time, ssa) = back.stochastic.run_settings().unwrap();
+        assert_eq!((time.end, time.points, ssa.repeats, ssa.fixed_grid, ssa.seed), (8.0, 41, 12, false, u64::MAX));
         assert_eq!(s.list().len(), 2);
         s.delete(&b.id).unwrap();
         assert_eq!(s.list().len(), 1);

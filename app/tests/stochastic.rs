@@ -1,8 +1,8 @@
-//! Stochastic tab (#29): engine path (ensemble mean and sd, kept runs, seeds), what the plot draws, and
+//! Stochastic controls and the Plotting tab: engine path (ensemble mean and sd, kept runs, seeds), what the plot draws, and
 //! the panel end to end with a wgpu snapshot. `UPDATE_SNAPSHOTS=true cargo test --test stochastic`.
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
-use hwacha::HwachaApp;
+use hwacha::{HwachaApp, Tab};
 use hwacha::workspaces::stochastic::{Show, TRACES, request, run, series};
 use hwacha_engine::{Ctx, Session, TimeCourse};
 use std::sync::{Arc, Mutex};
@@ -90,19 +90,22 @@ fn steps_until(h: &mut Harness<'_, HwachaApp>, what: &str, done: impl Fn(&Harnes
 fn stochastic_panel(dir: &std::path::Path) -> Harness<'static, HwachaApp> {
     let _ = std::fs::remove_dir_all(dir);
     let app = HwachaApp::new(egui::Context::default(), Some(dir.to_path_buf()));
-    let mut h = Harness::builder().with_size(egui::vec2(1360.0, 860.0)).with_pixels_per_point(1.0).wgpu()
+    let mut h = Harness::builder().with_size(egui::vec2(1360.0, 860.0)).with_pixels_per_point(1.0)
         .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app);
     steps_until(&mut h, "start", |h| h.query_by_label("View").is_some());
     h.state_mut().set_editor_text(MODEL);
     steps_until(&mut h, "load", |h| h.state().status() == &hwacha::ModelStatus::Loaded);
-    h.query_all_by_label("Stochastic").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
+    h.get_by_label("Stochastic").click();
     steps_until(&mut h, "the panel", |h| h.query_by_label("Run stochastic").is_some());
+    assert!(h.state().shows(Tab::Plot));
+    assert_eq!(h.query_all_by_label("Stochastic").count(), 1, "only the toolbar button remains");
     h
 }
 
 fn run_ensemble(h: &mut Harness<'_, HwachaApp>) {
     h.get_by_label("Run stochastic").click();
-    steps_until(h, "the ensemble", |h| h.query_by_label_contains("100 runs").is_some() && h.query_by_label("Run stochastic").is_some());
+    steps_until(h, "the ensemble", |h| h.query_by_label_contains("Stochastic, 100 repeats").is_some() && h.query_by_label("Run stochastic").is_some());
+    assert!(h.state().shows(Tab::Plot));
 }
 
 /// The y range the stochastic plot shows.
@@ -142,6 +145,8 @@ fn graph_options_grid() {
     run_ensemble(&mut h);
     h.get_by_label("Graph options").click();
     h.run_steps(3);
+    h.get_by_label("Grid").click();
+    h.run_steps(3);
     h.get_by_label("Show grid").click();
     h.run_steps(3);
     assert!(!h.state_mut().project_mut().unwrap().grid);
@@ -162,7 +167,73 @@ fn panel_snapshot() {
     h.get_by_label("Random seed").click();
     steps_until(&mut h, "the seed field", |h| h.query_all_by_label("Seed").next().is_some());
     h.get_by_label("Run stochastic").click();
-    steps_until(&mut h, "the ensemble", |h| h.query_by_label_contains("100 runs, seed 0").is_some());
+    steps_until(&mut h, "the ensemble", |h| h.query_by_label("Stochastic, 100 repeats, seed 0").is_some());
+    assert!(h.state().shows(Tab::Plot));
     h.snapshot_options("stochastic_dark", &SnapshotOptions::new().max_failed_pixels(400));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn curve(h: &Harness<'_, HwachaApp>, name: &str) -> Vec<[f64; 2]> {
+    h.state().plotted().into_iter().find(|s| s.name == name).unwrap().points
+}
+
+#[test]
+fn plotting_switches_between_last_results_without_running() {
+    let dir = std::env::temp_dir().join(format!("hwacha-ssa-switch-{}", std::process::id()));
+    let mut h = stochastic_panel(&dir);
+    assert!(h.query_by_label_contains("No plot yet").is_some());
+    h.get_by_label("Time Course").click();
+    steps_until(&mut h, "Time Course controls", |h| h.query_by_label("Simulate").is_some());
+    h.get_by_label("Simulate").click();
+    steps_until(&mut h, "ODE plot", |h| h.query_by_label("Time Course (ODE)").is_some());
+    let ode = curve(&h, "A");
+
+    h.get_by_label("Stochastic").click();
+    steps_until(&mut h, "empty stochastic plot", |h| h.query_by_label_contains("No plot yet").is_some());
+    run_ensemble(&mut h);
+    let mean = curve(&h, "[A] mean");
+    let n = h.state_mut().project_mut().unwrap().history.len();
+
+    h.get_by_label("Time Course").click();
+    steps_until(&mut h, "previous ODE plot", |h| h.query_by_label("Time Course (ODE)").is_some());
+    assert_eq!(curve(&h, "A"), ode);
+    h.get_by_label("Stochastic").click();
+    steps_until(&mut h, "previous stochastic plot", |h| h.query_by_label_contains("Stochastic, 100 repeats").is_some());
+    assert_eq!(curve(&h, "[A] mean"), mean);
+    assert!(h.state().shows(Tab::Plot));
+    assert!(!h.state_mut().is_busy());
+    assert_eq!(h.state_mut().project_mut().unwrap().history.len(), n);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn history_replays_random_seed_and_keeps_only_settings() {
+    let dir = std::env::temp_dir().join(format!("hwacha-ssa-history-{}", std::process::id()));
+    let mut h = stochastic_panel(&dir);
+    h.state_mut().project_mut().unwrap().x_axis = "B".into();
+    run_ensemble(&mut h);
+    let mean = curve(&h, "[A] mean");
+    let (summary, seed) = {
+        let entry = &h.state_mut().project_mut().unwrap().history[0];
+        assert!(hwacha_engine::serde_json::to_value(entry).unwrap().get("result").is_none());
+        (entry.summary(), entry.settings.as_ref().unwrap().stochastic.as_ref().unwrap().seed)
+    };
+    let title = format!("Stochastic, 100 repeats, seed {seed}");
+    assert!(h.query_by_label(&title).is_some());
+    h.get_by_label("History").click();
+    steps_until(&mut h, "stochastic History entry", |h| h.query_by_label("Run again").is_some());
+    h.get_by_label_contains(&summary).click();
+    steps_until(&mut h, "restored stochastic settings", |h| h.query_all_by_label("Seed").next().is_some());
+    assert!(h.state().shows(Tab::Plot));
+    assert!(h.query_by_label_contains("No plot yet").is_some());
+    run_ensemble(&mut h);
+    assert!(h.query_by_label(&title).is_some());
+    assert_eq!(curve(&h, "[A] mean"), mean);
+
+    h.get_by_label("History").click();
+    steps_until(&mut h, "Run again", |h| h.query_all_by_label("Run again").count() == 2);
+    h.query_all_by_label("Run again").last().unwrap().click();
+    steps_until(&mut h, "Run again result", |h| h.query_by_label(&title).is_some() && h.query_by_label("Run stochastic").is_some());
+    assert_eq!(curve(&h, "[A] mean"), mean);
     let _ = std::fs::remove_dir_all(&dir);
 }

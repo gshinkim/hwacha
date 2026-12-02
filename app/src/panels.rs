@@ -1,6 +1,7 @@
 //! Task panel (left), Model tab (editor + sliders) and the Results tabs.
 use crate::app::{Action, ModelStatus, NumField, State, Task, ago, range_for, save_file};
 use crate::sim::{self, Outcome};
+use crate::workspaces::stochastic;
 use crate::workspaces::{self, Series, num};
 use egui::RichText;
 use elegance::{
@@ -328,21 +329,27 @@ impl State {
                 if crate::jobs::stop_clicked(&ui.add(Button::icon_text(glyphs::STOP, "Stop").accent(Accent::Red).full_width()).on_hover_text("Cancel the run (⌘.)")) { self.push(Action::Stop); }
                 if let Some((d, t)) = self.progress { ui.add(ProgressBar::new(d as f32 / t as f32).text(format!("{d} of {t}"))); }
             } else {
-                let label = match self.task { Task::TimeCourse => "Simulate", Task::Steady => "Compute", _ => "Run Scan" };
-                if ui.add(Button::icon_text(glyphs::PLAY, label).full_width()).on_hover_text("Run (⌘↵)").clicked() { self.push(Action::Run); }
+                let label = match self.task { Task::TimeCourse => "Simulate", Task::Stochastic => "Run stochastic", Task::Steady => "Compute", _ => "Run Scan" };
+                let button = Button::icon_text(glyphs::PLAY, label).full_width();
+                let button = if self.task == Task::Stochastic {
+                    let why = self.project.as_ref().unwrap().stochastic.run_settings().err();
+                    button.accent(Accent::Green).enabled(why.is_none()).disabled_reason(why)
+                } else { button };
+                if ui.add(button).on_hover_text("Run (⌘↵)").clicked() { self.push(Action::Run); }
                 if self.task == Task::TimeCourse && ui.add(Button::icon_text(glyphs::REFRESH, "Reset").outline().full_width())
                     .on_hover_text("Simulate again from the model's initial conditions").clicked() {
-                    // one run with reset on (the request is built in start), without ticking Always reset
-                    let tc = &mut self.project.as_mut().unwrap().time_course;
-                    let keep = std::mem::replace(&mut tc.reset, true);
-                    self.start(Task::TimeCourse);
-                    self.project.as_mut().unwrap().time_course.reset = keep;
+                    self.start_with_reset(Task::TimeCourse, true);
                 }
             }
         }
         if let Some(e) = &self.run_error { ui.label(RichText::new(e).small().color(pal.danger)); }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.task {
             Task::TimeCourse => { self.time_fields(ui, "tc"); self.y_axis(ui, true); }
+            Task::Stochastic => {
+                let seed = self.stochastic.as_ref().and_then(|(t, _)| t.seed);
+                self.project.as_mut().unwrap().stochastic.controls(ui, self.run.is_some(), seed);
+                self.y_axis(ui, true);
+            }
             Task::Steady => {
                 section(ui, "Steady state");
                 ui.label(RichText::new("Finds the steady state from the model's starting values (with slider values applied), then the eigenvalues, Jacobian and control coefficients.").color(pal.text_muted));
@@ -431,7 +438,7 @@ impl State {
         let changed = p.selection != before || p.x_axis != x_before;
         // empty means "default (floating species)": a blank marker keeps Unselect All honest
         if p.selection.is_empty() { p.selection.push(String::new()); }
-        if changed && x_axis { self.start(Task::TimeCourse); }
+        if changed && self.task == Task::TimeCourse { self.start(Task::TimeCourse); }
     }
 
     fn scan_panel(&mut self, ui: &mut egui::Ui) {
@@ -471,15 +478,18 @@ impl State {
     fn history_panel(&mut self, ui: &mut egui::Ui) {
         let pal = Theme::current(ui.ctx()).palette;
         let Some(p) = &self.project else { return };
-        if p.history.is_empty() { ui.label(RichText::new("Runs appear here. Click one to bring back its result and model text.").color(pal.text_muted)); }
+        if p.history.is_empty() { ui.label(RichText::new("Runs appear here. Click one to restore its model and settings.").color(pal.text_muted)); }
         let mut pick = None;
         for (i, h) in p.history.iter().enumerate() {
-            let r = ui.add(egui::Button::new(RichText::new(format!("{}\n{} · {}", p.name, h.kind, ago(h.when)))).frame(false).wrap())
-                .on_hover_text("Restore this result and its model text (⌘Z undoes the text)");
-            if r.clicked() { pick = Some(i); }
+            let r = ui.add(egui::Button::new(RichText::new(format!("{}\n{} · {}", p.name, h.summary(), ago(h.when)))).frame(false).wrap())
+                .on_hover_text("Restore this run (⌘Z undoes the model text)");
+            if r.clicked() { pick = Some(Action::Restore(i, false)); }
+            if h.settings.as_ref().is_some_and(|s| s.stochastic.is_some()) && ui.add(Button::new("Run again").outline()).clicked() {
+                pick = Some(Action::Restore(i, true));
+            }
             ui.separator();
         }
-        if let Some(i) = pick { self.push(Action::Restore(i)); }
+        if let Some(a) = pick { self.push(a); }
     }
 
     pub(crate) fn model_tab(&mut self, ui: &mut egui::Ui) {
@@ -513,7 +523,7 @@ impl State {
     fn sliders(&mut self, ui: &mut egui::Ui) {
         let pal = Theme::current(ui.ctx()).palette;
         let (mut rerun, mut reload, mut hide) = (false, false, false);
-        let scanned = match &self.outcome { Some(Outcome::Scan { .. }) => self.project.as_ref().map(|p| p.scan.parameter.clone()), _ => None };
+        let scanned = match &self.outcome { Some(Outcome::Scan { .. }) if self.task != Task::Stochastic => self.project.as_ref().map(|p| p.scan.parameter.clone()), _ => None };
         let addable: Vec<(String, String, f64)> = self.info.as_ref().map(sim::settable).unwrap_or_default().into_iter()
             .filter(|(n, _, _)| !self.project.as_ref().unwrap().sliders.iter().any(|s| &s.name == n)).collect();
         let ok = !matches!(self.status, ModelStatus::Error(_));
@@ -612,7 +622,7 @@ impl State {
         if let Some(i) = remove { rerun |= p.remove_slider(i); }
         if reload { self.model_changed(0.0); }
         if hide { self.push(Action::ToggleSliders); }
-        if rerun { self.start(Task::TimeCourse); }
+        if rerun && self.task != Task::Stochastic { self.start(Task::TimeCourse); }
     }
 
     /// (x label, series) of the current outcome, as the Plotting tab draws it.
@@ -654,15 +664,22 @@ impl State {
     }
 
     fn results_header(&mut self, ui: &mut egui::Ui) {
-        if let Some((d, t)) = self.progress { ui.add(ProgressBar::new(d as f32 / t as f32).text(format!("Scan {d} of {t}"))); }
+        if self.run.as_ref().is_some_and(|r| r.task == Task::Scan) && let Some((d, t)) = self.progress {
+            ui.add(ProgressBar::new(d as f32 / t as f32).text(format!("Scan {d} of {t}")));
+        }
         if let Some(e) = &self.run_error {
             Callout::new(CalloutTone::Danger).title("Run failed").body(RichText::new(e).monospace().size(12.0)).multiline().tinted().show(ui, |_| {});
         }
     }
 
     pub(crate) fn plot_tab(&mut self, ui: &mut egui::Ui) {
+        if self.task == Task::Stochastic { return self.stochastic_plot(ui); }
         self.results_header(ui);
         let (x, series) = self.series();
+        let kind = self.outcome.as_ref().map(Outcome::kind).unwrap_or("");
+        if !kind.is_empty() {
+            ui.label(RichText::new(format!("{kind} (ODE)")).strong());
+        }
         if series.is_empty() { return Self::empty(ui, "No plot yet. Press Simulate (⌘↵)."); }
         ui.horizontal_wrapped(|ui| {
             if ui.add(Button::icon_text(glyphs::FILE_IMAGE, "Export PNG").outline()).clicked() { self.push(Action::ExportPng); }
@@ -678,11 +695,41 @@ impl State {
         if let Some(p) = &mut self.project && let Err(e) = graph_options(ui, "results_plot", p, &mut self.fields, self.settings.text_font, &series, scan) {
             self.error("Data not loaded", e);
         }
-        let kind = self.outcome.as_ref().map(Outcome::kind).unwrap_or("");
         let y = if kind.starts_with("Steady") { "steady-state value" } else { "value" };
         let top = ui.cursor().min;
         plot_styled(ui, "results_plot", &x, y, &series, self.project.as_ref());
         // the whole widget, axes and their labels included (response.rect is only the data area)
+        self.plot_rect = egui::Rect::from_min_max(top, ui.min_rect().max);
+    }
+
+    pub(crate) fn stochastic_series(&self) -> (String, Vec<Series>, Vec<Series>) {
+        let (Some((tc, steps)), Some(p)) = (&self.stochastic, &self.project) else { return Default::default() };
+        let x = tc.column_names.iter().find(|c| **c == p.x_axis).map_or("time", String::as_str);
+        let dark = workspaces::plot_dark(&self.runner.egui);
+        let mut series = stochastic::series(tc, x, p.stochastic.display(*steps), dark);
+        let selection = self.selection();
+        series.retain(|s| selection.iter().any(|v| v == stochastic::variable(s)));
+        let mut rows = stochastic::style(&mut series, p);
+        if x == "time" && !p.datasets.is_empty() {
+            data_series(&mut rows, &p.datasets);
+            series.extend(rows.iter().filter(|r| r.markers).cloned());
+        }
+        (x.into(), series, rows)
+    }
+
+    fn stochastic_plot(&mut self, ui: &mut egui::Ui) {
+        let Some((tc, _)) = &self.stochastic else { return Self::empty(ui, "No plot yet. Press Run stochastic (⌘↵).") };
+        let repeats = tc.replicates.unwrap_or(1);
+        let suffix = if tc.cancelled == Some(true) { " (stopped early)" } else { "" };
+        ui.label(RichText::new(format!("Stochastic, {repeats} repeats, seed {}{suffix}", tc.seed.unwrap_or(0))).strong());
+        let (x, series, rows) = self.stochastic_series();
+        let id = "stochastic_plot";
+        ui.horizontal(|ui| { workspaces::reset_view_button(ui); graph_options_button(ui, id); });
+        if let Some(p) = &mut self.project && let Err(e) = graph_options(ui, id, p, &mut self.fields, self.settings.text_font, &rows, false) {
+            self.error("Data not loaded", e);
+        }
+        let top = ui.cursor().min;
+        plot_styled(ui, id, &x, "molecules", &series, self.project.as_ref());
         self.plot_rect = egui::Rect::from_min_max(top, ui.min_rect().max);
     }
 
@@ -762,7 +809,7 @@ impl State {
     }
 
     pub(crate) fn steady_tab(&mut self, ui: &mut egui::Ui) {
-        if self.run.as_ref().is_some_and(|r| r.1 == Task::Steady) { ui.spinner(); }
+        if self.run.as_ref().is_some_and(|r| r.task == Task::Steady) { ui.spinner(); }
         if let Some(e) = &self.run_error { Callout::new(CalloutTone::Danger).title("Run failed").body(RichText::new(e).monospace().size(12.0)).multiline().tinted().show(ui, |_| {}); }
         let Some(ss) = self.steady.clone() else { return Self::empty(ui, "No steady state yet. Open Steady and press Compute (⌘↵).") };
         if let Some(r) = crate::plot3d::tab(ui, crate::plot3d::Source::Steady(&ss)) { self.plot_rect = r.rect; if let Some(k) = r.export { self.push(plot_action(k)); } return; }

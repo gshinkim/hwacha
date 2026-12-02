@@ -37,7 +37,7 @@ egui-elegance = "0.21"
 egui_plot = "0.38"
 rfd = "0.17"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
 directories = "6"
 image = { version = "0.25", default-features = false, features = ["png"] }
 # TLS crypto for all HTTPS (installed in main): pure Rust, replaces ring (C + assembly)

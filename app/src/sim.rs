@@ -1,6 +1,6 @@
 //! Requests, results and the pure logic around them (scan grid, CSV, variable lists).
 use hwacha_engine::serde_json::json;
-use hwacha_engine::{Ctx, Error, ModelInfo, ScanOptions, SteadyState, SteadyStateRequest, TimeCourseRequest};
+use hwacha_engine::{Ctx, Error, ModelInfo, ScanOptions, Session, SteadyState, SteadyStateRequest, TimeCourseRequest};
 use serde::{Deserialize, Serialize};
 
 /// A table of numbers; column 0 is the default x axis.
@@ -98,13 +98,50 @@ pub fn default_selection(ctx: &Ctx, source: &str, req: &mut TimeCourseRequest) -
 }
 
 pub fn time_course(ctx: &Ctx, source: &str, req: &TimeCourseRequest) -> Result<Outcome, Error> {
-    let mut req = req.clone();
+    Ok(run_time_course(ctx, source, req.clone(), false, None)?.0)
+}
+
+pub(crate) fn run_time_course(ctx: &Ctx, source: &str, mut req: TimeCourseRequest, record: bool, replay: Option<&str>) -> Result<(Outcome, Option<String>), Error> {
     default_selection(ctx, source, &mut req)?;
-    let req = &req;
-    // Gillespie replicates run on private models, outside the session lock
-    let tc = if req.stochastic.is_some() { hwacha_engine::gillespie(source, req, ctx.cancel_flag())? }
-             else { ctx.session().time_course(Some(source), req, ctx.cancel_flag())? };
-    Ok(Outcome::TimeCourse(Table { columns: tc.column_names, rows: tc.rows }))
+    let (tc, saved) = if req.stochastic.is_some() {
+        // Gillespie uses private models and does not need the session lock.
+        (hwacha_engine::gillespie(source, &req, ctx.cancel_flag())?, None)
+    } else {
+        let mut session = ctx.session();
+        let saved = if record && !req.reset_initial_conditions { Some(continuation(&mut session, source, replay)?) } else { None };
+        (session.time_course(Some(source), &req, ctx.cancel_flag())?, saved)
+    };
+    Ok((Outcome::TimeCourse(Table { columns: tc.column_names, rows: tc.rows }), saved))
+}
+
+/// A continued run depends on the engine's current values, time and queued events.
+/// Use RoadRunner's state format, which it reads and writes through a file.
+fn continuation(session: &mut Session, source: &str, replay: Option<&str>) -> Result<String, Error> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let io = |e: std::io::Error| Error::runtime(e.to_string());
+    let dir = loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("hwacha-state-{}-{n}", std::process::id()));
+        match std::fs::create_dir(&path) {
+            Ok(()) => break path,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(io(e)),
+        }
+    };
+    let path = dir.join("state");
+    let result = (|| {
+        if let Some(saved) = replay {
+            std::fs::write(&path, saved).map_err(io)?;
+            session.restore_state(source, &path)?;
+            Ok(saved.to_string())
+        } else {
+            session.model(Some(source))?.save_state(&path).map_err(Error::runtime)?;
+            std::fs::read_to_string(&path).map_err(io)
+        }
+    })();
+    let _ = std::fs::remove_dir_all(dir);
+    result
 }
 
 pub fn steady_state(ctx: &Ctx, source: &str, req: &SteadyStateRequest) -> Result<Outcome, Error> {
@@ -113,22 +150,28 @@ pub fn steady_state(ctx: &Ctx, source: &str, req: &SteadyStateRequest) -> Result
 
 /// One run per value; stops early (keeping what is done) when cancelled.
 pub fn scan(ctx: &Ctx, source: &str, base: &TimeCourseRequest, param: &str, values: &[f64], steady: bool) -> Result<Outcome, Error> {
-    let mut base = base.clone();
+    let settings = crate::project::ScanSettings { parameter: param.into(), steady, ..Default::default() };
+    Ok(run_scan(ctx, source, base.clone(), &settings, values, false, None)?.0)
+}
+
+pub(crate) fn run_scan(ctx: &Ctx, source: &str, mut base: TimeCourseRequest, settings: &crate::project::ScanSettings, values: &[f64], record: bool, replay: Option<&str>) -> Result<(Outcome, Option<String>), Error> {
     default_selection(ctx, source, &mut base)?;
-    let base = &base;
+    let (param, steady) = (settings.parameter.as_str(), settings.steady);
+    let mut session = ctx.session();
+    let saved = if record && !steady && !base.reset_initial_conditions { Some(continuation(&mut session, source, replay)?) } else { None };
     let label = param.strip_prefix("init([").and_then(|s| s.strip_suffix("])")).unwrap_or(param);
     let mut table = Table::default();
     for (i, &v) in values.iter().enumerate() {
         if ctx.cancelled() { break; }
         let opt = Some(ScanOptions { varying_parameter: param.into(), varying_parameter_value: v });
         if steady {
-            let ss = ctx.session().steady_state(Some(source), &SteadyStateRequest { variable_values: base.variable_values.clone(), parameter_scan_options: opt })?;
+            let ss = session.steady_state(Some(source), &SteadyStateRequest { variable_values: base.variable_values.clone(), parameter_scan_options: opt })?;
             let pick: Vec<&hwacha_engine::Named> = ss.concentrations.iter().filter(|c| base.selection_list.is_empty() || base.selection_list.contains(&c.name)).collect();
             if table.columns.is_empty() { table.columns = std::iter::once(label.to_string()).chain(pick.iter().map(|c| c.name.clone())).collect(); }
             table.rows.push(std::iter::once(v).chain(pick.iter().map(|c| c.value)).collect());
         } else {
             let req = TimeCourseRequest { parameter_scan_options: opt, ..base.clone() };
-            let tc = ctx.session().time_course(Some(source), &req, ctx.cancel_flag())?;
+            let tc = session.time_course(Some(source), &req, ctx.cancel_flag())?;
             if table.columns.is_empty() {
                 table.columns.push(tc.column_names[0].clone());
                 table.rows = tc.rows.iter().map(|r| vec![r[0]]).collect();
@@ -140,7 +183,7 @@ pub fn scan(ctx: &Ctx, source: &str, base: &TimeCourseRequest, param: &str, valu
     }
     if table.rows.is_empty() { return Err(Error::runtime("Cancelled before the first scan value finished.")); }
     let per_value = if steady { 0 } else { base.selection_list.len().max(1) };
-    Ok(Outcome::Scan { steady, table, per_value })
+    Ok((Outcome::Scan { steady, table, per_value }, saved))
 }
 
 /// Line number of the first `(line:col)` in an engine message.
