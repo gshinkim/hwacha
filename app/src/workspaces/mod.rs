@@ -232,10 +232,10 @@ pub fn on_plot_bg<R>(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui) -> R) -> R
     }).inner
 }
 
-/// The plot grid: its opacity (Grid strength, 1 = full), its vertical (x) and horizontal (y) lines, and the minor lines.
+/// The plot grid: its opacity (Grid strength, 1 = full), its vertical (x) and horizontal (y) lines, and each axis's minor lines.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Grid { pub strength: f32, pub x: bool, pub y: bool, pub minor: bool }
-impl Default for Grid { fn default() -> Self { Grid { strength: 1.0, x: true, y: true, minor: true } } }
+pub struct Grid { pub strength: f32, pub x: bool, pub y: bool, pub minor_x: bool, pub minor_y: bool }
+impl Default for Grid { fn default() -> Self { Grid { strength: 1.0, x: true, y: true, minor_x: true, minor_y: true } } }
 
 /// An axis's grid marks: major lines at the numbered ticks (the smallest power of 10 more than `label_px` apart,
 /// `label_px` being egui_plot's label spacing for the axis, so the same numbers as egui_plot's own grid), and with
@@ -287,7 +287,6 @@ fn plot_y_on(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: 
         for s in series { s.name.hash(&mut h); for q in &s.points { q[0].to_bits().hash(&mut h); q[1].to_bits().hash(&mut h); } } h.finish() };
     let new_data = ui.data_mut(|d| data != std::mem::replace(d.get_temp_mut_or(egui::Id::unique((id, "data")), data), data));
     let fit = refit(ui.ctx(), id) | new_data | (free && was_fixed);
-    let minor = grid.is_none_or(|g| g.minor);
     let (xm, ym) = (std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)), std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)));
     let (xf, yf) = (xm.clone(), ym.clone());
     let r = egui_plot::Plot::new(id)
@@ -298,8 +297,8 @@ fn plot_y_on(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: 
         .grid_color(ui.visuals().text_color().gamma_multiply(0.5 * grid.map_or(1.0, |g| g.strength)))
         .grid_spacing(8.0..=61.0)
         // egui_plot's label spacing: 60 px on x (labels are wide), 20 px on y
-        .x_grid_spacer(grid_spacer(minor, 60.0, xm))
-        .y_grid_spacer(grid_spacer(minor, 20.0, ym))
+        .x_grid_spacer(grid_spacer(grid.is_none_or(|g| g.minor_x), 60.0, xm))
+        .y_grid_spacer(grid_spacer(grid.is_none_or(|g| g.minor_y), 20.0, ym))
         .x_axis_formatter(move |m, _| tick_text(m, &xf))
         .y_axis_formatter(move |m, _| tick_text(m, &yf))
         .legend(egui_plot::Legend::default().position(egui_plot::Corner::RightTop).text_style(egui::TextStyle::Small))

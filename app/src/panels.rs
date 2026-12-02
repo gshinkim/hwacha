@@ -148,10 +148,14 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project:
                     1 => {
                         ui.add(Checkbox::new(&mut p.grid, "Show grid"));
                         ui.add_enabled_ui(p.grid, |ui| {
-                            ui.horizontal(|ui| {
+                            // per axis: its lines at the numbered ticks, and the minor lines between them
+                            egui::Grid::new((id, "grid_lines")).spacing([24.0, 4.0]).show(ui, |ui| {
                                 ui.add(Checkbox::new(&mut p.grid_x, "X grid")).on_hover_text("Vertical lines, at the x axis ticks");
+                                ui.add_enabled(p.grid_x, Checkbox::new(&mut p.grid_minor_x, "X minor lines")).on_hover_text("Off: only the vertical lines at the numbered ticks");
+                                ui.end_row();
                                 ui.add(Checkbox::new(&mut p.grid_y, "Y grid")).on_hover_text("Horizontal lines, at the y axis ticks");
-                                ui.add(Checkbox::new(&mut p.grid_minor, "Minor lines")).on_hover_text("Off: only the lines at the numbered ticks");
+                                ui.add_enabled(p.grid_y, Checkbox::new(&mut p.grid_minor_y, "Y minor lines")).on_hover_text("Off: only the horizontal lines at the numbered ticks");
+                                ui.end_row();
                             });
                             ui.add(Slider::new(&mut p.grid_strength, 0.1..=1.0).label("Grid strength").desired_width(160.0));
                         });
@@ -214,7 +218,7 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project:
 /// [`workspaces::plot_y`] with the project's Graph options (fixed y axis, grid); keeps the y range shown for "Use current view".
 pub(crate) fn plot_styled(ui: &mut egui::Ui, id: &str, x: &str, y: &str, series: &[Series], p: Option<&crate::project::Project>) -> egui_plot::PlotResponse<()> {
     let fixed = p.filter(|p| p.y_fixed && p.y_min < p.y_max).map(|p| [p.y_min, p.y_max]);
-    let grid = p.map_or(Some(workspaces::Grid::default()), |p| p.grid.then_some(workspaces::Grid { strength: p.grid_strength, x: p.grid_x, y: p.grid_y, minor: p.grid_minor }));
+    let grid = p.map_or(Some(workspaces::Grid::default()), |p| p.grid.then_some(workspaces::Grid { strength: p.grid_strength, x: p.grid_x, y: p.grid_y, minor_x: p.grid_minor_x, minor_y: p.grid_minor_y }));
     let r = workspaces::plot_y(ui, id, x, y, series, fixed, grid);
     let b = r.transform.bounds();
     ui.data_mut(|d| d.insert_temp(egui::Id::unique(format!("{id}_view")), [b.min()[1], b.max()[1]]));
