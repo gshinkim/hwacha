@@ -562,6 +562,15 @@ fn dose_response_recovers_vmax() {
     assert!((s[199].as_f64().unwrap() - 3.0 * 10.0 / 11.0).abs() < 1e-4, "{tr}");
 }
 
+/// Doses spanning >= 100x from above 0: the curve's grid is log-spaced, so low doses are resolved.
+#[test]
+fn dose_curve_log_grid() {
+    let r = fit_ctx(&dose_problem(&[0.01, 0.1, 1.0, 10.0], 3.0), &Ctx::for_source(DOSE).unwrap());
+    let d: Vec<f64> = r["trajectories"]["d"]["dose"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    let q = 1000f64.powf(1.0 / 199.0);
+    assert!(d.len() == 200 && d[0] == 0.01 && d[199] == 10.0 && d.windows(2).all(|w| (w[1] / w[0] - q).abs() < 1e-9), "{:?}", &d[..3]);
+}
+
 #[test]
 fn dose_no_steady_state_names_dose() {
     // the sink saturates at Vm = 2: no steady state once the inflow X exceeds it

@@ -501,9 +501,10 @@ fn summarize(old: &Old, mp: &Mapped, run: &Run, x: &[f64], mut status: String, m
     let mut grid_of = vec![];
     for (ei, e) in old.exps.iter().enumerate() {
         if let Some(d) = &e.dose {
-            // the dose curve: steady states at DOSE_POINTS doses over the data's range
+            // the dose curve: steady states at DOSE_POINTS doses over the data's range, log-spaced when it spans >= 100x
             let (lo, hi) = e.t.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(*v), b.max(*v)));
-            let g: Vec<f64> = (0..DOSE_POINTS).map(|i| lo + (hi - lo) * i as f64 / (DOSE_POINTS - 1) as f64).collect();
+            let f = |i: usize| i as f64 / (DOSE_POINTS - 1) as f64;
+            let g: Vec<f64> = (0..DOSE_POINTS).map(|i| if i == DOSE_POINTS - 1 { hi } else if lo > 0.0 && hi >= 100.0 * lo { lo * (hi / lo).powf(f(i)) } else { lo + (hi - lo) * f(i) }).collect();
             tdef.conditions.extend(g.iter().enumerate().map(|(i, v)| (dose_cond(&e.id, "curve", i), with_dose(&e.cond, d, *v))));
             for oi in 0..e.obs.len() {
                 tdef.measurements.extend((0..g.len()).map(|i| Measurement { condition: dose_cond(&e.id, "curve", i), observable: format!("o{ei}_{oi}"), time: f64::INFINITY, ..Default::default() }));
