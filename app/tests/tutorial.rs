@@ -433,13 +433,13 @@ fn tutorial() {
         t.settle(0.5);
     }
     t.idle(1.0);
-    t.say("Plot style: line width and a colour for each curve");
-    t.click("Plot style");
+    t.say("Graph options: y axis limits, line width and a colour for each curve");
+    t.click("Graph options");
     t.idle(0.5);
     let w = t.need("Line width", |l| l == "Line width", |r| r.width() > 60.0 && r.height() < 30.0);
     t.drag(w.lerp_inside(vec2(0.2, 0.5)), w.lerp_inside(vec2(0.32, 0.5)), 0.9);
     t.idle(1.0);
-    t.click("Plot style");
+    t.click("Graph options");
     t.idle(0.4);
     t.say("Untick Always reset and each run continues from the last one");
     t.click("Always reset initial conditions");

@@ -144,8 +144,17 @@ pub fn series_color(i: usize, dark: bool) -> egui::Color32 {
 /// A line chart with legend (click an entry to hide it), drag to pan, scroll/pinch to zoom,
 /// double-click to reset, and a hover readout of the nearest point.
 pub fn plot(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series]) -> egui_plot::PlotResponse<()> {
+    plot_y(ui, id, x_label, y_label, series, None)
+}
+
+/// [`plot`] with the y axis held at `y_range` (no vertical pan or zoom); `None` autoscales it again.
+pub fn plot_y(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series], y_range: Option<[f64; 2]>) -> egui_plot::PlotResponse<()> {
     let dark = ui.visuals().dark_mode;
+    let key = egui::Id::unique((id, "y_fixed"));
+    let was_fixed = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or(key, false), y_range.is_some()));
+    let free = y_range.is_none();
     egui_plot::Plot::new(id)
+        .allow_drag([true, free]).allow_zoom([true, free])
         .legend(egui_plot::Legend::default().position(egui_plot::Corner::RightTop).text_style(egui::TextStyle::Small))
         .x_axis_label(x_label)
         .y_axis_label(y_label)
@@ -155,6 +164,11 @@ pub fn plot(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &
             _ => None,
         })
         .show(ui, |p| {
+            match y_range {
+                Some([lo, hi]) => p.set_plot_bounds_y(lo..=hi),
+                None if was_fixed => p.set_auto_bounds(true),
+                None => {}
+            }
             for (i, s) in series.iter().enumerate() {
                 let c = s.rgb.unwrap_or_else(|| series_color(s.color.unwrap_or(i), dark));
                 let pts: egui_plot::PlotPoints = s.points.clone().into();

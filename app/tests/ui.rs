@@ -306,7 +306,7 @@ fn plot_style_width_and_colour() {
     h.state_mut().run_task(Task::TimeCourse);
     settle(&mut h);
     assert!(h.state().plotted().iter().all(|s| s.width >= 2.0 && s.rgb.is_none()));
-    h.get_by_label("Plot style").click();
+    h.get_by_label("Graph options").click();
     h.run_steps(2);
     assert!(h.query_by_role_and_label(egui::accesskit::Role::Slider, "Line width").is_some());
     // B's colour swatch (the wide one; the panel and legend check boxes are named B too) opens its picker
@@ -383,4 +383,66 @@ fn x_axis_variable_is_not_a_curve() {
     h.state_mut().run_task(Task::TimeCourse);
     settle(&mut h);
     assert!(names(&h).is_empty(), "{:?}", names(&h));
+}
+
+/// #31, #39: Graph options holds the y axis at typed limits through re-runs, rejects Min >= Max out loud,
+/// and autoscales again when unticked.
+#[test]
+fn fixed_y_axis_holds_through_runs() {
+    let mut h = harness("yfix", false);
+    settle(&mut h);
+    h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = 10\nB = 0\n");
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    let view = |h: &Harness<'_, HwachaApp>| h.ctx.data(|d| d.get_temp::<[f64; 2]>(egui::Id::unique("results_plot_view"))).unwrap();
+    h.get_by_label("Graph options").click();
+    h.run_steps(3);
+    let auto = view(&h);
+    h.get_by_label("Fix y-axis").click();
+    h.run_steps(3);
+    let p = h.state_mut().project_mut().unwrap();
+    assert!(p.y_fixed && [p.y_min, p.y_max] == auto, "ticking holds the present view");
+    (p.y_min, p.y_max) = (-5.0, 7.0);
+    h.run_steps(3);
+    assert_eq!(view(&h), [-5.0, 7.0]);
+    // a re-run with values far outside the limits (as a slider move does) keeps them
+    h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = 100\nB = 0\n");
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    assert_eq!(view(&h), [-5.0, 7.0]);
+    // Min >= Max is refused with a visible message, the old value kept
+    h.query_all_by_label("Min").last().unwrap().focus();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.query_all_by_label("Min").last().unwrap().type_text("9");
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("Must be below Max").is_some(), "no error shown");
+    assert_eq!(h.state_mut().project_mut().unwrap().y_min, -5.0);
+    assert_eq!(view(&h), [-5.0, 7.0]);
+    h.get_by_label("Fix y-axis").click();
+    h.run_steps(3);
+    assert!(view(&h)[1] > 90.0, "unticked, the axis fits the data again: {:?}", view(&h));
+}
+
+/// The Graph options pane with many curves: the colour list scrolls inside the window, nothing is cut off.
+#[test]
+fn graph_options_many_series() {
+    let mut h = harness("gopts", false);
+    settle(&mut h);
+    h.state_mut().load_example("Jana Wolf Glycolytic Model");
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    assert!(h.state().plotted().len() >= 10);
+    h.get_by_label("Graph options").click();
+    h.state_mut().hide_run_time();
+    h.run_steps(6);
+    h.snapshot_options("graph_options_dark", &SnapshotOptions::new().max_failed_pixels(400));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(h.query_by_label("Fix y-axis").is_none(), "Escape closes the pane");
 }

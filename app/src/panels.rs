@@ -26,7 +26,8 @@ fn num_field(ui: &mut egui::Ui, fields: &mut HashMap<String, NumField>, key: &st
             Some(name) => ui.add(TextInput::new(&mut f.text).desired_width(width).id_salt(id)).accessible_name(name),
             None => ui.add(TextInput::new(&mut f.text).label(label).desired_width(width).id_salt(id)),
         };
-        if r.lost_focus() {
+        // egui can report lost_focus on two passes; the second sees the restored text and would clear the error
+        if r.lost_focus() && f.text.trim() != num(*value) {
             let old = num(*value);
             let t = f.text.trim();
             let parsed: Result<f64, String> = t.parse::<f64>().map_err(|_| "Not a number (digits only, e.g. 1000 or 1e3)".to_string())
@@ -382,34 +383,65 @@ impl State {
         self.results_header(ui);
         let (x, series) = self.series();
         if series.is_empty() { return Self::empty(ui, "No plot yet. Press Simulate (⌘↵)."); }
-        let style_id = egui::Id::unique("plot_style_open");
-        ui.horizontal(|ui| {
+        let open_id = egui::Id::unique("graph_options_open");
+        let view_id = egui::Id::unique("results_plot_view");
+        let mut open = ui.data(|d| d.get_temp(open_id).unwrap_or(false));
+        let anchor = ui.horizontal(|ui| {
             if ui.add(Button::icon_text(glyphs::FILE_IMAGE, "Export PNG").outline()).clicked() { self.push(Action::ExportPng); }
             if ui.add(Button::icon_text(glyphs::FILE_IMAGE, "Export PDF").outline()).on_hover_text("Vector PDF, for publication").clicked() { self.push(Action::ExportPdf); }
             if ui.add(Button::icon_text(glyphs::COPY, "Copy PNG").outline()).on_hover_text("Copy the plot to the clipboard as an image").clicked() { self.push(Action::CopyPng); }
             if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Export CSV").outline()).clicked() { self.push(Action::ExportCsv); }
-            // an inline strip, not a popover: each colour picker opens its own popover, which would close an outer one
-            if ui.add(Button::new("Plot style").outline()).clicked() { ui.data_mut(|d| { let o = d.get_temp_mut_or(style_id, false); *o = !*o; }); }
+            let b = ui.add(Button::new("Graph options").outline()).on_hover_text("Y axis limits, line width and colours");
+            if b.clicked() { open = !open; }
             let pal = Theme::current(ui.ctx()).palette;
             ui.add(egui::Label::new(RichText::new("Click a legend entry to hide it. Drag to pan, scroll to zoom, double-click to fit.").small().color(pal.text_faint)).truncate());
-        });
-        if let Some(p) = self.project.as_mut().filter(|_| ui.data(|d| d.get_temp(style_id).unwrap_or(false))) {
+            b.rect.left_bottom()
+        }).inner;
+        if open && ui.input(|i| i.key_pressed(egui::Key::Escape)) { open = false; }
+        if let Some(p) = self.project.as_mut().filter(|_| open) {
+            // a non-modal window, not a popover: each colour picker opens its own popover, which would close an outer one
             let dark = ui.visuals().dark_mode;
-            ui.horizontal_wrapped(|ui| {
-                ui.add(Slider::new(&mut p.line_width, 0.5..=6.0).label("Line width").desired_width(120.0));
-                for (i, s) in series.iter().enumerate() {
-                    let mut c = s.rgb.unwrap_or_else(|| workspaces::series_color(s.color.unwrap_or(i), dark));
-                    if ui.add(ColorPicker::new(("series_color", i), &mut c).label(s.name.as_str())).changed() {
-                        p.colors.insert(s.name.clone(), [c.r(), c.g(), c.b()]);
-                    }
-                }
-                if ui.add(Button::new("Default colours").outline()).clicked() { p.colors.clear(); }
-            });
+            let pos = anchor + egui::vec2(0.0, 4.0);
+            let view: Option<[f64; 2]> = ui.data(|d| d.get_temp(view_id));
+            let fields = &mut self.fields;
+            egui::Window::new("Graph options").open(&mut open).collapsible(false).resizable([false, true])
+                .pivot(egui::Align2::LEFT_TOP).current_pos(pos).max_height((ui.ctx().content_rect().bottom() - pos.y - 12.0).max(160.0))
+                .show(ui.ctx(), |ui| {
+                    section(ui, "Y axis");
+                    if ui.add(Checkbox::new(&mut p.y_fixed, "Fix y-axis")).on_hover_text("Hold the y axis still while sliders move or runs repeat").changed()
+                        && p.y_fixed && let Some([lo, hi]) = view { (p.y_min, p.y_max) = (lo, hi); }
+                    ui.horizontal(|ui| {
+                        let (lo, hi) = (p.y_min, p.y_max);
+                        num_field(ui, fields, "y_min", "Min", 90.0, &mut p.y_min, false, |v| if v < hi { Ok(()) } else { Err("Must be below Max".into()) });
+                        num_field(ui, fields, "y_max", "Max", 90.0, &mut p.y_max, false, |v| if v > lo { Ok(()) } else { Err("Must be above Min".into()) });
+                    });
+                    if ui.add(Button::new("Use current view").outline()).on_hover_text("Copy the plot's present y range into Min and Max").clicked()
+                        && let Some([lo, hi]) = view { (p.y_min, p.y_max) = (lo, hi); }
+                    section(ui, "Lines");
+                    ui.add(Slider::new(&mut p.line_width, 0.5..=6.0).label("Line width").desired_width(160.0));
+                    section(ui, "Colours");
+                    egui::ScrollArea::vertical().id_salt("graph_colours").max_height(240.0).show(ui, |ui| {
+                        for (i, s) in series.iter().enumerate() {
+                            let mut c = s.rgb.unwrap_or_else(|| workspaces::series_color(s.color.unwrap_or(i), dark));
+                            // one row per curve: swatch, then its name
+                            ui.horizontal(|ui| {
+                                let r = ui.add(ColorPicker::new(("series_color", i), &mut c));
+                                let l = ui.label(s.name.as_str());
+                                if r.labelled_by(l.id).changed() { p.colors.insert(s.name.clone(), [c.r(), c.g(), c.b()]); }
+                            });
+                        }
+                    });
+                    if ui.add(Button::new("Default colours").outline()).clicked() { p.colors.clear(); }
+                });
         }
+        ui.data_mut(|d| d.insert_temp(open_id, open));
         let kind = self.outcome.as_ref().map(Outcome::kind).unwrap_or("");
         let y = if kind.starts_with("Steady") { "steady-state value" } else { "value" };
         let top = ui.cursor().min;
-        workspaces::plot(ui, "results_plot", &x, y, &series);
+        let fixed = self.project.as_ref().filter(|p| p.y_fixed && p.y_min < p.y_max).map(|p| [p.y_min, p.y_max]);
+        let r = workspaces::plot_y(ui, "results_plot", &x, y, &series, fixed);
+        let b = r.transform.bounds();
+        ui.data_mut(|d| d.insert_temp(view_id, [b.min()[1], b.max()[1]]));
         // the whole widget, axes and their labels included (response.rect is only the data area)
         self.plot_rect = egui::Rect::from_min_max(top, ui.min_rect().max);
     }
