@@ -280,15 +280,16 @@ impl State {
     fn with_ai<R>(&mut self, egui: &egui::Context, f: impl FnOnce(&mut workspaces::ai::Assistant, &mut AppCtx) -> R) -> R {
         let theme = Theme::current(egui);
         let State { assistant, editor, proposal, runner, .. } = self;
-        f(assistant, &mut AppCtx { antimony: &editor.text, theme: &theme, proposal, runner, time_course: Default::default(), x_axis: "time".into() })
+        f(assistant, &mut AppCtx { antimony: &editor.text, theme: &theme, proposal, runner, time_course: Default::default(), x_axis: "time".into(), graph: None })
     }
 
     /// Workspace `i`'s controls (left panel) or output (its tab), with the app as it sees it.
     fn workspace(&mut self, ui: &mut egui::Ui, i: usize, controls: bool) {
         let theme = Theme::current(ui.ctx());
         let (time_course, x_axis) = match &self.project { Some(p) => (self.request(), p.x_axis.clone()), None => Default::default() };
-        let State { workspaces, editor, proposal, runner, .. } = self;
-        let mut ctx = AppCtx { antimony: &editor.text, theme: &theme, proposal, runner, time_course, x_axis };
+        let State { workspaces, editor, proposal, runner, project, fields, settings, .. } = self;
+        let graph = project.as_mut().map(|project| crate::workspaces::Graph { project, fields, font: settings.text_font });
+        let mut ctx = AppCtx { antimony: &editor.text, theme: &theme, proposal, runner, time_course, x_axis, graph };
         if controls { workspaces[i].controls(ui, &mut ctx) } else { workspaces[i].output(ui, &mut ctx) }
         // Stochastic plots the Time Course panel's variables: its X Axis and Y Axis list, not a copy (#29)
         if controls && self.workspaces[i].name() == "stochastic" { self.y_axis(ui, true); }

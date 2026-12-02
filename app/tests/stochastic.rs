@@ -86,12 +86,10 @@ fn steps_until(h: &mut Harness<'_, HwachaApp>, what: &str, done: impl Fn(&Harnes
     panic!("timed out waiting for {what}");
 }
 
-/// The panel: Time Course's Y Axis list under the Gillespie settings, a seeded 100-run ensemble plotted.
-#[test]
-fn panel_snapshot() {
-    let dir = std::env::temp_dir().join(format!("hwacha-ssa-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let app = HwachaApp::new(egui::Context::default(), Some(dir.clone()));
+/// The app with MODEL loaded and the Stochastic panel open; `dir` is its fresh settings folder.
+fn stochastic_panel(dir: &std::path::Path) -> Harness<'static, HwachaApp> {
+    let _ = std::fs::remove_dir_all(dir);
+    let app = HwachaApp::new(egui::Context::default(), Some(dir.to_path_buf()));
     let mut h = Harness::builder().with_size(egui::vec2(1360.0, 860.0)).with_pixels_per_point(1.0).wgpu()
         .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app);
     steps_until(&mut h, "start", |h| h.query_by_label("View").is_some());
@@ -99,6 +97,65 @@ fn panel_snapshot() {
     steps_until(&mut h, "load", |h| h.state().status() == &hwacha::ModelStatus::Loaded);
     h.query_all_by_label("Stochastic").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
     steps_until(&mut h, "the panel", |h| h.query_by_label("Run stochastic").is_some());
+    h
+}
+
+fn run_ensemble(h: &mut Harness<'_, HwachaApp>) {
+    h.get_by_label("Run stochastic").click();
+    steps_until(h, "the ensemble", |h| h.query_by_label_contains("100 runs").is_some() && h.query_by_label("Run stochastic").is_some());
+}
+
+/// The y range the stochastic plot shows.
+fn view(h: &Harness<'_, HwachaApp>) -> [f64; 2] { h.ctx.data(|d| d.get_temp(egui::Id::unique("stochastic_plot_view"))).unwrap() }
+
+/// The Plotting tab's Graph options, from the Stochastic plot: a typed y range holds through a run.
+#[test]
+fn graph_options_fix_y_axis() {
+    let dir = std::env::temp_dir().join(format!("hwacha-ssa-y-{}", std::process::id()));
+    let mut h = stochastic_panel(&dir);
+    run_ensemble(&mut h);
+    h.get_by_label("Graph options").click();
+    h.run_steps(3);
+    h.get_by_label("Fix y-axis").click();
+    h.run_steps(3);
+    for (l, v) in [("Max", "70"), ("Min", "-5")] {
+        h.query_all_by_label(l).last().unwrap().focus();
+        h.run_steps(2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.query_all_by_label(l).last().unwrap().type_text(v);
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+    }
+    let p = h.state_mut().project_mut().unwrap();
+    assert!(p.y_fixed && [p.y_min, p.y_max] == [-5.0, 70.0], "{} {} {}", p.y_fixed, p.y_min, p.y_max);
+    run_ensemble(&mut h);
+    assert_eq!(view(&h), [-5.0, 70.0]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Graph options from the Stochastic plot: Show grid is the project's, the plot still draws without it.
+#[test]
+fn graph_options_grid() {
+    let dir = std::env::temp_dir().join(format!("hwacha-ssa-grid-{}", std::process::id()));
+    let mut h = stochastic_panel(&dir);
+    run_ensemble(&mut h);
+    h.get_by_label("Graph options").click();
+    h.run_steps(3);
+    h.get_by_label("Show grid").click();
+    h.run_steps(3);
+    assert!(!h.state_mut().project_mut().unwrap().grid);
+    h.ctx.data_mut(|d| d.remove::<[f64; 2]>(egui::Id::unique("stochastic_plot_view")));
+    h.run_steps(2);
+    view(&h);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The panel: Time Course's Y Axis list under the Gillespie settings, a seeded 100-run ensemble plotted.
+#[test]
+fn panel_snapshot() {
+    let dir = std::env::temp_dir().join(format!("hwacha-ssa-{}", std::process::id()));
+    let mut h = stochastic_panel(&dir);
     for l in ["Fixed grid", "Random seed", "Show individual trajectories", "Show mean", "Show +/- SD", "Select All", "Unselect All", "X Axis"] {
         assert!(h.query_all_by_label_contains(l).next().is_some(), "no {l} in the Stochastic panel");
     }
