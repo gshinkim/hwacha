@@ -15,7 +15,9 @@ fn rel(a: f64, b: f64) -> f64 { (a - b).abs() / b.abs().max(1e-300) }
 fn parse_data_matches_python_exactly() {
     let c = Ctx::for_source("S1 -> ; k1*S1; k1 = 1").unwrap();
     for case in golden()["parseData"].as_array().unwrap() {
-        let r = h("calib.parseData")(&c, &case["payload"]).unwrap();
+        let mut r = h("calib.parseData")(&c, &case["payload"]).unwrap();
+        // cells and errors were added after the Python port; every other field must still match
+        for k in ["cells", "errors"] { r.as_object_mut().unwrap().remove(k); }
         assert_eq!(r, case["result"], "payload {}", case["payload"]);
     }
 }

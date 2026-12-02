@@ -303,3 +303,37 @@ fn hybrid_polishes_with_lm() {
     let r = fit(&p);
     assert!(r["status"] == "converged" && close(&r, &TRUE, 1e-3), "{:?} {}", est(&r), r["message"]);
 }
+
+#[test]
+fn cell_parses_error_and_missing() {
+    use hwacha_calibration::data::cell;
+    assert_eq!(cell(""), Ok(None));
+    assert_eq!(cell("2.5"), Ok(Some((2.5, None))));
+    assert_eq!(cell("2.5 +/- 0.3"), Ok(Some((2.5, Some(0.3)))));
+    assert_eq!(cell("2.5±0.3"), Ok(Some((2.5, Some(0.3)))));
+    assert_eq!(cell("abc"), Err("not a number: 'abc'".to_string()));
+    assert_eq!(cell(" 1e-3 +/- 2e-4 "), Ok(Some((1e-3, Some(2e-4)))));
+}
+
+#[test]
+fn parse_data_reports_bad_cells() {
+    let h = handlers().into_iter().find(|x| x.0 == "calib.parseData").unwrap().1;
+    let r = h(&Ctx::for_source(ANT).unwrap(), &json!({"text": "t,S1\n0,1\n1,abc\n2,1.2 +/-", "format": "csv"})).unwrap();
+    assert_eq!(r["cells"], json!([["0", "1"], ["1", "abc"], ["2", "1.2 +/-"]]));
+    let e = r["errors"].as_array().unwrap();
+    assert_eq!(e.len(), 2, "{e:?}");
+    assert_eq!((e[0]["row"].clone(), e[0]["column"].clone()), (json!(1), json!("S1")));
+    assert_eq!((e[1]["row"].clone(), e[1]["column"].clone()), (json!(2), json!("S1")));
+    assert_eq!(e[0]["message"], json!("not a number: 'abc'"));
+    let r = h(&Ctx::for_source(ANT).unwrap(), &json!({"text": "t,S1\n0,1 +/- 0.1\n1,\n2,2±0.2", "format": "csv"})).unwrap();
+    assert_eq!(r["rows"], json!([[0.0, 1.0], [1.0, null], [2.0, 2.0]]));
+    assert_eq!(r["errors"], json!([]));
+}
+
+#[test]
+fn empty_column_is_validation_error() {
+    let mut e = exp("a", &[], &["S1"], ANT, &TRUE);
+    e["observables"]["S1"]["values"] = json!(vec![Value::Null; t().len()]);
+    let (errs, _) = validate_problem(&json!({"experiments": [e], "parameters": params(&[("k1", 0.3)]), "objective": "sse", "method": "trf"}), &mut load(ANT).unwrap());
+    assert!(errs.iter().any(|m| m == "a: column 'S1' has no values"), "{errs:?}");
+}

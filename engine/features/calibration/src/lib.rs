@@ -174,6 +174,7 @@ pub fn validate_problem(problem: &Value, rr: &mut RoadRunner) -> (Vec<String>, V
             }
             let vals = arr(&o["values"]).unwrap_or_default();
             if vals.len() != t.len() { errors.push(format!("{eid}/{oid}: {} values for {} time points", vals.len(), t.len())); continue; }
+            if !vals.is_empty() && !vals.iter().any(|v| v.is_finite()) { errors.push(format!("{eid}: column '{oid}' has no values")); }
             n_points += vals.iter().filter(|v| v.is_finite()).count();
             match o.get("sd").filter(|s| !s.is_null()) {
                 None => missing_sd = true,

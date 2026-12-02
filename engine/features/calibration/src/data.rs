@@ -65,8 +65,20 @@ fn arbitrary(s: &str) -> bool { re!(r"(?i)(fluor|gfp|rfp|yfp|mcherry|\ba\.?u\.?\
 #[derive(Clone, Debug, PartialEq)]
 enum Cell { Num(f64), Str(String), Missing }
 
+/// A typed data cell: blank or a missing token -> None, 'v' -> (v, None), 'v +/- e' or 'v±e' -> (v, Some(e)).
+pub fn cell(s: &str) -> Result<Option<(f64, Option<f64>)>, String> {
+    let t = s.trim();
+    if is_missing(&t.to_lowercase()) { return Ok(None); }
+    let num = |x: &str| x.trim().parse::<f64>().ok().filter(|f| f.is_finite());
+    let bad = || format!("not a number: '{t}'");
+    match t.split_once("+/-").or_else(|| t.split_once('±')) {
+        Some((v, e)) => Ok(Some((num(v).ok_or_else(bad)?, Some(num(e).ok_or_else(bad)?)))),
+        None => num(t).map(|v| Some((v, None))).ok_or_else(bad),
+    }
+}
+
 /// -> (value, used a decimal comma)
-fn cell(v: &Value, decimal_comma: bool) -> (Cell, bool) {
+fn value_cell(v: &Value, decimal_comma: bool) -> (Cell, bool) {
     let s = match v {
         Value::Null => return (Cell::Missing, false),
         Value::Bool(b) => return (Cell::Num(*b as u8 as f64), false),
@@ -79,6 +91,7 @@ fn cell(v: &Value, decimal_comma: bool) -> (Cell, bool) {
     if decimal_comma && re!(r"\A[+-]?\d{1,3}(\.\d{3})*,\d+([eE][+-]?\d+)?\z|\A[+-]?\d+,\d+([eE][+-]?\d+)?\z").is_match(&s) {
         return (Cell::Num(s.replace('.', "").replace(',', ".").parse().unwrap()), true);
     }
+    if let Ok(Some((f, Some(_)))) = cell(&s) { return (Cell::Num(f), false); }
     (Cell::Str(s), false)
 }
 
@@ -205,12 +218,12 @@ pub fn parse_data(_: &Ctx, payload: &Value) -> Result<Value, Error> {
     if grid.len() < n0 { notes.push(format!("Ignored {} completely empty row(s).", n0 - grid.len())); }
     if grid.is_empty() {
         notes.push("No data found.".into());
-        return Ok(json!({"columns": [], "rows": [], "layout": "wide", "timeColumn": null, "notes": notes, "columnInfo": [], "sheets": null}));
+        return Ok(json!({"columns": [], "rows": [], "cells": [], "errors": [], "layout": "wide", "timeColumn": null, "notes": notes, "columnInfo": [], "sheets": null}));
     }
     let width = grid.iter().map(Vec::len).max().unwrap();
     let grid: Vec<Vec<Value>> = grid.into_iter().map(|mut r| { r.resize(width, Value::Null); r }).collect();
     let header_numeric = grid[0].iter().filter(|h| !blank(h) && !matches!(h, Value::String(s) if s.trim().is_empty()))
-        .all(|h| matches!(cell(h, decimal_comma).0, Cell::Num(_)));
+        .all(|h| matches!(value_cell(h, decimal_comma).0, Cell::Num(_)));
     let (header, body): (Vec<Value>, &[Vec<Value>]) = if header_numeric {
         notes.push("First row is numeric, so the file has no header; columns named col1..colN.".into());
         ((1..=width).map(|i| json!(format!("col{i}"))).collect(), &grid[..])
@@ -230,7 +243,7 @@ pub fn parse_data(_: &Ctx, payload: &Value) -> Result<Value, Error> {
     }
     let (mut missing, mut comma_used) = (vec![0usize; width], false);
     let rows: Vec<Vec<Cell>> = body.iter().map(|r| r.iter().enumerate().map(|(j, v)| {
-        let (c, dc) = cell(v, decimal_comma);
+        let (c, dc) = value_cell(v, decimal_comma);
         if c == Cell::Missing { missing[j] += 1; }
         comma_used |= dc;
         c
@@ -328,13 +341,23 @@ pub fn parse_data(_: &Ctx, payload: &Value) -> Result<Value, Error> {
             notes.push(format!("'{}' looks like arbitrary units (fluorescence/relative); map it through an observable with scale/offset, not directly to a concentration.", s(ci, "name")));
         }
     }
+    // raw text of every body cell, and each unreadable cell in a column that also holds numbers
+    let cells: Vec<Vec<String>> = body.iter().map(|r| r.iter().map(|v| match v { Value::Null => String::new(), Value::String(s) => s.clone(), o => py_str(o) }).collect()).collect();
+    let mut errors: Vec<Value> = vec![];
+    for (i, r) in rows.iter().enumerate() {
+        for (j, c) in r.iter().enumerate() {
+            if let (Cell::Str(_), true) = (c, rows.iter().any(|r| matches!(r[j], Cell::Num(_)))) {
+                if let Err(m) = cell(&cells[i][j]) { errors.push(json!({"row": i, "column": columns[j], "message": m})); }
+            }
+        }
+    }
     // rows carry numbers or null (ParsedData contract); text cells were only needed for the analysis above
     for (j, c) in columns.iter().enumerate() {
         let bad: Vec<&String> = rows.iter().filter_map(|r| if let Cell::Str(x) = &r[j] { Some(x) } else { None }).collect();
         if let Some(b) = bad.first() { notes.push(format!("Column '{c}': {} non-numeric value(s) (e.g. \"{b}\") treated as missing.", bad.len())); }
     }
     let rows: Vec<Vec<Value>> = rows.iter().map(|r| r.iter().map(|c| if let Cell::Num(f) = c { json!(f) } else { Value::Null }).collect()).collect();
-    Ok(json!({"columns": columns, "rows": rows, "layout": if long.is_null() { "wide" } else { "long" }, "timeColumn": time_col,
+    Ok(json!({"columns": columns, "rows": rows, "cells": cells, "errors": errors, "layout": if long.is_null() { "wide" } else { "long" }, "timeColumn": time_col,
               "notes": notes, "columnInfo": info, "long": long, "sheets": null}))
 }
 

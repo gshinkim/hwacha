@@ -43,7 +43,9 @@ Problem (sent by UI, also the JSON export format):
  "objective":"sse"|"wlsq"|"gauss_nll","method":"trf"|"lm"|"lbfgsb"|"nelder"|"de"|"multistart"|"hybrid"|"ultra"|"pso"|"shade",
  "options":{"starts":20,"sampler":"lhs"|"sobol"|"random","seed":0,"maxiter":null,"local":"trf"}}
 ```
-- `calib.parseData` {text, filename?, format?:"csv"|"tsv"|"json"} → {columns, rows, layout:"wide"|"long", timeColumn, notes[]}
+- `calib.parseData` {text, filename?, format?:"csv"|"tsv"|"json"} → {columns, rows, cells, errors, layout:"wide"|"long", timeColumn, notes[]}
+  (`rows` hold numbers or null; a cell `v +/- e` or `v±e` reads as v; `cells` [[string]] are the raw body texts, row-major, aligned
+  with `rows`; `errors` [{row, column, message:"not a number: '<text>'"}] list unreadable cells in columns that also hold numbers)
 - `calib.suggestMapping` {columns} → {mappings:[{column, target|null, confidence:0..1, reason}]}
 - `calib.suggestParameters` {} → {parameters:[...as above with boundSource]}
 - `calib.validate` {problem} → {ok, errors[], warnings[]}
