@@ -545,7 +545,22 @@ impl State {
         let (x, series) = self.series();
         if series.is_empty() { return Self::empty(ui, "No plot yet. Press Simulate (⌘↵)."); }
         let z = if matches!(self.outcome, Some(Outcome::Scan { steady: true, .. })) { "steady-state value" } else { "value" };
-        if let Some(r) = crate::plot3d::tab(ui, crate::plot3d::Source::Lines { x: &x, z, series: &series }) { self.plot_rect = r.rect; if let Some(k) = r.export { self.push(plot_action(k)); } }
+        // a time course can be drawn as a trajectory through any three result columns or floating species
+        let table = match &self.outcome { Some(Outcome::TimeCourse(t)) => Some(t), _ => None };
+        // time, the floating species (so the default X, Y, Z are the first three), then the other result columns
+        let mut opts = vec!["time".to_string()];
+        opts.extend(self.info.iter().flat_map(|i| sim::variable_groups(i).swap_remove(0).1));
+        for c in table.iter().flat_map(|t| &t.columns) { if !opts.contains(c) { opts.push(c.clone()); } }
+        let traj = table.map(|t| (t, opts.as_slice()));
+        let Some(r) = crate::plot3d::tab(ui, crate::plot3d::Source::Lines { x: &x, z, series: &series, traj }) else { return };
+        self.plot_rect = r.rect;
+        if let Some(k) = r.export { self.push(plot_action(k)); }
+        // a newly chosen variable the run did not keep (unticked in Y Axis): run again with it (request() adds self.traj)
+        if r.traj != self.traj {
+            let missing = r.traj.as_ref().is_some_and(|n| self.outcome.as_ref().and_then(Outcome::table).is_some_and(|t| n.iter().any(|v| !t.columns.contains(v))));
+            self.traj = r.traj;
+            if missing { self.start(Task::TimeCourse); }
+        }
     }
 
     pub(crate) fn text_tab(&mut self, ui: &mut egui::Ui) {

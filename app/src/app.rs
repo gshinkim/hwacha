@@ -89,6 +89,8 @@ pub struct State {
     /// Text View: selected rows and the shift-click anchor.
     pub(crate) text_sel: std::collections::BTreeSet<usize>, pub(crate) text_anchor: usize,
     focus_tab: Option<Tab>,
+    /// The 3D tab's trajectory X, Y, Z while Trajectory is shown: every run keeps these columns.
+    pub(crate) traj: Option<[String; 3]>,
 }
 
 /// `split`: the user's Model / output split, kept while a wide workspace (Pathway) narrows it.
@@ -141,7 +143,7 @@ impl HwachaApp {
             #[cfg(feature = "assistant")]
             assistant: Default::default(),
             plot_rect: egui::Rect::NOTHING,
-            about: false, prefs: false, biomodels: Default::default(), saved: vec![], last_save_check: 0.0, pending: vec![], exports: vec![], python: None, text_python: false, text_sel: Default::default(), text_anchor: 0, focus_tab: None,
+            about: false, prefs: false, biomodels: Default::default(), saved: vec![], last_save_check: 0.0, pending: vec![], exports: vec![], python: None, text_python: false, text_sel: Default::default(), text_anchor: 0, focus_tab: None, traj: None,
         };
         #[cfg(feature = "assistant")]
         { st.assistant.chats_dir = Some(st.store.chats_dir()); }
@@ -428,6 +430,7 @@ impl State {
         let tc = &p.time_course;
         let mut sel = self.selection();
         if p.x_axis != "time" && !sel.contains(&p.x_axis) { sel.push(p.x_axis.clone()); }
+        for v in self.traj.iter().flatten() { if v != "time" && !sel.contains(v) { sel.push(v.clone()); } }
         hwacha_engine::TimeCourseRequest {
             start_time: tc.start, end_time: tc.end, number_of_points: tc.points, selection_list: sel,
             reset_initial_conditions: tc.reset,

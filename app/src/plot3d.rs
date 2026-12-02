@@ -4,7 +4,8 @@
 //! scroll or pinch to zoom, double-click-drag / right-drag / middle-drag / Shift-drag to move,
 //! double-click or Reset view to go back. Projected geometry is cached and only
 //! recomputed when the data, view or canvas size changes.
-use crate::workspaces::{Series, num, series_color};
+use crate::sim::Table;
+use crate::workspaces::{Series, color_of, num, series_color};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use elegance::{Checkbox, SegmentedControl, SegmentedSize, Theme};
 use hwacha_engine::{NamedMatrix, SteadyState};
@@ -32,14 +33,30 @@ pub fn project(p: [f32; 3], v: &View) -> [f32; 3] {
 }
 
 pub enum Source<'a> {
-    /// Plotting data: x axis title, value axis title, the plotted series.
-    Lines { x: &'a str, z: &'a str, series: &'a [Series] },
+    /// Plotting data: x axis title, value axis title, the plotted series; for a time course also the result
+    /// table and the variables a trajectory may use (the 3D tab then offers Series | Trajectory).
+    Lines { x: &'a str, z: &'a str, series: &'a [Series], traj: Option<(&'a Table, &'a [String])> },
+    /// Phase-space trajectory: one polyline through (X, Y, Z) points, axis names, line colour.
+    Path { names: [&'a str; 3], pts: &'a [[f64; 3]], color: Color32 },
     Steady(&'a SteadyState),
 }
 
 /// What the caller does after drawing: the canvas rect (exports crop to it) and the export button pressed, if any:
-/// "png", "pdf" or "copy" (PNG to the clipboard).
-pub struct Shown { pub rect: Rect, pub export: Option<&'static str> }
+/// "png", "pdf" or "copy" (PNG to the clipboard); and the X, Y, Z variables when a trajectory is drawn.
+pub struct Shown { pub rect: Rect, pub export: Option<&'static str>, pub traj: Option<[String; 3]> }
+
+/// (X, Y, Z) of every row where all three are finite; a missing column gives no points.
+pub fn path(t: &Table, names: &[String; 3]) -> Vec<[f64; 3]> {
+    let Some(ix) = names.iter().map(|n| t.columns.iter().position(|c| c == n)).collect::<Option<Vec<_>>>() else { return vec![] };
+    t.rows.iter().map(|r| [0, 1, 2].map(|k| r.get(ix[k]).copied().unwrap_or(f64::NAN))).filter(|p| p.iter().all(|v| v.is_finite())).collect()
+}
+
+/// Default trajectory axes: the first three non-time variables offered (time fills in for models with fewer).
+fn default_xyz(opts: &[String]) -> [String; 3] {
+    let mut c: Vec<&String> = opts.iter().filter(|c| *c != "time").chain(opts.iter().filter(|c| *c == "time")).take(3).collect();
+    while c.len() < 3 { c.push(c.last().copied().unwrap_or(&opts[0])); }
+    [c[0].clone(), c[1].clone(), c[2].clone()]
+}
 
 const MATRICES: [(&str, &str, [&str; 3]); 4] = [
     ("Concentration CC", "Concentration Control Coefficients (scaled)", ["Reaction", "Species", "C^S"]),
@@ -52,9 +69,11 @@ const H: f32 = 28.0; // control height (Fitts)
 #[derive(Clone)]
 struct St { on: bool, view: View, matrix: usize, cmap: Cmap, auto_z: bool, z: (f64, f64), key: u64, geo: Geo,
     /// time and place of the last primary click (to spot a double-click-drag), and whether the current drag pans
-    click: (f64, Pos2), panning: bool }
+    click: (f64, Pos2), panning: bool,
+    /// Trajectory mode, its X/Y/Z variables, and whether the Axes… choosers are open
+    traj: bool, xyz: [String; 3], axes: bool }
 impl Default for St {
-    fn default() -> Self { St { on: false, view: View::default(), matrix: 0, cmap: Cmap::Diverging, auto_z: true, z: (-1.0, 1.0), key: 0, geo: Geo::default(), click: (f64::NEG_INFINITY, Pos2::ZERO), panning: false } }
+    fn default() -> Self { St { on: false, view: View::default(), matrix: 0, cmap: Cmap::Diverging, auto_z: true, z: (-1.0, 1.0), key: 0, geo: Geo::default(), click: (f64::NEG_INFINITY, Pos2::ZERO), panning: false, traj: false, xyz: Default::default(), axes: false } }
 }
 
 /// Cached projection. Lines are (series index, screen points) drawn far to near; bars likewise.
@@ -90,6 +109,25 @@ pub fn tab(ui: &mut egui::Ui, src: Source) -> Option<Shown> {
             st.on = i == 1;
         }
         if !st.on { return; }
+        if let Source::Lines { traj: Some((_, opts)), .. } = &src {
+            let mut i = st.traj as usize;
+            ui.add(SegmentedControl::new(&mut i, ["Series", "Trajectory"]).size(SegmentedSize::Large).id_salt("p3mode"));
+            st.traj = i == 1;
+            if st.traj {
+                if st.xyz.iter().any(|n| !opts.contains(n)) { st.xyz = default_xyz(opts); }
+                if ui.add(egui::Button::new("Axes…").selected(st.axes).min_size(vec2(0.0, H))).on_hover_text("Choose the X, Y and Z variables").clicked() { st.axes ^= true; }
+                if st.axes {
+                    for (k, n) in ["X", "Y", "Z"].into_iter().zip(&mut st.xyz) {
+                        ui.label(k);
+                        egui::ComboBox::from_id_salt(("p3a", k)).selected_text(n.as_str()).show_ui(ui, |ui| {
+                            for o in *opts { ui.selectable_value(n, o.clone(), o); }
+                        });
+                    }
+                } else {
+                    ui.label(egui::RichText::new(st.xyz.join(" × ")).color(pal.text_muted));
+                }
+            }
+        }
         if ui.add(egui::Button::new("Reset view").min_size(vec2(0.0, H))).on_hover_text("Back to the starting angle, zoom and position (or double-click the plot)").clicked() { st.view = st.view.reset(); }
         if ui.add(egui::Button::new("Box").selected(st.view.boxed).min_size(vec2(0.0, H))).on_hover_text("Show or hide the box outline around the plot").clicked() { st.view.boxed ^= true; }
         for (label, k) in [("Export PNG", "png"), ("Export PDF", "pdf"), ("Copy PNG", "copy")] {
@@ -98,6 +136,18 @@ pub fn tab(ui: &mut egui::Ui, src: Source) -> Option<Shown> {
         ui.add(egui::Label::new(egui::RichText::new("Drag to rotate. Scroll or pinch to zoom. Double-click-drag or right-drag to move.").color(pal.text_muted)).truncate());
     });
     if !st.on { ui.data_mut(|d| d.insert_temp(id(which), st)); return None; }
+    // trajectory: draw the chosen columns as one path instead of the series
+    let names = st.xyz.clone();
+    let (pts, traj) = match &src {
+        Source::Lines { series, traj: Some((t, _)), .. } if st.traj => {
+            let dark = ui.visuals().dark_mode;
+            let color = series.iter().enumerate().find(|(_, s)| s.name == names[2]).map_or(pal.blue, |(i, s)| color_of(s, i, dark));
+            (path(t, &names), Some(color))
+        }
+        _ => (vec![], None),
+    };
+    let src = match traj { Some(color) => Source::Path { names: [&names[0], &names[1], &names[2]], pts: &pts, color }, None => src };
+    let traj = traj.map(|_| names.clone());
 
     let mut empty = None;
     let (m, title) = match &src {
@@ -125,7 +175,7 @@ pub fn tab(ui: &mut egui::Ui, src: Source) -> Option<Shown> {
             }
             (Some(m), format!("{long}    {} rows × {} columns", m.rows.len(), m.columns.len()))
         }
-        Source::Lines { .. } => (None, String::new()),
+        Source::Lines { .. } | Source::Path { .. } => (None, String::new()),
     };
 
     let (rect, resp) = ui.allocate_exact_size(ui.available_size().max(vec2(200.0, 200.0)), Sense::click_and_drag());
@@ -162,11 +212,11 @@ pub fn tab(ui: &mut egui::Ui, src: Source) -> Option<Shown> {
     if let Some(e) = empty {
         painter.text(rect.center(), Align2::CENTER_CENTER, e, FontId::proportional(13.0), pal.text_muted);
         ui.data_mut(|d| d.insert_temp(id(which), st));
-        return Some(Shown { rect, export });
+        return Some(Shown { rect, export, traj });
     }
     draw(ui, &painter, rect, &mut st, &src, m, &title, resp.hover_pos());
     ui.data_mut(|d| d.insert_temp(id(which), st));
-    Some(Shown { rect, export })
+    Some(Shown { rect, export, traj })
 }
 
 /// Axis description: either numeric (min, max) or category names.
@@ -257,7 +307,11 @@ fn draw(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, st: &mut St, src: &S
 
     // axes
     let (ax, ay, az, e) = match (src, m) {
-        (Source::Lines { x, z, series }, _) => {
+        (Source::Path { names, pts, .. }, _) => {
+            let a = |k: usize| { let (lo, hi) = range(pts.iter().map(|p| p[k])); Axis { title: names[k].to_string(), cats: vec![], lo, hi } };
+            (a(0), a(1), a(2), [1.0, 1.0, 0.8])
+        }
+        (Source::Lines { x, z, series, .. }, _) => {
             let (x0, x1) = range(series.iter().flat_map(|s| s.points.iter().map(|p| p[0])));
             let (z0, z1) = range(series.iter().flat_map(|s| s.points.iter().map(|p| p[1])));
             (Axis { title: x.to_string(), cats: vec![], lo: x0, hi: x1 }, Axis { title: "Variable".into(), cats: series.iter().map(|s| s.name.clone()).collect(), lo: 0.0, hi: 0.0 },
@@ -299,6 +353,7 @@ fn draw(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, st: &mut St, src: &S
     [az.lo, az.hi].map(f64::to_bits).hash(&mut h);
     match (src, m) {
         (Source::Lines { series, .. }, _) => for s in *series { s.name.hash(&mut h); for p in &s.points { p.map(f64::to_bits).hash(&mut h); } },
+        (Source::Path { names, pts, .. }, _) => { ("path", names).hash(&mut h); for p in *pts { p.map(f64::to_bits).hash(&mut h); } }
         (_, Some(m)) => { m.rows.hash(&mut h); m.columns.hash(&mut h); for r in &m.values { for x in r { x.to_bits().hash(&mut h); } } }
         _ => {}
     }
@@ -314,6 +369,9 @@ fn draw(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, st: &mut St, src: &S
                     let y = ay.map(i as f64, e[1]);
                     (i, series[i].points.iter().map(|p| to_screen([ax.map(p[0], e[0]), y, az.map(p[1].clamp(az.lo, az.hi), e[2])])).collect())
                 }).collect();
+            }
+            (Source::Path { pts, .. }, _) => {
+                g.lines = vec![(0, pts.iter().map(|p| to_screen([ax.map(p[0], e[0]), ay.map(p[1], e[1]), az.map(p[2], e[2])])).collect())];
             }
             (_, Some(m)) => {
                 let (hw, hd) = (0.36 * 2.0 * e[0] / m.columns.len() as f32, 0.36 * 2.0 * e[1] / m.rows.len() as f32);
@@ -367,6 +425,9 @@ fn draw(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, st: &mut St, src: &S
             let col = series_color(series[*i].color.unwrap_or(*i), dark);
             painter.add(egui::Shape::line(pts.clone(), Stroke::new(1.8, col)));
         }
+    }
+    if let Source::Path { color, .. } = src {
+        for (_, pts) in &st.geo.lines { painter.add(egui::Shape::line(pts.clone(), Stroke::new(1.4, *color))); }
     }
     for b in &st.geo.bars {
         for (q, col) in &b.faces { painter.add(egui::Shape::convex_polygon(q.to_vec(), *col, Stroke::new(0.6, shade(*col, 0.8)))); }
@@ -428,16 +489,21 @@ fn draw(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, st: &mut St, src: &S
     // hover readout of the nearest point
     let Some(hp) = hover else { return };
     let mut read = None;
-    if let (Source::Lines { series, x, z }, None) = (src, m) {
-        let mut best = (14.0f32 * 14.0, None);
-        for (i, pts) in &st.geo.lines {
-            for (j, p) in pts.iter().enumerate() { let d = p.distance_sq(hp); if d < best.0 { best = (d, Some((*i, j, *p))); } }
-        }
-        if let Some((i, j, p)) = best.1 {
+    let mut best = (14.0f32 * 14.0, None);
+    for (i, pts) in &st.geo.lines {
+        for (j, p) in pts.iter().enumerate() { let d = p.distance_sq(hp); if d < best.0 { best = (d, Some((*i, j, *p))); } }
+    }
+    match (src, best.1) {
+        (Source::Lines { series, x, z, .. }, Some((i, j, p))) => {
             let pt = series[i].points[j];
             painter.circle(p, 4.0, series_color(series[i].color.unwrap_or(i), dark), Stroke::new(1.5, pal.text));
             read = Some(format!("{}\n{x} = {}\n{z} = {}", series[i].name, num(pt[0]), num(pt[1])));
         }
+        (Source::Path { names, pts, color }, Some((_, j, p))) => {
+            painter.circle(p, 4.0, *color, Stroke::new(1.5, pal.text));
+            read = Some((0..3).map(|k| format!("{} = {}", names[k], num(pts[j][k]))).collect::<Vec<_>>().join("\n"));
+        }
+        _ => {}
     }
     if let Some(m) = m {
         let inside = |q: &[Pos2; 4]| { let s = |a: Pos2, b: Pos2| (b - a).x * (hp - a).y - (b - a).y * (hp - a).x; let v: Vec<f32> = (0..4).map(|i| s(q[i], q[(i + 1) % 4])).collect(); v.iter().all(|x| *x >= 0.0) || v.iter().all(|x| *x <= 0.0) };
@@ -459,6 +525,22 @@ fn draw(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, st: &mut St, src: &S
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The trajectory takes the chosen columns, in the chosen order: each coordinate's range is its column's.
+    #[test]
+    fn path_uses_chosen_columns() {
+        let t = Table { columns: ["time", "a", "b", "c"].map(String::from).to_vec(),
+            rows: (0..50).map(|i| { let s = i as f64; vec![s, s.sin(), 10.0 + s * 2.0, -s * s] }).collect() };
+        let names = ["c", "time", "a"].map(String::from);
+        let p = path(&t, &names);
+        assert_eq!(p.len(), 50);
+        for (k, n) in names.iter().enumerate() {
+            let col = t.columns.iter().position(|c| c == n).unwrap();
+            assert_eq!(range(p.iter().map(|q| q[k])), range(t.column(col)), "{n}");
+        }
+        assert!(path(&t, &["a", "b", "nope"].map(String::from)).is_empty());
+        assert_eq!(default_xyz(&t.columns), ["a", "b", "c"].map(String::from));
+        assert_eq!(default_xyz(&["time".into(), "a".into()]), ["a", "time", "time"].map(String::from));
+    }
     #[test]
     fn colormaps_hit_their_tables() {
         let pal = elegance::Theme::slate().palette;

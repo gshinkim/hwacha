@@ -223,3 +223,34 @@ fn box_toggle() {
     h.run_steps(2);
     assert!(!view(&h.ctx, "lines").boxed, "second click did not hide the outline");
 }
+
+/// Lorenz in Trajectory mode: one path through (u, v, w), the butterfly. With only v ticked in the Y Axis (u is the x axis),
+/// picking Trajectory runs again so w is in the result.
+#[test]
+fn lorenz_trajectory() {
+    let mut h = harness("lorenz", false);
+    settle(&mut h);
+    h.state_mut().load_example("Lorenz Attractor");
+    settle(&mut h);
+    h.state_mut().project_mut().unwrap().selection = vec!["v".into()];
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    assert_eq!(h.state().run_error(), None);
+    h.state_mut().show_tab(Tab::Plot3d);
+    h.run_steps(3);
+    h.get_by_label("Trajectory").click();
+    h.run_steps(2);
+    settle(&mut h);
+    let cols = h.state_mut().plotted().iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+    assert!(["v", "w"].iter().all(|v| cols.iter().any(|c| c == v)), "v, w not simulated: {cols:?}");
+    let pts = still(&mut h, "lines");
+    assert!(pts.len() > 1000, "one path through every row: {}", pts.len());
+    h.get_by_label("u × v × w");
+    // the Axes… disclosure shows the three choosers
+    h.get_by_label("Axes…").click();
+    h.run_steps(2);
+    for k in ["X", "Y", "Z"] { h.get_by_label(k); }
+    h.state_mut().hide_run_time();
+    h.run_steps(2);
+    h.snapshot_options("plot3d_lorenz_trajectory", &SnapshotOptions::new().max_failed_pixels(400));
+}
