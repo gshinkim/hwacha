@@ -166,6 +166,9 @@ fn every_workspace_keeps_three_columns() {
     until(&mut h, "load", |h| h.state().status() == &hwacha::ModelStatus::Loaded);
     // the toolbar sits under the menus; dock tabs (also buttons) sit below it
     let tab_y = |r: egui::Rect| (75.0..130.0).contains(&r.min.y);
+    // #30: Stochastic sits right after Steady on the toolbar, before Scan
+    let x = |h: &Harness<'_, HwachaApp>, l: &str| h.query_all(by().role(Role::Button).label(l)).min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).expect("toolbar entry").rect().min.x;
+    assert!(x(&h, "Steady") < x(&h, "Stochastic") && x(&h, "Stochastic") < x(&h, "Scan"), "Stochastic is not between Steady and Scan");
     // (toolbar entry, workspace index, a control that sits in its control panel)
     for (ws, i, control) in [("Bifurcation", 0, "Run bifurcation"), ("Calibrate", 1, "Import files…"), ("Validate", 2, "Run all"),
                              ("Pathway", 3, "Apply to model"), ("Stochastic", 4, "Run stochastic")] {

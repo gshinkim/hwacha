@@ -774,17 +774,21 @@ impl State {
             if icon(ui, "tb-open", include_bytes!("../assets/toolbar/open.png"), "Open", "Open an Antimony or SBML file (⌘O)", true) { self.push(Action::Import); }
             if icon(ui, "tb-save", include_bytes!("../assets/toolbar/save.png"), "Save", "Save the model as Antimony (⌘S)", has) { self.push(Action::ExportAnt); }
             ui.separator();
+            // the workspaces too: each puts its controls on the left and brings its output tab to the front
+            let ws_button = |app: &mut Self, ui: &mut egui::Ui, i: usize| {
+                let b = Button::new(app.workspaces[i].tab_label()).enabled(has);
+                let tip = format!("{} panel: settings on the left, output on the right", app.workspaces[i].tab_label());
+                if ui.add(if app.ws_view == Some(i) { b } else { b.outline() }).on_hover_text(tip).clicked() { app.push(Action::ShowTab(Tab::Workspace(i))); }
+            };
+            // Stochastic sits beside Steady, with the other simulations (#30)
+            let ssa = self.workspaces.iter().position(|w| w.name() == "stochastic");
             for (t, l, tip) in [(Task::TimeCourse, "Time Course", "Time-course simulation panel"), (Task::Steady, "Steady", "Steady-state panel"),
                               (Task::Scan, "Scan", "Parameter scan panel"), (Task::History, "History", "Past runs")] {
                 let b = Button::new(l).enabled(has);
                 if ui.add(if self.task == t && self.ws_view.is_none() { b } else { b.outline() }).on_hover_text(tip).clicked() { self.push(Action::SetTask(t)); }
+                if let (Task::Steady, Some(i)) = (t, ssa) { ws_button(self, ui, i); }
             }
-            // the workspaces too: each puts its controls on the left and brings its output tab to the front
-            for i in 0..self.workspaces.len() {
-                let b = Button::new(self.workspaces[i].tab_label()).enabled(has);
-                let tip = format!("{} panel: settings on the left, output on the right", self.workspaces[i].tab_label());
-                if ui.add(if self.ws_view == Some(i) { b } else { b.outline() }).on_hover_text(tip).clicked() { self.push(Action::ShowTab(Tab::Workspace(i))); }
-            }
+            for i in (0..self.workspaces.len()).filter(|&i| Some(i) != ssa) { ws_button(self, ui, i); }
             ui.separator();
             if icon(ui, "tb-prefs", include_bytes!("../assets/toolbar/preferences.png"), "Preferences", "Editor font size and example loading", true) { self.push(Action::Prefs); }
         });
