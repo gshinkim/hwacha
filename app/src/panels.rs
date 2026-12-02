@@ -101,87 +101,103 @@ pub(crate) fn data_series(s: &mut Vec<Series>, d: &hwacha_engine::serde_json::Va
     }
 }
 
-/// The "Graph options" toggle of plot `id`, in its toolbar row; returns where the pane opens.
-pub(crate) fn graph_options_button(ui: &mut egui::Ui, id: &str) -> egui::Pos2 {
+/// The "Graph options" toggle of plot `id`, in its toolbar row.
+pub(crate) fn graph_options_button(ui: &mut egui::Ui, id: &str) {
     let b = ui.add(Button::new("Graph options").outline()).on_hover_text("Y axis limits, grid, line width, colours and measured data");
     if b.clicked() { ui.data_mut(|d| { let o = d.get_temp_mut_or(egui::Id::unique((id, "graph_options_open")), false); *o = !*o; }); }
-    b.rect.left_bottom()
 }
 
 /// The Graph options pane of plot `id`: the project's one set of plot settings, shared by every plot that shows it.
-/// `series`: one colour row per non-marker entry (markers tint the data table); `scan` adds the scan gradients.
+/// Drawn in place, between the plot's button row and the plot, so the plot stays in view (only shorter) while
+/// settings change, and no other pane changes width. Sections sit side by side and wrap when the pane is narrow.
+/// `series`: one colour swatch per non-marker entry (markers tint the data table); `scan` adds the scan gradients.
 /// Err: a data file that did not load.
-pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, anchor: egui::Pos2, p: &mut crate::project::Project, fields: &mut HashMap<String, NumField>,
+pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project::Project, fields: &mut HashMap<String, NumField>,
                             font: f32, series: &[Series], scan: bool) -> Result<(), String> {
     let open_id = egui::Id::unique((id, "graph_options_open"));
     let mut open = ui.data(|d| d.get_temp(open_id).unwrap_or(false));
     if open && ui.input(|i| i.key_pressed(egui::Key::Escape)) { open = false; }
     let mut load = false;
     if open {
-        // a non-modal window, not a popover: each colour picker opens its own popover, which would close an outer one
         let dark = crate::workspaces::plot_dark(ui.ctx());
-        let pos = anchor + egui::vec2(0.0, 4.0);
         let view: Option<[f64; 2]> = ui.data(|d| d.get_temp(egui::Id::unique(format!("{id}_view"))));
-        let max_h = (ui.ctx().content_rect().bottom() - pos.y - 12.0).max(160.0);
-        egui::Window::new("Graph options").open(&mut open).collapsible(false).resizable(false)
-            .pivot(egui::Align2::LEFT_TOP).current_pos(pos).max_height(max_h)
-            // the window fits its content up to the screen bottom, then scrolls: nothing is cut off
-            .show(ui.ctx(), |ui| egui::ScrollArea::vertical().id_salt("graph_options").max_height(max_h - 48.0).min_scrolled_height(max_h - 48.0).show(ui, |ui| {
-                section(ui, "Y axis");
-                if ui.add(Checkbox::new(&mut p.y_fixed, "Fix y-axis")).on_hover_text("Hold the y axis still while sliders move or runs repeat").changed()
-                    && p.y_fixed && let Some([lo, hi]) = view { (p.y_min, p.y_max) = (lo, hi); }
-                ui.horizontal(|ui| {
-                    let (lo, hi) = (p.y_min, p.y_max);
-                    num_field(ui, fields, "y_min", "Min", 90.0, &mut p.y_min, false, |v| if v < hi { Ok(()) } else { Err("Must be below Max".into()) });
-                    num_field(ui, fields, "y_max", "Max", 90.0, &mut p.y_max, false, |v| if v > lo { Ok(()) } else { Err("Must be above Min".into()) });
+        // at most 40% of the pane's height, so the plot below always keeps most of it; scrolls beyond that
+        let max_h = (ui.available_height() * 0.4).max(120.0);
+        let top_wrap = egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true);
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::ScrollArea::vertical().id_salt("graph_options").max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
+                ui.with_layout(top_wrap, |ui| {
+                    ui.spacing_mut().item_spacing.x = 28.0;
+                    ui.vertical(|ui| {
+                        section(ui, "Y axis");
+                        if ui.add(Checkbox::new(&mut p.y_fixed, "Fix y-axis")).on_hover_text("Hold the y axis still while sliders move or runs repeat").changed()
+                            && p.y_fixed && let Some([lo, hi]) = view { (p.y_min, p.y_max) = (lo, hi); }
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            let (lo, hi) = (p.y_min, p.y_max);
+                            num_field(ui, fields, "y_min", "Min", 90.0, &mut p.y_min, false, |v| if v < hi { Ok(()) } else { Err("Must be below Max".into()) });
+                            num_field(ui, fields, "y_max", "Max", 90.0, &mut p.y_max, false, |v| if v > lo { Ok(()) } else { Err("Must be above Min".into()) });
+                        });
+                        if ui.add(Button::new("Use current view").outline()).on_hover_text("Copy the plot's present y range into Min and Max").clicked()
+                            && let Some([lo, hi]) = view { (p.y_min, p.y_max) = (lo, hi); }
+                    });
+                    ui.vertical(|ui| {
+                        section(ui, "Grid");
+                        ui.add(Checkbox::new(&mut p.grid, "Show grid"));
+                        ui.add_enabled(p.grid, Slider::new(&mut p.grid_strength, 0.1..=1.0).label("Grid strength").desired_width(140.0));
+                        section(ui, "Lines");
+                        ui.add(Slider::new(&mut p.line_width, 0.5..=6.0).label("Line width").desired_width(140.0));
+                    });
+                    ui.vertical(|ui| {
+                        section(ui, "Data");
+                        load = ui.add(Button::new("Load CSV…").outline()).on_hover_text("A time column, one column per variable; blank cells are missing").clicked();
+                        if let Some(file) = p.data.as_ref().map(|d| d.0.clone()) {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                ui.label(file);
+                                if ui.add(Button::new("Remove").outline()).clicked() { p.data = None; }
+                            });
+                        }
+                        if p.data.is_some() {
+                            let table_id = egui::Id::unique("graph_data_table");
+                            let mut show = ui.data(|m| m.get_temp(table_id).unwrap_or(false));
+                            ui.add(Checkbox::new(&mut show, "Show table"));
+                            ui.data_mut(|m| m.insert_temp(table_id, show));
+                        }
+                    });
                 });
-                if ui.add(Button::new("Use current view").outline()).on_hover_text("Copy the plot's present y range into Min and Max").clicked()
-                    && let Some([lo, hi]) = view { (p.y_min, p.y_max) = (lo, hi); }
-                section(ui, "Grid");
-                ui.add(Checkbox::new(&mut p.grid, "Show grid"));
-                ui.add_enabled(p.grid, Slider::new(&mut p.grid_strength, 0.1..=1.0).label("Grid strength").desired_width(160.0));
-                section(ui, "Lines");
-                ui.add(Slider::new(&mut p.line_width, 0.5..=6.0).label("Line width").desired_width(160.0));
-                section(ui, "Colours");
-                if scan {
-                    ui.add(Select::new("scan_colors", &mut p.scan_colors).options(workspaces::SCAN_GRADIENTS.iter().enumerate().map(|(i, g)| (i, g.0)))
-                        .label("Scan colours")).on_hover_text("First scan value at the start, last at the end. Each variable has its own dash style.");
-                }
-                egui::ScrollArea::vertical().id_salt("graph_colours").max_height(240.0).show(ui, |ui| {
-                    // data markers take their curve's colour, so they get no row of their own
+                // colours: one swatch per curve, flowing across the pane's width instead of a long column
+                ui.horizontal(|ui| {
+                    section(ui, "Colours");
+                    ui.add_space(12.0);
+                    if ui.add(Button::new("Default colours").outline()).clicked() { p.colors.clear(); }
+                    if scan {
+                        ui.add(Select::new("scan_colors", &mut p.scan_colors).options(workspaces::SCAN_GRADIENTS.iter().enumerate().map(|(i, g)| (i, g.0)))
+                            .label("Scan colours")).on_hover_text("First scan value at the start, last at the end. Each variable has its own dash style.");
+                    }
+                });
+                ui.with_layout(top_wrap, |ui| {
+                    // data markers take their curve's colour, so they get no swatch of their own
                     for (i, s) in series.iter().enumerate().filter(|s| !s.1.markers) {
                         let mut c = workspaces::color_of(s, i, dark);
-                        // one row per curve: swatch, then its name
-                        ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(egui::vec2(230.0, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.set_width(230.0);
                             let r = ui.add(ColorPicker::new(("series_color", i), &mut c));
-                            let l = ui.label(s.name.as_str());
+                            let l = ui.add(egui::Label::new(s.name.as_str()).truncate());
                             if r.labelled_by(l.id).changed() { p.colors.insert(s.name.clone(), [c.r(), c.g(), c.b()]); }
                         });
                     }
                 });
-                if ui.add(Button::new("Default colours").outline()).clicked() { p.colors.clear(); }
-                section(ui, "Data");
-                ui.horizontal(|ui| {
-                    load = ui.add(Button::new("Load CSV…").outline()).on_hover_text("A time column, one column per variable; blank cells are missing").clicked();
-                    if let Some((file, _)) = &p.data {
-                        ui.label(file.as_str());
-                        if ui.add(Button::new("Remove").outline()).clicked() { p.data = None; }
-                    }
-                });
-                if let Some((_, d)) = &p.data {
-                    let table_id = egui::Id::unique("graph_data_table");
-                    let mut show = ui.data(|m| m.get_temp(table_id).unwrap_or(false));
-                    ui.add(Checkbox::new(&mut show, "Show table"));
-                    ui.data_mut(|m| m.insert_temp(table_id, show));
-                    if show {
-                        let t = data_table(d);
-                        // each header in its plot colour, to match table to plot
-                        let tint: Vec<_> = t.columns.iter().map(|c| series.iter().enumerate()
-                            .find(|s| s.1.markers && s.1.name == format!("{c} (data)")).map(|(i, s)| workspaces::color_of(s, i, dark))).collect();
-                        table(ui, "graph_data", &t, &tint, egui::vec2(420.0, 220.0), font, |_| false);
-                    }
+                if let Some((_, d)) = &p.data && ui.data(|m| m.get_temp(egui::Id::unique("graph_data_table")).unwrap_or(false)) {
+                    let t = data_table(d);
+                    // each header in its plot colour, to match table to plot
+                    let tint: Vec<_> = t.columns.iter().map(|c| series.iter().enumerate()
+                        .find(|s| s.1.markers && s.1.name == format!("{c} (data)")).map(|(i, s)| workspaces::color_of(s, i, dark))).collect();
+                    table(ui, "graph_data", &t, &tint, egui::vec2(420.0, 220.0), font, |_| false);
                 }
-            }));
+            });
+        });
     }
     ui.data_mut(|d| d.insert_temp(open_id, open));
     if load && let Some(path) = rfd::FileDialog::new().add_filter("Data table", &["csv", "tsv", "txt"]).pick_file() {
@@ -547,19 +563,18 @@ impl State {
         self.results_header(ui);
         let (x, series) = self.series();
         if series.is_empty() { return Self::empty(ui, "No plot yet. Press Simulate (⌘↵)."); }
-        let anchor = ui.horizontal_wrapped(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.add(Button::icon_text(glyphs::FILE_IMAGE, "Export PNG").outline()).clicked() { self.push(Action::ExportPng); }
             if ui.add(Button::icon_text(glyphs::FILE_IMAGE, "Export PDF").outline()).on_hover_text("Vector PDF, for publication").clicked() { self.push(Action::ExportPdf); }
             if ui.add(Button::icon_text(glyphs::COPY, "Copy PNG").outline()).on_hover_text("Copy the plot to the clipboard as an image").clicked() { self.push(Action::CopyPng); }
             if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Export CSV").outline()).clicked() { self.push(Action::ExportCsv); }
             workspaces::reset_view_button(ui);
-            let a = graph_options_button(ui, "results_plot");
+            graph_options_button(ui, "results_plot");
             let pal = Theme::current(ui.ctx()).palette;
             ui.add(egui::Label::new(RichText::new("Click a legend entry to hide it. Drag to pan, scroll to zoom, double-click to fit.").small().color(pal.text_faint)).truncate());
-            a
-        }).inner;
+        });
         let scan = matches!(self.outcome, Some(Outcome::Scan { per_value: 1.., .. }));
-        if let Some(p) = &mut self.project && let Err(e) = graph_options(ui, "results_plot", anchor, p, &mut self.fields, self.settings.text_font, &series, scan) {
+        if let Some(p) = &mut self.project && let Err(e) = graph_options(ui, "results_plot", p, &mut self.fields, self.settings.text_font, &series, scan) {
             self.error("Data not loaded", e);
         }
         let kind = self.outcome.as_ref().map(Outcome::kind).unwrap_or("");

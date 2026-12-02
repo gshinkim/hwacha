@@ -210,8 +210,8 @@ impl Workspace for Stochastic {
             }
         }
         if !series.is_empty() {
-            let anchor = ui.horizontal(|ui| { super::reset_view_button(ui); crate::panels::graph_options_button(ui, "stochastic_plot") }).inner;
-            if let Some(g) = &mut ctx.graph && let Err(e) = crate::panels::graph_options(ui, "stochastic_plot", anchor, g.project, g.fields, g.font, &rows, false) {
+            ui.horizontal(|ui| { super::reset_view_button(ui); crate::panels::graph_options_button(ui, "stochastic_plot") });
+            if let Some(g) = &mut ctx.graph && let Err(e) = crate::panels::graph_options(ui, "stochastic_plot", g.project, g.fields, g.font, &rows, false) {
                 ctx.error(e);
             }
         }
