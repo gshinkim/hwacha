@@ -99,6 +99,15 @@ pub struct AppCtx<'a> {
     /// The Time Course panel's request (variables with the X Axis one, slider values) and its X Axis
     pub(crate) time_course: hwacha_engine::TimeCourseRequest,
     pub(crate) x_axis: String,
+    /// The project's Graph options, for a plot that shares the Plotting tab's (Stochastic); None without a project
+    pub(crate) graph: Option<Graph<'a>>,
+}
+
+/// What the Graph options pane edits: the project's plot settings, its number boxes, the table font.
+pub(crate) struct Graph<'a> {
+    pub(crate) project: &'a mut crate::project::Project,
+    pub(crate) fields: &'a mut std::collections::HashMap<String, crate::app::NumField>,
+    pub(crate) font: f32,
 }
 
 impl AppCtx<'_> {

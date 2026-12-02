@@ -2,7 +2,7 @@
 //! time course because its settings differ. The engine does the runs (`gillespie_with_progress`, all
 //! cores) and the per-time-point mean and standard deviation; this tab only asks and plots.
 //! Variables, X Axis and slider values are the Time Course panel's (its Y Axis list sits under these controls).
-use super::{AppCtx, Job, Series, Workspace, plot, series_color};
+use super::{AppCtx, Job, Series, Workspace, series_color};
 use elegance::{Accent, Button, Callout, CalloutTone, Checkbox, ProgressBar, TextInput};
 use hwacha_engine::serde_json::json;
 use hwacha_engine::{Ctx, Error, Stochastic as Ssa, TimeCourse, TimeCourseRequest};
@@ -116,6 +116,21 @@ pub fn series(tc: &TimeCourse, x: &str, show: Show, dark: bool) -> Vec<Series> {
     out
 }
 
+/// The Graph options on `series`: line widths scale with Line width (2 is the default), and a species' picked
+/// colour (keyed by its name, as on the Plotting tab) colours its runs, band and mean. Returns one colour row per species.
+pub(crate) fn style(series: &mut [Series], p: &crate::project::Project) -> Vec<Series> {
+    let mut rows: Vec<Series> = vec![];
+    for s in series {
+        let name = s.name.trim_start_matches('[').split(']').next().unwrap_or_default().to_string();
+        let c = p.colors.get(&name).map(|c| egui::Color32::from_rgb(c[0], c[1], c[2]));
+        // a run is "[A]", faint as in `series`
+        if let Some(c) = c { s.rgb = Some(if s.name.ends_with(']') { c.gamma_multiply(0.35) } else { c }); }
+        s.width *= p.line_width / 2.0;
+        if !rows.iter().any(|r| r.name == name) { rows.push(Series { rgb: c, ..Series::line(name, vec![]).styled(s.color.unwrap_or(0), 0) }); }
+    }
+    rows
+}
+
 impl Workspace for Stochastic {
     fn name(&self) -> &'static str { "stochastic" }
     fn tab_label(&self) -> &str { "Stochastic" }
@@ -184,8 +199,22 @@ impl Workspace for Stochastic {
         let dark = ui.visuals().dark_mode;
         // an X Axis variable picked after the run is not in it yet: time until the next run
         let x = self.result.as_ref().and_then(|tc| tc.column_names.iter().find(|c| **c == ctx.x_axis)).map_or("time", |c| c.as_str());
-        let series = self.result.as_ref().map_or(vec![], |tc| series(tc, x, Show { traces: self.traces, mean: self.show_mean, sd: self.show_sd, steps: self.events }, dark));
-        if !series.is_empty() { super::reset_view_button(ui); }
-        plot(ui, "stochastic_plot", x, "molecules", &series);
+        let mut series = self.result.as_ref().map_or(vec![], |tc| series(tc, x, Show { traces: self.traces, mean: self.show_mean, sd: self.show_sd, steps: self.events }, dark));
+        // the Plotting tab's Graph options: one colour row per species, measured data over the runs
+        let mut rows = vec![];
+        if let Some(g) = &ctx.graph {
+            rows = style(&mut series, g.project);
+            if x == "time" && let Some((_, d)) = &g.project.data {
+                crate::panels::data_series(&mut rows, d);
+                series.extend(rows.iter().filter(|r| r.markers).cloned());
+            }
+        }
+        if !series.is_empty() {
+            let anchor = ui.horizontal(|ui| { super::reset_view_button(ui); crate::panels::graph_options_button(ui, "stochastic_plot") }).inner;
+            if let Some(g) = &mut ctx.graph && let Err(e) = crate::panels::graph_options(ui, "stochastic_plot", anchor, g.project, g.fields, g.font, &rows, false) {
+                ctx.error(e);
+            }
+        }
+        crate::panels::plot_styled(ui, "stochastic_plot", x, "molecules", &series, ctx.graph.as_ref().map(|g| &*g.project));
     }
 }
