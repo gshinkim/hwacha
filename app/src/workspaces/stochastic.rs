@@ -31,7 +31,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { start: "0".into(), end: "20".into(), points: "201".into(), runs: "100".into(), seed: String::new(), random: true,
+        Settings { start: "0".into(), end: "20".into(), points: "201".into(), runs: "1".into(), seed: String::new(), random: true,
                    fixed_grid: true, traces: true, show_mean: true, show_sd: true }
     }
 }
@@ -85,7 +85,10 @@ impl Settings {
 pub struct Show { pub traces: bool, pub mean: bool, pub sd: bool, pub steps: bool }
 
 /// Against column `x` (time if the run lacks it), per variable in one colour: each kept run thin and faint
-/// ("[A]"), the ± 1 sd band edges dashed ("[A] ± SD"), the mean thicker on top ("[A] mean").
+/// ("[A]"), the ± 1 sd band edges dashed ("[A] ± SD"), the mean thicker on top ("[A] mean"). A single run is
+/// the trajectory itself: drawn in full colour under the variable's own name ("A"), with no mean or sd.
+/// Against time, runs are staircases: a Gillespie state holds until the next event, so a run never seems to pass
+/// through fractional molecule counts between its points.
 pub fn series(tc: &TimeCourse, x: &str, show: Show, dark: bool) -> Vec<Series> {
     let xi = tc.column_names.iter().position(|c| c == x).unwrap_or(0);
     let n = tc.runs.first().map_or(0, |r| r.first().map_or(0, Vec::len));
@@ -95,17 +98,19 @@ pub fn series(tc: &TimeCourse, x: &str, show: Show, dark: bool) -> Vec<Series> {
     // a Gillespie state holds until the next event: step to each new value at its event time
     let stairs = |p: Vec<[f64; 2]>| p.iter().enumerate().flat_map(|(i, q)| (i > 0).then(|| [q[0], p[i - 1][1]]).into_iter().chain([*q])).collect();
     let mut out = vec![];
-    if show.traces {
+    let single = tc.runs.len() == 1 && tc.replicates.unwrap_or(1) <= 1;
+    if show.traces || single {
         for (k, &c) in ys.iter().enumerate().filter(|(_, c)| **c < n) {
-            let rgb = series_color(k, dark).gamma_multiply(0.35);
+            let (rgb, width) = if single { (series_color(k, dark), 2.0) } else { (series_color(k, dark).gamma_multiply(0.35), 1.0) };
+            let name = if single { tc.column_names[c].clone() } else { format!("[{}]", tc.column_names[c]) };
             // one legend entry per variable: egui_plot groups lines of the same name
             out.extend(tc.runs.iter().map(|r| {
-                let p = if show.steps && xi == 0 { stairs(pts(r, c)) } else { pts(r, c) };
-                Series { rgb: Some(rgb), width: 1.0, ..Series::line(format!("[{}]", tc.column_names[c]), p).styled(k, 0) }
+                let p = if xi == 0 { stairs(pts(r, c)) } else { pts(r, c) };
+                Series { rgb: Some(rgb), width, ..Series::line(name.clone(), p).styled(k, 0) }
             }));
         }
     }
-    if show.steps { return out; }
+    if show.steps || single { return out; }
     for (c, name) in tc.column_names.iter().enumerate().skip(1).filter(|(c, _)| *c != xi) {
         let base = name.strip_suffix(" + sd").or_else(|| name.strip_suffix(" - sd"));
         if !(if base.is_some() { show.sd } else { show.mean }) || base == Some(x) { continue; }
