@@ -3,7 +3,7 @@
 //! points table and the diagram share one selection.
 use super::{AppCtx, Job, Workspace, num, series_color};
 use egui::{Align2, RichText};
-use egui_plot::{Corner, HoverPosition, Legend, Line, LineStyle, MarkerShape, Plot, PlotPoint, Points};
+use egui_plot::{HoverPosition, Line, LineStyle, MarkerShape, Plot, PlotPoint, Points};
 use elegance::{Button, Callout, CalloutTone, CollapsingSection, SegmentedControl, Select, Switch, TextInput, Theme};
 use hwacha_engine::serde_json::{Value, json};
 
@@ -328,43 +328,49 @@ impl Bifurcation {
         let special = &self.special;
         let sy = |s: &Value| s["u"][yi].as_f64().unwrap_or(f64::NAN);
         let fit = std::mem::take(&mut self.fit) | super::refit(ui.ctx(), "bif_plot");
-        let resp = super::on_plot_bg(ui, |ui| Plot::new("bif_plot").id(egui::Id::unique("bif_plot"))
-            .legend(Legend::default().position(Corner::LeftTop))
-            .x_axis_label(&self.ran.0).y_axis_label(&self.y)
-            .label_formatter(|h| {
-                let HoverPosition::NearDataPoint { plot_name, position, .. } = h else { return None };
-                if let Some(s) = special.iter().find(|s| s["p"].as_f64() == Some(position.x) && sy(s) == position.y) {
-                    return Some(format!("{} at {} = {}\n{}\neigenvalues: {}", plot_name, self.ran.0, num(position.x), meaning(s), eig_text(&eigs(s))));
-                }
-                let p = branches.iter().flat_map(|b| &b.pts).find(|p| p.p == position.x && y(p) == position.y)?;
-                Some(format!("{} = {}\n{} = {}\n{}\neigenvalues: {}", self.ran.0, num(p.p), self.y, num(y(p)),
-                    if p.unstable == 0 { "stable".to_string() } else { format!("unstable ({} unstable direction{})", p.unstable, if p.unstable == 1 { "" } else { "s" }) },
-                    eig_text(&p.eig)))
-            })
-            .show(ui, |plot| {
-                if fit { plot.set_auto_bounds(true); }
-                for b in branches {
-                    let mut i = 0;
-                    while i + 1 < b.pts.len() {
-                        let stable = b.pts[i].unstable == 0;
-                        let mut j = i + 1;
-                        while j + 1 < b.pts.len() && (b.pts[j].unstable == 0) == stable { j += 1; }
-                        let pts: Vec<[f64; 2]> = b.pts[i..=j].iter().map(|p| [p.p, y(p)]).collect();
-                        let line = Line::new(if stable { "stable (solid)" } else { "unstable (dashed)" }, pts).color(line_c);
-                        plot.line(if stable { line.width(2.0) } else { line.width(1.6).style(LineStyle::Dashed { length: 7.0 }) });
-                        i = j;
+        let resp = super::on_plot_bg(ui, |ui| {
+            let mut legend = super::floating_legend::FloatingLegend::new(ui, "bif_plot");
+            let over_legend = legend.contains_pointer(ui);
+            let resp = Plot::new("bif_plot").id(egui::Id::unique("bif_plot"))
+                .allow_scroll(!over_legend).allow_zoom(!over_legend)
+                .x_axis_label(&self.ran.0).y_axis_label(&self.y)
+                .label_formatter(|h| {
+                    let HoverPosition::NearDataPoint { plot_name, position, .. } = h else { return None };
+                    if let Some(s) = special.iter().find(|s| s["p"].as_f64() == Some(position.x) && sy(s) == position.y) {
+                        return Some(format!("{} at {} = {}\n{}\neigenvalues: {}", plot_name, self.ran.0, num(position.x), meaning(s), eig_text(&eigs(s))));
                     }
-                    if b.pts.len() == 1 { plot.points(Points::new("stable (solid)", vec![[b.pts[0].p, y(&b.pts[0])]]).color(line_c).radius(2.0)); }
-                }
-                for (i, s) in special.iter().enumerate() {
-                    let label = s["label"].as_str().unwrap_or("?");
-                    let at = [s["p"].as_f64().unwrap_or(f64::NAN), sy(s)];
-                    plot.points(Points::new(label, vec![at]).shape(shape(label)).color(mark_c).filled(true).radius(4.5));
-                    if Some(i) == self.selected {
-                        plot.points(Points::new("", vec![at]).shape(MarkerShape::Circle).color(theme.palette.amber).filled(false).radius(10.0));
+                    let p = branches.iter().flat_map(|b| &b.pts).find(|p| p.p == position.x && y(p) == position.y)?;
+                    Some(format!("{} = {}\n{} = {}\n{}\neigenvalues: {}", self.ran.0, num(p.p), self.y, num(y(p)),
+                        if p.unstable == 0 { "stable".to_string() } else { format!("unstable ({} unstable direction{})", p.unstable, if p.unstable == 1 { "" } else { "s" }) },
+                        eig_text(&p.eig)))
+                })
+                .show(ui, |plot| {
+                    if fit { plot.set_auto_bounds(true); }
+                    for b in branches {
+                        let mut i = 0;
+                        while i + 1 < b.pts.len() {
+                            let stable = b.pts[i].unstable == 0;
+                            let mut j = i + 1;
+                            while j + 1 < b.pts.len() && (b.pts[j].unstable == 0) == stable { j += 1; }
+                            let pts: Vec<[f64; 2]> = b.pts[i..=j].iter().map(|p| [p.p, y(p)]).collect();
+                            let line = Line::new(if stable { "stable (solid)" } else { "unstable (dashed)" }, pts).color(line_c);
+                            legend.add(plot, if stable { line.width(2.0) } else { line.width(1.6).style(LineStyle::Dashed { length: 7.0 }) });
+                            i = j;
+                        }
+                        if b.pts.len() == 1 { legend.add(plot, Points::new("stable (solid)", vec![[b.pts[0].p, y(&b.pts[0])]]).color(line_c).radius(2.0)); }
                     }
-                }
-            }));
+                    for (i, s) in special.iter().enumerate() {
+                        let label = s["label"].as_str().unwrap_or("?");
+                        let at = [s["p"].as_f64().unwrap_or(f64::NAN), sy(s)];
+                        legend.add(plot, Points::new(label, vec![at]).shape(shape(label)).color(mark_c).filled(true).radius(4.5));
+                        if Some(i) == self.selected {
+                            plot.points(Points::new("", vec![at]).shape(MarkerShape::Circle).color(theme.palette.amber).filled(false).radius(10.0));
+                        }
+                    }
+                });
+            legend.show(ui, *resp.transform.frame(), egui::Align::LEFT, egui::TextStyle::Body);
+            resp
+        });
         // labels painted in screen space: up and right of the marker, clear of the curve and the
         // selection ring, and not part of the plot's auto-bounds
         let painter = ui.painter_at(resp.response.rect);

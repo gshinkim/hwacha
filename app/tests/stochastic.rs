@@ -119,6 +119,8 @@ fn graph_options_fix_y_axis() {
     run_ensemble(&mut h);
     h.get_by_label("Graph options").click();
     h.run_steps(3);
+    h.get_by_label("Axes").click();
+    h.run_steps(3);
     h.get_by_label("Fix y-axis").click();
     h.run_steps(3);
     for (l, v) in [("Max", "70"), ("Min", "-5")] {

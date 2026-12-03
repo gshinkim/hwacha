@@ -43,6 +43,13 @@ impl Default for Dataset {
 pub struct LineStyle { pub width: Option<f32>, /** 0 solid, 1 dashed, 2 dotted */ pub dash: Option<u8> }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AxisTitle { pub text: String, pub size: f32 }
+impl Default for AxisTitle {
+    fn default() -> Self { Self { text: String::new(), size: 14.0 } }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HistoryEntry {
     pub kind: String,
     pub when: u64,
@@ -99,6 +106,8 @@ pub struct Project {
     pub line_styles: std::collections::BTreeMap<String, LineStyle>,
     /// Graph options: hold the y axis at [y_min, y_max] instead of autoscaling (#31, #39)
     pub y_fixed: bool, pub y_min: f64, pub y_max: f64,
+    /// Graph options: x and y titles. Blank text uses the plot's usual title.
+    pub axis_titles: [AxisTitle; 2],
     /// Graph options: log10 x and y axes (values at or below 0 are not drawn)
     pub log_x: bool, pub log_y: bool,
     /// Graph options: draw the grid, and its opacity (1 = egui_plot's own look)
@@ -123,7 +132,7 @@ impl Default for Project {
     fn default() -> Self {
         Project { id: String::new(), name: String::new(), created: 0, updated: 0, model: STARTER.into(), time_course: Default::default(),
                   scan: Default::default(), stochastic: Default::default(), selection: vec![], x_axis: "time".into(), sliders: vec![], history: vec![],
-                  line_width: 2.0, colors: Default::default(), line_styles: Default::default(), y_fixed: false, y_min: 0.0, y_max: 1.0, log_x: false, log_y: false, grid: true, grid_strength: 1.0, grid_x: true, grid_y: true, grid_minor_x: true, grid_minor_y: true, scan_colors: 0, datasets: vec![], data: None, no_slider: vec![], workspaces: Default::default() }
+                  line_width: 2.0, colors: Default::default(), line_styles: Default::default(), y_fixed: false, y_min: 0.0, y_max: 1.0, axis_titles: Default::default(), log_x: false, log_y: false, grid: true, grid_strength: 1.0, grid_x: true, grid_y: true, grid_minor_x: true, grid_minor_y: true, scan_colors: 0, datasets: vec![], data: None, no_slider: vec![], workspaces: Default::default() }
     }
 }
 impl Project {
@@ -148,7 +157,7 @@ pub struct Settings {
     pub chat_height: f32,
     /// Splitter positions: each resizable panel's size (points) by panel id ("cal_left"); absent = the panel's default.
     pub splitters: std::collections::BTreeMap<String, f32>,
-    /// Background of every 2D and 3D plot and their PNG/PDF exports (#45); `None` = the theme's.
+    /// Graph options background for 2D/3D plots and exports. Same setting previously edited in Preferences.
     pub plot_bg: Option<[u8; 3]>,
 }
 impl Default for Settings {

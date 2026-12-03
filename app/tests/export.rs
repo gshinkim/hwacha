@@ -10,7 +10,9 @@ fn harness(tag: &str) -> Harness<'static, St> {
     let dir = std::env::temp_dir().join(format!("hwacha-exp-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let app = HwachaApp::new(egui::Context::default(), Some(dir.join("unused")));
-    let mut h = Harness::builder().with_size(egui::vec2(1360.0, 860.0)).with_pixels_per_point(1.0).wgpu()
+    let builder = Harness::builder().with_size(egui::vec2(1360.0, 860.0)).with_pixels_per_point(1.0);
+    let builder = if tag == "copy" { builder.wgpu() } else { builder };
+    let mut h = builder
         .build_ui_state(|ui, s: &mut St| { s.0.show(ui); s.1 = s.0.plot_pdf(ui.ctx()); }, (app, vec![]));
     // the app's screenshots and clipboard go to the harness's context
     let mut app = HwachaApp::new(h.ctx.clone(), Some(dir));
@@ -66,7 +68,7 @@ fn plot_pdf_is_vector() {
 
 #[test]
 fn white_plot_background_on_dark_theme() {
-    // #45: Preferences > Plot background white, dark theme: plots and their PDF are white with light-theme colours
+    // A background saved by Preferences still applies to plots and PDF exports.
     let mut h = harness("bg");
     h.state_mut().0.set_light(false);
     h.state_mut().0.settings_mut().plot_bg = Some([255; 3]);
@@ -78,6 +80,7 @@ fn white_plot_background_on_dark_theme() {
     let pdf = check_pdf(&h.state().1);
     assert!(pdf.contains(&white), "2D plot has no white background");
     assert!(pdf.contains(&format!("BT {text}")), "2D axis text is not dark");
+    assert!(pdf.contains(&format!("BT {text} /f20 gs /F1 12.00 Tf ")), "2D legend text is not dark");
     assert!(pdf.contains(&rg(hwacha::workspaces::series_color(0, false), "RG")), "series not in light-theme colours");
     h.state_mut().0.run_task(Task::Steady);
     settle(&mut h);
@@ -87,6 +90,78 @@ fn white_plot_background_on_dark_theme() {
     h.run_steps(4);
     let pdf = check_pdf(&h.state().1);
     assert!(pdf.contains(&white) && pdf.contains(&format!("BT {text}")), "3D view not on white with dark text");
+
+    h.state_mut().0.set_task(Task::TimeCourse);
+    h.state_mut().0.show_tab(Tab::Plot);
+    h.run_steps(4);
+    h.get_by_label("Graph options").click();
+    h.run_steps(3);
+    let picker = By::new().label("Plot background").role(egui::accesskit::Role::ColorWell);
+    h.get(picker.clone());
+    h.get_by_label("Reset plot background").click();
+    h.run_steps(3);
+    assert_eq!(hwacha::workspaces::plot_bg(&h.ctx), None);
+    let dir = std::env::temp_dir().join(format!("hwacha-exp-bg-{}", std::process::id()));
+    let store = hwacha::project::Store::new(Some(dir));
+    assert_eq!(store.settings().plot_bg, None);
+    h.get(picker).click();
+    h.run_steps(3);
+    let hex = h.get_by_label("Hex color");
+    hex.click();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get_by_label("Hex color").type_text("#E8F1F9");
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(store.settings().plot_bg, Some([232, 241, 249]));
+}
+
+#[test]
+fn graph_axis_titles_draw_and_export_at_separate_sizes() {
+    let mut h = harness("titles");
+    example(&mut h, Task::TimeCourse);
+    h.state_mut().0.show_tab(Tab::Plot);
+    h.run_steps(4);
+    h.get_by_label("Graph options").click();
+    h.run_steps(3);
+    h.get_by_label("General");
+    h.get_by_label("Axes").click();
+    h.run_steps(3);
+    let input = |axis| By::new().label(axis).role(egui::accesskit::Role::TextInput);
+    let x = h.get(input("X-axis title"));
+    assert!(x.rect().left() > h.get_by_label("Fix y-axis").rect().right());
+    x.click();
+    x.type_text("Elapsed");
+    let y = h.get(input("Y-axis title"));
+    y.click();
+    y.type_text("Concentration");
+    h.run_steps(3);
+    for (label, increments) in [("X-axis title", 5), ("Y-axis title", 10)] {
+        for _ in 0..increments {
+            let field = h.get(input(label)).rect();
+            h.query_all_by_label("+")
+                .find(|button| button.rect().left() > field.right() && field.y_range().contains(button.rect().center().y))
+                .unwrap()
+                .click();
+            h.step();
+        }
+    }
+    h.key_press(egui::Key::Escape);
+    h.run_steps(5);
+    let pdf = check_pdf(&h.state().1);
+    for (label, size) in [("Elapsed", 19.0), ("Concentration", 24.0)] {
+        assert!(h.output().shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Text(t) if t.galley.text() == label && t.galley.job.sections[0].format.font_id.size == size)));
+        let first = label.chars().next().unwrap();
+        assert!(pdf.lines().any(|l| l.contains(&format!("/F1 {size:.2} Tf")) && l.contains(&format!("({first}) Tj"))));
+    }
+    h.run_steps(65);
+    let dir = std::env::temp_dir().join(format!("hwacha-exp-titles-{}", std::process::id()));
+    let store = hwacha::project::Store::new(Some(dir));
+    let id = h.state_mut().0.project_mut().unwrap().id.clone();
+    let [x, y] = store.load(&id).unwrap().axis_titles;
+    assert_eq!((x.text.as_str(), x.size), ("Elapsed", 19.0));
+    assert_eq!((y.text.as_str(), y.size), ("Concentration", 24.0));
 }
 
 #[test]

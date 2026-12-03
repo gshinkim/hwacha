@@ -246,8 +246,7 @@ impl HwachaApp {
     pub fn show(&mut self, ui: &mut egui::Ui) {
         let light = self.st.settings.light;
         theme(light).install(ui.ctx());
-        let bg = egui::Id::unique("plot_bg"); // read by workspaces::plot_bg
-        ui.ctx().data_mut(|d| match self.st.settings.plot_bg { Some([r, g, b]) => { d.insert_temp(bg, egui::Color32::from_rgb(r, g, b)); } None => { d.remove::<egui::Color32>(bg); } });
+        workspaces::set_plot_bg(ui.ctx(), self.st.settings.plot_bg);
         let pal = Theme::current(ui.ctx()).palette;
         let st = &mut self.st;
         st.poll(ui.ctx());
@@ -869,11 +868,11 @@ impl State {
         let file = path.file_name().and_then(|f| f.to_str()).unwrap_or("Imported");
         let name = file.split('.').next().unwrap_or(file).to_string();
         let sbml = path.extension().is_some_and(|e| e == "xml" || e == "sbml");
-        self.import_text(&name, text, sbml);
+        self.import_text(&name, text, sbml, true);
     }
 
     /// A new project from model text; SBML is converted to Antimony first (SPEC §5.2: on failure the text is used as it is).
-    fn import_text(&mut self, name: &str, text: String, sbml: bool) {
+    fn import_text(&mut self, name: &str, text: String, sbml: bool, simulate: bool) {
         let text = if !sbml { text } else {
             match hwacha_sbml_import::sbml_to_antimony(&text) {
                 Ok(imp) => {
@@ -889,7 +888,11 @@ impl State {
             }
         };
         match self.store.create(name, &text) {
-            Ok(p) => { self.open(p); self.start(Task::TimeCourse); }
+            Ok(p) => {
+                self.open(p);
+                if simulate { self.start(Task::TimeCourse); }
+                else { self.push(Action::SetTask(Task::TimeCourse)); }
+            }
             Err(e) => self.error("Failed to create project", e),
         }
     }
@@ -1004,7 +1007,6 @@ impl State {
             if icon(ui, "tb-new", include_bytes!("../assets/toolbar/new.png"), "New", "New project (⌘N)", true) { self.push(Action::NewProject); }
             if icon(ui, "tb-open", include_bytes!("../assets/toolbar/open.png"), "Open", "Open an Antimony or SBML file (⌘O)", true) { self.push(Action::Import); }
             if icon(ui, "tb-save", include_bytes!("../assets/toolbar/save.png"), "Save", "Save the model as Antimony (⌘S)", has) { self.push(Action::ExportAnt); }
-            if ui.add(Button::new("Annotate").outline().enabled(has)).on_hover_text("Say what each species, reaction and compartment is (ChEBI, GO, UniProt)").clicked() { self.push(Action::Annotate); }
             ui.separator();
             // the workspaces too: each puts its controls on the left and brings its output tab to the front
             let ws_button = |app: &mut Self, ui: &mut egui::Ui, i: usize| {
@@ -1021,9 +1023,10 @@ impl State {
             }
             for i in 0..self.workspaces.len() { ws_button(self, ui, i); }
             ui.separator();
+            if ui.add(Button::new("Annotate").outline().enabled(has)).on_hover_text("Say what each species, reaction and compartment is (ChEBI, GO, UniProt)").clicked() { self.push(Action::Annotate); }
             // icon only so the toolbar fits 1280 px; the accessible name stays "Preferences"
             let img = egui::Image::new(&texture(ui.ctx(), "tb-prefs", include_bytes!("../assets/toolbar/preferences.png"))).fit_to_exact_size(egui::vec2(18.0, 18.0));
-            let r = ui.add(egui::Button::image(img).min_size(egui::vec2(30.0, 30.0))).on_hover_text("Preferences: editor font size, example loading, plot background");
+            let r = ui.add(egui::Button::image(img).min_size(egui::vec2(30.0, 30.0))).on_hover_text("Preferences: editor font size and example loading");
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Preferences"));
             if r.clicked() { self.push(Action::Prefs); }
         });
@@ -1144,20 +1147,10 @@ impl State {
                 font_spin(ui, &mut self.settings.editor_font);
             });
             ui.add(elegance::Checkbox::new(&mut self.settings.auto_simulate, "Simulate an example as soon as it is selected"));
-            // a white plot for figures in a paper, on either theme (#45)
-            let mut own = self.settings.plot_bg.is_some();
-            ui.horizontal(|ui| {
-                ui.add(elegance::Checkbox::new(&mut own, "Plot background"));
-                if !own { self.settings.plot_bg = None; return; }
-                let [r, g, b] = *self.settings.plot_bg.get_or_insert([255; 3]);
-                let mut c = egui::Color32::from_rgb(r, g, b);
-                if ui.add(elegance::ColorPicker::new("plot_bg", &mut c)).changed() { self.settings.plot_bg = Some([c.r(), c.g(), c.b()]); }
-                if ui.add(Button::new("White").outline()).clicked() { self.settings.plot_bg = Some([255; 3]); }
-            });
         });
         self.prefs = open;
         if self.settings != before { let _ = self.store.save_settings(&self.settings); }
-        if let Some((name, sbml)) = self.biomodels.show(ctx, &self.runner) { self.import_text(&name, sbml, true); }
+        if let Some((name, sbml)) = self.biomodels.show(ctx, &self.runner) { self.import_text(&name, sbml, true, false); }
         if let Some((id, uri)) = self.annotate.show(ctx, &self.runner) {
             self.editor.replace(crate::annotate::set_identity(&self.editor.text, &id, &uri));
             self.model_changed(0.0);
@@ -1302,5 +1295,35 @@ mod tests {
     fn diff() {
         let d = super::diff_lines("a\nb\nc", "a\nx\nc");
         assert_eq!(d, vec![(' ', "a"), ('+', "x"), ('-', "b"), (' ', "c")]);
+    }
+
+    #[test]
+    fn biomodels_import_waits_for_simulate() {
+        use super::{HwachaApp, ModelStatus, Task};
+        use egui_kittest::{Harness, kittest::Queryable};
+
+        let dir = std::env::temp_dir().join(format!("hwacha-biomodels-import-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let app = HwachaApp::new(egui::Context::default(), Some(dir.clone()));
+        let mut h = Harness::new_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app);
+        h.state_mut().st.task = Task::History;
+        h.state_mut().st.settings.auto_simulate = true;
+        let sbml = include_str!("../../engine/features/sbmlimport/tests/fixtures/BIOMD0000000003.xml");
+        h.state_mut().st.import_text("BioModels fixture", sbml.into(), true, false);
+        let settle = |h: &mut Harness<'_, HwachaApp>| {
+            for _ in 0..600 {
+                h.step();
+                if !h.state_mut().is_busy() { return; }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("engine work did not finish");
+        };
+        settle(&mut h);
+        assert_eq!(h.state().status(), &ModelStatus::Loaded);
+        assert!(h.state().plotted().is_empty());
+        h.get_by_label("Simulate").click();
+        settle(&mut h);
+        assert!(!h.state().plotted().is_empty(), "{:?}", h.state().run_error());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

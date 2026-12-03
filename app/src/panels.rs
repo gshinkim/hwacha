@@ -128,12 +128,12 @@ pub(crate) fn graph_options_button(ui: &mut egui::Ui, id: &str) {
 
 /// The Graph options pane of plot `id`: the project's one set of plot settings, shared by every plot that shows it.
 /// Drawn in place, between the plot's button row and the plot, so the plot stays in view (only shorter) while
-/// settings change, and no other pane changes width. Tabs (Axes, Grid, Lines, Data) keep it one short strip of
+/// settings change, and no other pane changes width. Tabs keep it one short strip of
 /// fixed height however many settings there are, so the plot does not jump when the tab changes.
 /// `series`: one colour swatch per non-marker entry (markers tint the data table); `scan` adds the scan gradients.
 /// Err: a data file that did not load.
-pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project::Project, fields: &mut HashMap<String, NumField>,
-                            font: f32, series: &[Series], scan: bool) -> Result<(), String> {
+fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project::Project, fields: &mut HashMap<String, NumField>,
+                 settings: &mut crate::project::Settings, series: &[Series], scan: bool) -> Result<(), String> {
     let open_id = egui::Id::unique((id, "graph_options_open"));
     let mut open = ui.data(|d| d.get_temp(open_id).unwrap_or(false));
     if open && ui.input(|i| i.key_pressed(egui::Key::Escape)) { open = false; }
@@ -147,31 +147,62 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project:
         let h = (ui.available_height() * 0.3).clamp(110.0, 220.0);
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.add(SegmentedControl::new(&mut tab, ["Axes", "Grid", "Lines", "Data"]).id_salt((id, "graph_options_tabs")));
+            ui.add(SegmentedControl::new(&mut tab, ["General", "Axes", "Grid", "Lines", "Data"]).id_salt((id, "graph_options_tabs")));
             ui.add_space(4.0);
             egui::ScrollArea::vertical().id_salt((id, "graph_options", tab)).min_scrolled_height(h).max_height(h).auto_shrink([false, false]).show(ui, |ui| {
                 match tab {
                     0 => {
-                        section(ui, "Y axis");
-                        if ui.add(Checkbox::new(&mut p.y_fixed, "Fix y-axis")).on_hover_text("Hold the y axis still while sliders move or runs repeat").changed()
-                            && p.y_fixed && let Some([lo, hi]) = view { (p.y_min, p.y_max) = (lo, hi); }
                         ui.horizontal(|ui| {
-                            let (lo, hi) = (p.y_min, p.y_max);
-                            num_field(ui, fields, "y_min", "Min", 90.0, &mut p.y_min, false, |v| if v < hi { Ok(()) } else { Err("Must be below Max".into()) });
-                            num_field(ui, fields, "y_max", "Max", 90.0, &mut p.y_max, false, |v| if v > lo { Ok(()) } else { Err("Must be above Min".into()) });
+                            let label = ui.label("Plot background");
+                            let mut color = workspaces::plot_bg(ui.ctx()).unwrap_or(ui.visuals().extreme_bg_color);
+                            if ui.add(ColorPicker::new("plot_bg", &mut color).alpha(false)).labelled_by(label.id).changed() {
+                                let [r, g, b, _] = color.to_srgba_unmultiplied();
+                                settings.plot_bg = Some([r, g, b]);
+                            }
+                            if ui.add_enabled(settings.plot_bg.is_some(), Button::new("Reset").outline())
+                                .accessible_name("Reset plot background").on_hover_text("Use the theme background").clicked()
+                            {
+                                settings.plot_bg = None;
+                            }
                         });
-                        if ui.add(Button::new("Use current view").outline()).on_hover_text("Copy the plot's present y range into Min and Max").clicked()
-                            && let Some([lo, hi]) = view { (p.y_min, p.y_max) = (lo, hi); }
-                        section(ui, "Scale");
-                        ui.horizontal(|ui| {
-                            ui.add(Checkbox::new(&mut p.log_x, "Log x axis")).on_hover_text("Powers of 10 along x. Values at or below 0 are not drawn.");
-                            ui.add(Checkbox::new(&mut p.log_y, "Log y axis")).on_hover_text("Powers of 10 along y. Values at or below 0 are not drawn.");
-                        });
-                        if p.log_x || p.log_y {
-                            ui.label(RichText::new("A log axis cannot show 0 or negative values: those points are left out.").small().color(Theme::current(ui.ctx()).palette.text_muted));
-                        }
                     }
-                    1 => {
+                    1 => ui.horizontal_top(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_max_width(210.0);
+                            section(ui, "Y axis");
+                            if ui.add(Checkbox::new(&mut p.y_fixed, "Fix y-axis")).on_hover_text("Hold the y axis still while sliders move or runs repeat").changed()
+                                && p.y_fixed && let Some([lo, hi]) = view { (p.y_min, p.y_max) = (lo, hi); }
+                            ui.horizontal(|ui| {
+                                let (lo, hi) = (p.y_min, p.y_max);
+                                num_field(ui, fields, "y_min", "Min", 90.0, &mut p.y_min, false, |v| if v < hi { Ok(()) } else { Err("Must be below Max".into()) });
+                                num_field(ui, fields, "y_max", "Max", 90.0, &mut p.y_max, false, |v| if v > lo { Ok(()) } else { Err("Must be above Min".into()) });
+                            });
+                            if ui.add(Button::new("Use current view").outline()).on_hover_text("Copy the plot's present y range into Min and Max").clicked()
+                                && let Some([lo, hi]) = view { (p.y_min, p.y_max) = (lo, hi); }
+                            section(ui, "Scale");
+                            ui.horizontal(|ui| {
+                                ui.add(Checkbox::new(&mut p.log_x, "Log x axis")).on_hover_text("Powers of 10 along x. Values at or below 0 are not drawn.");
+                                ui.add(Checkbox::new(&mut p.log_y, "Log y axis")).on_hover_text("Powers of 10 along y. Values at or below 0 are not drawn.");
+                            });
+                            if p.log_x || p.log_y {
+                                ui.label(RichText::new("A log axis cannot show 0 or negative values: those points are left out.").small().color(Theme::current(ui.ctx()).palette.text_muted));
+                            }
+                        });
+                        ui.add_space(12.0);
+                        ui.vertical(|ui| {
+                            for (i, (axis, title)) in ["X", "Y"].into_iter().zip(&mut p.axis_titles).enumerate() {
+                                ui.horizontal_top(|ui| {
+                                    ui.add(TextInput::new(&mut title.text).label(format!("{axis}-axis title"))
+                                        .hint("Automatic").desired_width(112.0).id_salt((id, "axis_title", i)));
+                                    ui.vertical(|ui| {
+                                        ui.label(RichText::new("Font size").small());
+                                        crate::app::font_spin(ui, &mut title.size);
+                                    });
+                                });
+                            }
+                        });
+                    }).inner,
+                    2 => {
                         ui.add(Checkbox::new(&mut p.grid, "Show grid"));
                         ui.add_enabled_ui(p.grid, |ui| {
                             // per axis: its lines at the numbered ticks, and the minor lines between them
@@ -186,7 +217,7 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project:
                             ui.add(Slider::new(&mut p.grid_strength, 0.1..=1.0).label("Grid strength").desired_width(160.0));
                         });
                     }
-                    2 => {
+                    3 => {
                         // one row of fixed height, every control centred in it: a plain ui.horizontal centres each control on the
                         // row as tall as it is so far, so the slider (shorter than the button after it) would sit higher
                         let row = egui::vec2(ui.available_width(), 32.0);
@@ -279,7 +310,7 @@ pub(crate) fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project:
                             // each header in its plot colour, to match table to plot
                             let tint: Vec<_> = t.columns.iter().map(|c| series.iter().enumerate()
                                 .find(|s| s.1.markers && s.1.name == data_name(c, &d.file)).map(|(i, s)| workspaces::color_of(s, i, dark))).collect();
-                            table(ui, "graph_data", &t, &tint, egui::vec2(420.0, 220.0), font, |_| false);
+                            table(ui, "graph_data", &t, &tint, egui::vec2(420.0, 220.0), settings.text_font, |_| false);
                         }
                     }
                 }
@@ -307,7 +338,12 @@ pub(crate) fn plot_styled(ui: &mut egui::Ui, id: &str, x: &str, y: &str, series:
     let fixed = p.filter(|p| p.y_fixed && p.y_min < p.y_max).map(|p| [p.y_min, p.y_max]);
     let grid = p.map_or(Some(workspaces::Grid::default()), |p| p.grid.then_some(workspaces::Grid { strength: p.grid_strength, x: p.grid_x, y: p.grid_y, minor_x: p.grid_minor_x, minor_y: p.grid_minor_y }));
     let log = p.map_or([false, false], |p| [p.log_x, p.log_y]);
-    let r = workspaces::plot_y(ui, id, x, y, series, fixed, grid, log);
+    let title = |i: usize, fallback: &str| {
+        let Some(title) = p.map(|p| &p.axis_titles[i]) else { return RichText::new(fallback) };
+        let text = title.text.trim();
+        RichText::new(if text.is_empty() { fallback } else { text }).size(title.size.clamp(8.0, 32.0))
+    };
+    let r = workspaces::plot_y(ui, id, title(0, x), title(1, y), series, fixed, grid, log);
     // the y range shown, in real values (a log axis is drawn in log10 units)
     let b = r.transform.bounds();
     let real = |v: f64| if log[1] { 10f64.powf(v) } else { v };
@@ -672,6 +708,19 @@ impl State {
         }
     }
 
+    fn plot_options(&mut self, ui: &mut egui::Ui, id: &str, series: &[Series], scan: bool) {
+        let Some(p) = &mut self.project else { return };
+        let before = self.settings.plot_bg;
+        if let Err(e) = graph_options(ui, id, p, &mut self.fields, &mut self.settings, series, scan) {
+            self.error("Data not loaded", e);
+        }
+        if self.settings.plot_bg != before {
+            workspaces::set_plot_bg(ui.ctx(), self.settings.plot_bg);
+            let _ = self.store.save_settings(&self.settings);
+            ui.ctx().request_repaint();
+        }
+    }
+
     pub(crate) fn plot_tab(&mut self, ui: &mut egui::Ui) {
         if self.task == Task::Stochastic { return self.stochastic_plot(ui); }
         self.results_header(ui);
@@ -689,12 +738,10 @@ impl State {
             workspaces::reset_view_button(ui);
             graph_options_button(ui, "results_plot");
             let pal = Theme::current(ui.ctx()).palette;
-            ui.add(egui::Label::new(RichText::new("Click a legend entry to hide it. Drag to pan, scroll to zoom, double-click to fit.").small().color(pal.text_faint)).truncate());
+            ui.add(egui::Label::new(RichText::new("Click a legend entry to hide it, or drag the legend to move it. Drag the plot to pan, scroll to zoom, double-click to fit.").small().color(pal.text_faint)).truncate());
         });
         let scan = matches!(self.outcome, Some(Outcome::Scan { per_value: 1.., .. }));
-        if let Some(p) = &mut self.project && let Err(e) = graph_options(ui, "results_plot", p, &mut self.fields, self.settings.text_font, &series, scan) {
-            self.error("Data not loaded", e);
-        }
+        self.plot_options(ui, "results_plot", &series, scan);
         let y = if kind.starts_with("Steady") { "steady-state value" } else { "value" };
         let top = ui.cursor().min;
         plot_styled(ui, "results_plot", &x, y, &series, self.project.as_ref());
@@ -725,9 +772,7 @@ impl State {
         let (x, series, rows) = self.stochastic_series();
         let id = "stochastic_plot";
         ui.horizontal(|ui| { workspaces::reset_view_button(ui); graph_options_button(ui, id); });
-        if let Some(p) = &mut self.project && let Err(e) = graph_options(ui, id, p, &mut self.fields, self.settings.text_font, &rows, false) {
-            self.error("Data not loaded", e);
-        }
+        self.plot_options(ui, id, &rows, false);
         let top = ui.cursor().min;
         plot_styled(ui, id, &x, "molecules", &series, self.project.as_ref());
         self.plot_rect = egui::Rect::from_min_max(top, ui.min_rect().max);

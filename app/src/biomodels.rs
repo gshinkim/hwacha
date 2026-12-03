@@ -53,7 +53,8 @@ impl BioModels {
             self.index = Some(runner.spawn(|_| biomodels::index().map(|_| ()).map_err(Error::runtime)));
         }
         if let Some(res) = self.index.as_mut().and_then(Job::take) { self.index = None; self.error = res.err(); }
-        let hits = biomodels::cached().map(|ix| biomodels::filter(ix, &self.bar, 50)).unwrap_or_default();
+        let hits = biomodels::cached().map(|ix| biomodels::filter(ix, &self.bar, biomodels::SEARCH_LIMIT)).unwrap_or_default();
+        let list_height = (ui.ctx().content_rect().bottom() - r.rect.bottom() - 16.0).clamp(40.0, 360.0);
         let mut pick = (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))).then(|| hits.first().cloned()).flatten();
         egui::Popup::from_response(&r).open_memory((r.gained_focus() || r.changed()).then_some(true.into()))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::BOTTOM_END).show(|ui| {
@@ -63,7 +64,11 @@ impl BioModels {
                 else if biomodels::cached().is_none() { ui.horizontal(|ui| { ui.add(Spinner::new().size(14.0)); muted(ui, "Downloading the BioModels index…"); }); }
                 else if self.bar.trim().is_empty() { muted(ui, "Type a model name, author, or number (e.g. 12)"); }
                 else if hits.is_empty() { muted(ui, "No models match"); }
-                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                // An Area starts the frame at its previous size. Allow the list to grow
+                // after the prompt or a short result set, then shrink to fit short lists.
+                let list = egui::ScrollArea::vertical().min_scrolled_height(list_height).max_height(list_height);
+                let list = if r.changed() { list.vertical_scroll_offset(0.0) } else { list };
+                list.show(ui, |ui| {
                     for h in &hits {
                         let text = RichText::new(format!("{}  {}", h.id, h.name));
                         let b = egui::Button::new(text).frame(false).truncate().min_size(egui::vec2(ui.available_width(), 0.0));
@@ -76,9 +81,17 @@ impl BioModels {
 
     /// One frame. Returns (project name, SBML) once a download finishes.
     pub fn show(&mut self, ctx: &egui::Context, runner: &Runner) -> Option<(String, String)> {
+        let mut new_results = false;
         if let Some(r) = self.search.as_mut().and_then(Job::take) {
             self.search = None;
-            match r { Ok(h) => { self.selected = (!h.is_empty()).then_some(0); self.hits = Some(h) } Err(e) => self.error = Some(e) }
+            match r {
+                Ok(h) => {
+                    self.selected = (!h.is_empty()).then_some(0);
+                    self.hits = Some(h);
+                    new_results = true;
+                }
+                Err(e) => self.error = Some(e),
+            }
         }
         let mut done = None;
         if let Some((j, hit)) = &mut self.download {
@@ -98,6 +111,7 @@ impl BioModels {
         let can_open = self.selected.is_some() && !busy;
         let mut open_clicked = false;
         let mut open = true;
+        let list_height = (ctx.content_rect().height() - 200.0).clamp(40.0, 340.0);
         Modal::new("biomodels", &mut open).heading("Open from BioModels").max_width(640.0)
             .footer_left(|ui| { ui.label(RichText::new("Double-click a model to open it as a new project").small().color(Theme::current(ui.ctx()).palette.text_muted)); })
             .footer(|ui| {
@@ -120,7 +134,9 @@ impl BioModels {
                     Some(h) if h.is_empty() && self.search.is_none() => { ui.label(RichText::new(format!("No SBML models match \u{201c}{}\u{201d}.", self.searched)).color(pal.text_muted)); }
                     Some(hits) => {
                         ui.label(RichText::new(format!("{} model{}", hits.len(), if hits.len() == 1 { "" } else { "s" })).color(pal.text_muted).small());
-                        egui::ScrollArea::vertical().max_height(340.0).auto_shrink([false, true]).show(ui, |ui| {
+                        let list = egui::ScrollArea::vertical().max_height(list_height).auto_shrink([false, true]);
+                        let list = if new_results { list.vertical_scroll_offset(0.0) } else { list };
+                        list.show(ui, |ui| {
                             for (i, h) in hits.iter().enumerate() {
                                 let sel = self.selected == Some(i);
                                 let bg = ui.painter().add(egui::Shape::Noop);

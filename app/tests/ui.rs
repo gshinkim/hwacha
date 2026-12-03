@@ -602,6 +602,8 @@ fn fixed_y_axis_holds_through_runs() {
     h.get_by_label("Graph options").click();
     h.run_steps(3);
     let auto = view(&h);
+    h.get_by_label("Axes").click();
+    h.run_steps(3);
     h.get_by_label("Fix y-axis").click();
     h.run_steps(3);
     let p = h.state_mut().project_mut().unwrap();
@@ -707,6 +709,36 @@ fn data_overlay_matches_curve_colours() {
     h.state_mut().hide_run_time();
     h.run_steps(4);
     h.snapshot_options("graph_data_dark", &SnapshotOptions::new().max_failed_pixels(400));
+}
+
+#[test]
+fn dragging_legend_moves_it_without_panning() {
+    let mut h = harness("legend", false);
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    let name = h.state().plotted()[0].name.clone();
+    let label = |h: &Harness<'static, HwachaApp>| h.query_all_by_label(&name).last().unwrap().rect().center();
+    let view = |h: &Harness<'static, HwachaApp>| h.ctx.data(|d| d.get_temp::<[f64; 2]>(egui::Id::unique("results_plot_view"))).unwrap();
+    let before = view(&h);
+    let from = label(&h);
+    let move_by = egui::vec2(-90.0, 100.0);
+    h.hover_at(from);
+    h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    h.step();
+    for i in 1..=5 {
+        h.hover_at(from + move_by * (i as f32 / 5.0));
+        h.step();
+    }
+    h.event(egui::Event::PointerButton { pos: from + move_by, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+    h.run_steps(3);
+    assert!((label(&h) - (from + move_by)).length() < 2.0, "legend moved from {from:?} to {:?}", label(&h));
+    assert_eq!(view(&h), before, "dragging the legend panned the plot");
+    h.state_mut().show_tab(Tab::Text);
+    h.run_steps(3);
+    h.state_mut().show_tab(Tab::Plot);
+    h.run_steps(3);
+    assert!((label(&h) - (from + move_by)).length() < 2.0, "legend lost its position");
 }
 
 /// Autoscale: after the user scrolls (zooms) the plot, a new run with bigger values fits the axes again.

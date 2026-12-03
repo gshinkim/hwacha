@@ -25,6 +25,12 @@ fn recorded_index_and_listing() {
 }
 
 #[test]
+fn searches_synopsis() {
+    let ix = parse_index(r#"{"BIOMD0000000042":{"name":"Example","synopsis":"Models yeast Glycolysis."}}"#).unwrap();
+    assert_eq!(filter(&ix, "glycolysis yeast", 100), vec![ix[0].0.clone()]);
+}
+
+#[test]
 fn bad_responses() {
     assert!(parse_index("<html>maintenance</html>").unwrap_err().starts_with("Unexpected BioModels index"));
     assert_eq!(sbml_url("[]").unwrap_err(), "This BioModels entry has no SBML file.");

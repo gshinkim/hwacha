@@ -52,6 +52,7 @@
 pub(crate) mod ai;
 mod bifurcation;
 mod calibration;
+mod floating_legend;
 mod interaction;
 mod pathway;
 pub mod stochastic;
@@ -205,14 +206,30 @@ pub fn reset_view_button(ui: &mut egui::Ui) {
     if ui.add(elegance::Button::icon_text(elegance::glyphs::REFRESH, "Reset view").outline()).on_hover_text("Fit every plot to its data again (or double-click a plot)").clicked() { reset_all_views(ui.ctx()); }
 }
 
-/// The plot background picked in Preferences (#45), set each frame from Settings; `None` = the theme's.
+/// The plot background picked in Graph options, set from Settings; `None` uses the theme.
 pub fn plot_bg(ctx: &egui::Context) -> Option<egui::Color32> { ctx.data(|d| d.get_temp(egui::Id::unique("plot_bg"))) }
+pub(crate) fn set_plot_bg(ctx: &egui::Context, bg: Option<[u8; 3]>) {
+    let id = egui::Id::unique("plot_bg");
+    ctx.data_mut(|d| match bg {
+        Some([r, g, b]) => { d.insert_temp(id, egui::Color32::from_rgb(r, g, b)); }
+        None => d.remove::<egui::Color32>(id),
+    });
+}
 /// Palette and dark flag to draw a plot with: the light or dark theme's, whichever reads on the plot background.
 /// The palette's `card` is the background itself.
 pub fn plot_palette(ctx: &egui::Context) -> (elegance::Palette, bool) {
     let Some(bg) = plot_bg(ctx) else { return (Theme::current(ctx).palette, ctx.global_style().visuals.dark_mode) };
-    let light = bg.r() as u32 * 299 + bg.g() as u32 * 587 + bg.b() as u32 * 114 > 128_000; // perceived brightness
+    let luminance = |color: egui::Color32| {
+        let c = egui::Rgba::from(color);
+        0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b()
+    };
+    let bg_luma = luminance(bg);
+    let light = bg_luma > 0.179;
     let mut p = crate::app::theme(light).palette;
+    let text_luma = luminance(p.text);
+    if (bg_luma.max(text_luma) + 0.05) / (bg_luma.min(text_luma) + 0.05) < 4.5 {
+        p.text = if light { egui::Color32::BLACK } else { egui::Color32::WHITE };
+    }
     p.card = bg;
     (p, !light)
 }
@@ -301,11 +318,11 @@ fn log_tick_text(mark: egui_plot::GridMark) -> String {
 /// `grid`: which grid lines and how strong; `None` hides it.
 /// `log`: draw x / y on a log10 scale. The points are drawn at log10 of their values, values at or below 0 left out;
 /// ticks and the hover readout give the real values. `y_range` stays in real values.
-pub fn plot_y(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series], y_range: Option<[f64; 2]>, grid: Option<Grid>,
+pub fn plot_y(ui: &mut egui::Ui, id: &str, x_label: impl Into<egui::WidgetText>, y_label: impl Into<egui::WidgetText>, series: &[Series], y_range: Option<[f64; 2]>, grid: Option<Grid>,
               log: [bool; 2]) -> egui_plot::PlotResponse<()> {
-    on_plot_bg(ui, |ui| plot_y_on(ui, id, x_label, y_label, series, y_range, grid, log))
+    on_plot_bg(ui, |ui| plot_y_on(ui, id, x_label.into(), y_label.into(), series, y_range, grid, log))
 }
-fn plot_y_on(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: &[Series], y_range: Option<[f64; 2]>, grid: Option<Grid>,
+fn plot_y_on(ui: &mut egui::Ui, id: &str, x_label: egui::WidgetText, y_label: egui::WidgetText, series: &[Series], y_range: Option<[f64; 2]>, grid: Option<Grid>,
              log: [bool; 2]) -> egui_plot::PlotResponse<()> {
     let dark = ui.visuals().dark_mode;
     // to drawing space: log10 on a log axis (NaN at or below 0, then left out); `back` the other way, for the readout
@@ -323,8 +340,10 @@ fn plot_y_on(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: 
     let fit = refit(ui.ctx(), id) | new_data | (free && was_fixed);
     let (xm, ym) = (std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)), std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)));
     let (xf, yf) = (xm.clone(), ym.clone());
+    let mut legend = floating_legend::FloatingLegend::new(ui, id);
+    let over_legend = legend.contains_pointer(ui);
     let r = egui_plot::Plot::new(id)
-        .allow_drag([true, free]).allow_zoom([true, free])
+        .allow_drag([true, free]).allow_zoom([!over_legend, free && !over_legend]).allow_scroll(!over_legend)
         // ponytail: egui_plot 0.38 strokes grid lines at a fixed 1 px, so only opacity is adjustable
         .show_grid(grid.map_or([false, false], |g| [g.x, g.y]))
         // full strength (a major line) is half the text colour, then Grid strength; a minor line ~45% of a major
@@ -335,7 +354,6 @@ fn plot_y_on(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: 
         .y_grid_spacer(move |i| if log[1] { log_spacer(grid.is_none_or(|g| g.minor_y), 20.0)(i) } else { grid_spacer(grid.is_none_or(|g| g.minor_y), 20.0, ym.clone())(i) })
         .x_axis_formatter(move |m, _| if log[0] { log_tick_text(m) } else { tick_text(m, &xf) })
         .y_axis_formatter(move |m, _| if log[1] { log_tick_text(m) } else { tick_text(m, &yf) })
-        .legend(egui_plot::Legend::default().position(egui_plot::Corner::RightTop).text_style(egui::TextStyle::Small))
         .x_axis_label(x_label)
         .y_axis_label(y_label)
         .label_formatter(|h| match h {
@@ -352,16 +370,16 @@ fn plot_y_on(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: 
                 // a point a log axis cannot show is left out; a line goes on through the next one it can
                 let pts: egui_plot::PlotPoints = pts.into_iter().filter(|q| q[0].is_finite() && q[1].is_finite()).collect::<Vec<_>>().into();
                 if s.markers {
-                    p.add(egui_plot::Points::new(s.name.clone(), pts).color(c).radius(s.radius).shape(MARKERS[s.shape as usize % MARKERS.len()].1));
+                    legend.add(p, egui_plot::Points::new(s.name.clone(), pts).color(c).radius(s.radius).shape(MARKERS[s.shape as usize % MARKERS.len()].1));
                     // under the same name: the legend entry hides a point's bar with it, and the bars count in autoscale
                     for (q, b) in s.points.iter().zip(&s.bars) {
                         let (x, b) = (to(q[0], 0), [to(b[0], 1), to(b[1], 1)]);
                         if !(x.is_finite() && b[0].is_finite() && b[1].is_finite()) { continue; }
-                        p.add(egui_plot::Line::new(s.name.clone(), vec![[x, b[0]], [x, b[1]]]).color(c).width(1.0));
+                        legend.add(p, egui_plot::Line::new(s.name.clone(), vec![[x, b[0]], [x, b[1]]]).color(c).width(1.0));
                     }
                 } else {
                     let style = [egui_plot::LineStyle::Solid, egui_plot::LineStyle::dashed_dense(), egui_plot::LineStyle::dotted_dense()][s.dash as usize % 3];
-                    p.add(egui_plot::Line::new(s.name.clone(), pts).color(c).width(s.width).style(style));
+                    legend.add(p, egui_plot::Line::new(s.name.clone(), pts).color(c).width(s.width).style(style));
                 }
             }
         });
@@ -371,6 +389,7 @@ fn plot_y_on(ui: &mut egui::Ui, id: &str, x_label: &str, y_label: &str, series: 
     let axis = egui::Stroke::new(1.0, ui.visuals().text_color().gamma_multiply(0.7));
     ui.painter().line_segment([f.left_bottom(), f.right_bottom()], axis);
     ui.painter().line_segment([f.left_top(), f.left_bottom()], axis);
+    legend.show(ui, f, egui::Align::RIGHT, egui::TextStyle::Small);
     r
 }
 

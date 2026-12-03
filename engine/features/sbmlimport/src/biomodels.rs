@@ -6,6 +6,7 @@ use std::time::Duration;
 
 pub const INDEX_URL: &str = "https://raw.githubusercontent.com/sys-bio/biomodels_cache/main/cache/biomodels_cache.json";
 pub const STORE_URL: &str = "https://api.github.com/repos/sys-bio/BiomodelsStore/contents/biomodels";
+pub const SEARCH_LIMIT: usize = 100;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
@@ -13,7 +14,7 @@ pub struct Hit {
     pub name: String,
 }
 
-/// An index entry: the hit and its lower-case search text (id, name, authors, title, journal).
+/// An index entry: the hit and its lower-case search text (id, name, authors, title, journal, synopsis).
 pub type Entry = (Hit, String);
 
 fn get(url: &str) -> Result<String, String> {
@@ -30,7 +31,7 @@ pub fn parse_index(json: &str) -> Result<Vec<Entry>, String> {
     let v: Value = serde_json::from_str(json).map_err(|e| format!("Unexpected BioModels index: {e}"))?;
     let mut out: Vec<Entry> = v.as_object().ok_or("Unexpected BioModels index: not an object.")?.iter().map(|(id, m)| {
         let s = |k: &str| match &m[k] { Value::String(s) => s.clone(), Value::Null => String::new(), x => x.to_string() };
-        let text = [id.clone(), s("name"), s("authors"), s("title"), s("journal")].join(" ").to_lowercase();
+        let text = [id.clone(), s("name"), s("authors"), s("title"), s("journal"), s("synopsis")].join(" ").to_lowercase();
         (Hit { id: id.clone(), name: s("name") }, text)
     }).collect();
     out.sort_by(|a, b| a.0.id.cmp(&b.0.id));
@@ -64,7 +65,7 @@ pub fn filter(index: &[Entry], query: &str, max: usize) -> Vec<Hit> {
     index.iter().filter(|(_, t)| words.iter().all(|w| t.contains(w))).take(max).map(|e| e.0.clone()).collect()
 }
 
-pub fn search(query: &str) -> Result<Vec<Hit>, String> { Ok(filter(index()?, query, 50)) }
+pub fn search(query: &str) -> Result<Vec<Hit>, String> { Ok(filter(index()?, query, SEARCH_LIMIT)) }
 
 /// The SBML file's download URL in a BiomodelsStore folder listing (file names vary by model).
 pub fn sbml_url(listing: &str) -> Result<String, String> {

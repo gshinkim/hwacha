@@ -1,6 +1,6 @@
 //! SBML import end to end (file -> Antimony project -> time course), the BioModels dialog and toolbar box.
 //! `UPDATE_SNAPSHOTS=true cargo test --test import` rewrites tests/snapshots/biomodels_*.png.
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{By, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use hwacha::biomodels::BioModels;
 use hwacha_sbml_import::biomodels;
@@ -11,8 +11,9 @@ fn harness(tag: &str, light: bool) -> Harness<'static, HwachaApp> {
     let _ = std::fs::remove_dir_all(&dir);
     let mut app = HwachaApp::new(egui::Context::default(), Some(dir));
     app.set_light(light);
-    Harness::builder().with_size(egui::vec2(1360.0, 860.0)).with_pixels_per_point(1.0).wgpu()
-        .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app)
+    let builder = Harness::builder().with_size(egui::vec2(1360.0, 860.0)).with_pixels_per_point(1.0);
+    let builder = if matches!(tag, "bm-light" | "bm-dark" | "bm-bar") { builder.wgpu() } else { builder };
+    builder.build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app)
 }
 
 fn settle(h: &mut Harness<'_, HwachaApp>) {
@@ -97,7 +98,7 @@ fn biomodels_dialog_light() { dialog(true) }
 
 #[test]
 fn biomodels_toolbar_box_lists_matches() {
-    biomodels::set_index(biomodels::parse_index(include_str!("../../engine/features/sbmlimport/tests/fixtures/biomodels-index.json")).unwrap());
+    set_biomodels_index();
     let mut h = harness("bm-bar", false);
     settle(&mut h);
     h.get_by(|n| n.placeholder() == Some("Search BioModels")).click();
@@ -107,4 +108,73 @@ fn biomodels_toolbar_box_lists_matches() {
     h.snapshot("biomodels_toolbar");
     assert!(h.query_by_label("BIOMD0000000012  Elowitz2000 - Repressilator").is_some(), "the match drops down under the box");
     assert!(h.query_by_label_contains("Goldbeter").is_none(), "only matches are listed");
+}
+
+fn set_biomodels_index() {
+    let mut index = biomodels::parse_index(include_str!("../../engine/features/sbmlimport/tests/fixtures/biomodels-index.json")).unwrap();
+    index.extend((1..=60).map(|i| (
+        biomodels::Hit { id: format!("BIOMD{:010}", i + 1000), name: format!("Fixture match {i:02}") },
+        "fixture match".into(),
+    )));
+    biomodels::set_index(index);
+}
+
+fn visible_match(h: &Harness<'_, HwachaApp>, name: &str) -> Option<egui::Pos2> {
+    h.output().shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text().ends_with(name) && s.clip_rect.contains(t.visual_bounding_rect().center()) =>
+            Some(t.visual_bounding_rect().center()),
+        _ => None,
+    })
+}
+
+#[test]
+fn biomodels_toolbar_scrolls_long_results() { long_results(true); }
+
+#[test]
+fn biomodels_dialog_scrolls_long_results() { long_results(false); }
+
+fn long_results(toolbar: bool) {
+    set_biomodels_index();
+    let mut h = harness(if toolbar { "long-bar" } else { "long-dialog" }, false);
+    settle(&mut h);
+    if toolbar {
+        h.get_by(|n| n.placeholder() == Some("Search BioModels")).click();
+    } else {
+        let mut dialog = BioModels::default();
+        dialog.open = true;
+        h.state_mut().show_biomodels(dialog);
+        h.run_steps(4);
+        h.get_by(|n| n.placeholder() == Some("Model name, author, or number (e.g. 12)")).click();
+    }
+    h.run_steps(4);
+    h.event(egui::Event::Text("fixture match".into()));
+    h.run_steps(4);
+    if !toolbar { h.get_by_label("Search").click(); }
+    for _ in 0..100 {
+        h.step();
+        if visible_match(&h, "Fixture match 01").is_some() { break; }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    h.run_steps(8);
+    let surface = if toolbar { "toolbar" } else { "dialog" };
+    let first = visible_match(&h, "Fixture match 01").unwrap_or_else(|| panic!("{surface} shows no results"));
+    assert!(visible_match(&h, "Fixture match 10").is_some(), "{surface} list stays at its pre-search height");
+    h.hover_at(first);
+    for _ in 0..8 {
+        h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -360.0), modifiers: egui::Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown });
+        h.run_steps(8);
+    }
+    assert!(visible_match(&h, "Fixture match 60").is_some(), "{surface} cannot scroll to the last result");
+
+    h.get(By::new().role(egui::accesskit::Role::TextInput).value("fixture match")).click();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text("fixture".into()));
+    h.run_steps(4);
+    if !toolbar { h.get_by_label("Search").click(); }
+    for _ in 0..100 {
+        h.step();
+        if visible_match(&h, "Fixture match 01").is_some() { return; }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("{surface} kept the old scroll position after a new search");
 }
