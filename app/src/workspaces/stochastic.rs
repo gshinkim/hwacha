@@ -96,7 +96,16 @@ pub fn series(tc: &TimeCourse, x: &str, show: Show, dark: bool) -> Vec<Series> {
     let slot = |name: &str| ys.iter().position(|&c| tc.column_names[c] == name).unwrap_or(0);
     let pts = |rows: &[Vec<f64>], c: usize| rows.iter().map(|r| [r[xi], r[c]]).collect::<Vec<_>>();
     // a Gillespie state holds until the next event: step to each new value at its event time
-    let stairs = |p: Vec<[f64; 2]>| p.iter().enumerate().flat_map(|(i, q)| (i > 0).then(|| [q[0], p[i - 1][1]]).into_iter().chain([*q])).collect();
+    // (a corner only where the count changes, and never the same point twice: egui draws a zero-length segment of a
+    // thick line as a stray wedge)
+    let stairs = |p: Vec<[f64; 2]>| {
+        let mut s: Vec<[f64; 2]> = Vec::with_capacity(2 * p.len());
+        for q in p {
+            if let Some(&l) = s.last() && l[1] != q[1] { s.push([q[0], l[1]]); }
+            if s.last() != Some(&q) { s.push(q); }
+        }
+        s
+    };
     let mut out = vec![];
     let single = tc.runs.len() == 1 && tc.replicates.unwrap_or(1) <= 1;
     if show.traces || single {

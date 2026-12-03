@@ -698,7 +698,7 @@ impl State {
                 }
             }
             Action::ExportCsv => {
-                if let Some(t) = self.outcome.as_ref().and_then(Outcome::table) {
+                if let Some(t) = self.shown_table() {
                     let body = sim::csv(&t.columns, &t.rows);
                     save_file(self, "CSV", &["csv"], "results.csv", || Ok(body.into_bytes()));
                 }
