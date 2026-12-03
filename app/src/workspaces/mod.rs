@@ -207,25 +207,33 @@ pub fn reset_view_button(ui: &mut egui::Ui) {
 }
 
 /// The plot background picked in Graph options, set from Settings; `None` uses the theme.
-pub fn plot_bg(ctx: &egui::Context) -> Option<egui::Color32> { ctx.data(|d| d.get_temp(egui::Id::unique("plot_bg"))) }
-pub(crate) fn set_plot_bg(ctx: &egui::Context, bg: Option<[u8; 3]>) {
+pub fn plot_bg(ctx: &egui::Context) -> Option<egui::Color32> {
+    ctx.data(|d| d.get_temp::<PlotBackground>(egui::Id::unique("plot_bg"))).map(|(color, _, _)| color)
+}
+type PlotBackground = (egui::Color32, crate::project::DarkTheme, crate::project::LightTheme);
+
+pub(crate) fn set_plot_bg(ctx: &egui::Context, settings: &crate::project::Settings) {
     let id = egui::Id::unique("plot_bg");
-    ctx.data_mut(|d| match bg {
-        Some([r, g, b]) => { d.insert_temp(id, egui::Color32::from_rgb(r, g, b)); }
-        None => d.remove::<egui::Color32>(id),
+    ctx.data_mut(|d| match settings.plot_bg {
+        Some([r, g, b]) => {
+            d.insert_temp(id, (egui::Color32::from_rgb(r, g, b), settings.dark_theme, settings.light_theme));
+        }
+        None => d.remove::<PlotBackground>(id),
     });
 }
 /// Palette and dark flag to draw a plot with: the light or dark theme's, whichever reads on the plot background.
 /// The palette's `card` is the background itself.
 pub fn plot_palette(ctx: &egui::Context) -> (elegance::Palette, bool) {
-    let Some(bg) = plot_bg(ctx) else { return (Theme::current(ctx).palette, ctx.global_style().visuals.dark_mode) };
+    let Some((bg, dark_theme, light_theme)) = ctx.data(|d| d.get_temp::<PlotBackground>(egui::Id::unique("plot_bg"))) else {
+        return (Theme::current(ctx).palette, ctx.global_style().visuals.dark_mode);
+    };
     let luminance = |color: egui::Color32| {
         let c = egui::Rgba::from(color);
         0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b()
     };
     let bg_luma = luminance(bg);
     let light = bg_luma > 0.179;
-    let mut p = crate::app::theme(light).palette;
+    let mut p = crate::app::theme_for(light, dark_theme, light_theme).palette;
     let text_luma = luminance(p.text);
     if (bg_luma.max(text_luma) + 0.05) / (bg_luma.min(text_luma) + 0.05) < 4.5 {
         p.text = if light { egui::Color32::BLACK } else { egui::Color32::WHITE };

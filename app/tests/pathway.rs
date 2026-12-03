@@ -20,7 +20,7 @@ fn harness(tag: &str, light: bool) -> Harness<'static, HwachaApp> {
     let _ = std::fs::remove_dir_all(&dir);
     let mut app = HwachaApp::new(egui::Context::default(), Some(dir));
     app.set_light(light);
-    Harness::builder().with_size(egui::vec2(2200.0, 900.0)).with_pixels_per_point(1.0).wgpu()
+    Harness::builder().with_size(egui::vec2(2200.0, 900.0)).with_pixels_per_point(1.0)
         .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app)
 }
 

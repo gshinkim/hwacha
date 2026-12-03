@@ -1,10 +1,15 @@
 //! Headless UI tests: the real window, the real engine, rendered with wgpu.
 //! Snapshots: `UPDATE_SNAPSHOTS=true cargo test --test ui` rewrites tests/snapshots/*.png.
 use egui_kittest::{Harness, SnapshotOptions, kittest::Queryable};
+use hwacha::project::{DarkTheme, LightTheme};
 use hwacha::{HwachaApp, ModelStatus, Tab, Task};
 
+fn data_dir(tag: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("hwacha-ui-{tag}-{}", std::process::id()))
+}
+
 fn harness(tag: &str, light: bool) -> Harness<'static, HwachaApp> {
-    let dir = std::env::temp_dir().join(format!("hwacha-ui-{tag}-{}", std::process::id()));
+    let dir = data_dir(tag);
     let _ = std::fs::remove_dir_all(&dir);
     let ctx = egui::Context::default();
     let mut app = HwachaApp::new(ctx, Some(dir));
@@ -62,8 +67,10 @@ fn example_runs_and_steady_state() {
     assert!(ss.value.abs() < 1e-6, "residual {}", ss.value);
 }
 
-fn snapshot(light: bool, name: &str) {
+fn snapshot(light: bool, (dark_theme, light_theme): (DarkTheme, LightTheme), name: &str) {
     let mut h = harness(name, light);
+    let settings = h.state_mut().settings_mut();
+    (settings.dark_theme, settings.light_theme) = (dark_theme, light_theme);
     settle(&mut h);
     h.state_mut().load_example("Jana Wolf Glycolytic Model");
     settle(&mut h);
@@ -75,10 +82,73 @@ fn snapshot(light: bool, name: &str) {
 }
 
 #[test]
-fn main_window_dark() { snapshot(false, "main_dark"); }
+fn main_window_dark() { snapshot(false, Default::default(), "main_dark"); }
 
 #[test]
-fn main_window_light() { snapshot(true, "main_light"); }
+fn main_window_light() { snapshot(true, Default::default(), "main_light"); }
+
+#[test]
+fn main_charcoal() { snapshot(false, (DarkTheme::Charcoal, LightTheme::Frost), "main_charcoal"); }
+
+#[test]
+fn main_paper() { snapshot(true, (DarkTheme::Slate, LightTheme::Paper), "main_paper"); }
+
+#[test]
+fn preferences_switch_themes_without_restart() {
+    use elegance::Theme;
+    use hwacha::workspaces::{plot_dark, plot_palette};
+
+    let mut h = harness("theme-prefs", false);
+    settle(&mut h);
+    h.state_mut().run_task(Task::TimeCourse);
+    settle(&mut h);
+    let check = |h: &Harness<'_, HwachaApp>, expected: Theme| {
+        let actual = Theme::current(&h.ctx).palette;
+        assert_eq!(actual.bg, expected.palette.bg);
+        assert_eq!(actual.focus, expected.palette.focus);
+        assert_eq!(plot_dark(&h.ctx), expected.palette.is_dark);
+        assert_eq!(plot_palette(&h.ctx).0, actual);
+        assert!(h.query_by_label("Export PDF").is_some());
+    };
+    check(&h, Theme::slate());
+    h.get_by_label("Preferences").click();
+    h.run_steps(20);
+    h.get_by_label("Charcoal").click();
+    h.run_steps(3);
+    check(&h, Theme::charcoal());
+    h.get_by_label("Paper").click();
+    h.run_steps(3);
+    check(&h, Theme::charcoal());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+
+    h.state_mut().settings_mut().plot_bg = Some([255; 3]);
+    h.step();
+    let (plot, dark) = plot_palette(&h.ctx);
+    assert!(!dark);
+    assert_eq!(plot.card, egui::Color32::WHITE);
+    assert_eq!(plot.text, Theme::paper().palette.text);
+    h.state_mut().settings_mut().plot_bg = None;
+
+    h.get_by_label("Light theme").click();
+    h.run_steps(3);
+    check(&h, Theme::paper());
+    let mut restarted = HwachaApp::new(egui::Context::default(), Some(data_dir("theme-prefs")));
+    let persisted = restarted.settings_mut();
+    assert_eq!((persisted.light, persisted.dark_theme, persisted.light_theme), (true, DarkTheme::Charcoal, LightTheme::Paper));
+    h.get_by_label("Preferences").click();
+    h.run_steps(20);
+    h.get_by_label("Frost").click();
+    h.run_steps(3);
+    check(&h, Theme::frost());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    h.get_by_label("View").click();
+    h.run_steps(3);
+    h.get_by_label("Light Theme").click();
+    h.run_steps(3);
+    check(&h, Theme::charcoal());
+}
 
 #[test]
 fn steady_state_tab_dark() {

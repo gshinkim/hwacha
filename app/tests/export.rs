@@ -1,17 +1,32 @@
 //! Plot export: vector PDF from the 2D plot and the steady-state 3D view (#14, #16), Copy PNG (#18),
 //! and the Python export in Text View (#25). Real engine, headless window.
-use egui_kittest::{Harness, kittest::{By, Queryable}};
+use egui_kittest::{Harness, TestRenderer, kittest::{By, Queryable}};
+use hwacha::project::{DarkTheme, LightTheme};
 use hwacha::{HwachaApp, Tab, Task};
 
 /// The app plus the PDF it would export, taken right after each frame is drawn.
 type St = (HwachaApp, Vec<u8>);
+
+// The harness supplies a screenshot to the real crop and clipboard callback.
+struct ClipboardScreenshot;
+
+impl TestRenderer for ClipboardScreenshot {
+    fn handle_delta(&mut self, delta: &mut egui::TexturesDelta) {
+        delta.clear();
+    }
+
+    fn render(&mut self, ctx: &egui::Context, _: &egui::FullOutput) -> Result<image::RgbaImage, String> {
+        let size = ctx.viewport_rect().size() * ctx.pixels_per_point();
+        Ok(image::RgbaImage::from_pixel(size.x as u32, size.y as u32, image::Rgba([17, 34, 51, 255])))
+    }
+}
 
 fn harness(tag: &str) -> Harness<'static, St> {
     let dir = std::env::temp_dir().join(format!("hwacha-exp-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let app = HwachaApp::new(egui::Context::default(), Some(dir.join("unused")));
     let builder = Harness::builder().with_size(egui::vec2(1360.0, 860.0)).with_pixels_per_point(1.0);
-    let builder = if tag == "copy" { builder.wgpu() } else { builder };
+    let builder = if tag == "copy" { builder.renderer(ClipboardScreenshot) } else { builder };
     let mut h = builder
         .build_ui_state(|ui, s: &mut St| { s.0.show(ui); s.1 = s.0.plot_pdf(ui.ctx()); }, (app, vec![]));
     // the app's screenshots and clipboard go to the harness's context
@@ -68,15 +83,18 @@ fn plot_pdf_is_vector() {
 
 #[test]
 fn white_plot_background_on_dark_theme() {
-    // A background saved by Preferences still applies to plots and PDF exports.
+    // A background saved in Graph options uses the chosen light palette even in dark mode.
     let mut h = harness("bg");
     h.state_mut().0.set_light(false);
-    h.state_mut().0.settings_mut().plot_bg = Some([255; 3]);
+    let settings = h.state_mut().0.settings_mut();
+    settings.dark_theme = DarkTheme::Charcoal;
+    settings.light_theme = LightTheme::Paper;
+    settings.plot_bg = Some([255; 3]);
     example(&mut h, Task::TimeCourse);
     h.state_mut().0.show_tab(Tab::Plot);
     h.run_steps(4);
     let rg = |c: egui::Color32, op: &str| format!("{:.3} {:.3} {:.3} {op}", c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0);
-    let (white, text) = (rg(egui::Color32::WHITE, "rg"), rg(hwacha::app::theme(true).palette.text, "rg"));
+    let (white, text) = (rg(egui::Color32::WHITE, "rg"), rg(elegance::Theme::paper().palette.text, "rg"));
     let pdf = check_pdf(&h.state().1);
     assert!(pdf.contains(&white), "2D plot has no white background");
     assert!(pdf.contains(&format!("BT {text}")), "2D axis text is not dark");
@@ -101,6 +119,10 @@ fn white_plot_background_on_dark_theme() {
     h.get_by_label("Reset plot background").click();
     h.run_steps(3);
     assert_eq!(hwacha::workspaces::plot_bg(&h.ctx), None);
+    let charcoal = elegance::Theme::charcoal().palette;
+    let pdf = check_pdf(&h.state().1);
+    assert!(pdf.contains(&rg(charcoal.input_bg, "rg")), "2D plot has no Charcoal background");
+    assert!(pdf.contains(&format!("BT {}", rg(charcoal.text, "rg"))), "2D plot has no Charcoal text");
     let dir = std::env::temp_dir().join(format!("hwacha-exp-bg-{}", std::process::id()));
     let store = hwacha::project::Store::new(Some(dir));
     assert_eq!(store.settings().plot_bg, None);
@@ -189,10 +211,15 @@ fn copy_png_puts_an_image_on_the_clipboard() {
     let mut copied = None;
     for _ in 0..4 {
         h.step();
-        copied = copied.or(h.output().platform_output.commands.iter().find_map(|c| match c { egui::OutputCommand::CopyImage(i) => Some(i.size), _ => None }));
+        copied = copied.or_else(|| h.output().platform_output.commands.iter().find_map(|c| match c {
+            egui::OutputCommand::CopyImage(image) => Some(image.clone()),
+            _ => None,
+        }));
     }
-    let size = copied.expect("no image copied");
-    assert!(size[0] > 200 && size[1] > 100, "copied {size:?}");
+    let image = copied.expect("no image copied");
+    let [width, height] = image.size;
+    assert!((201..1360).contains(&width) && (101..860).contains(&height), "copied {:?}", image.size);
+    assert_eq!(image.pixels[0], egui::Color32::from_rgb(17, 34, 51));
 }
 
 #[test]

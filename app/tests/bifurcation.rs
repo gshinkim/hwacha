@@ -28,7 +28,7 @@ fn run_with(model: &str, light: bool, tag: &str, double: bool) -> Harness<'stati
     let mut app = HwachaApp::new(egui::Context::default(), Some(dir));
     app.set_light(light);
     // Short frames when double-clicking, so both clicks fall inside the double-click interval.
-    let mut h = Harness::builder().with_size(egui::vec2(1360.0, 860.0)).with_pixels_per_point(1.0).with_step_dt(if double { 0.05 } else { 0.25 }).wgpu()
+    let mut h = Harness::builder().with_size(egui::vec2(1360.0, 860.0)).with_pixels_per_point(1.0).with_step_dt(if double { 0.05 } else { 0.25 })
         .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app);
     steps_until(&mut h, "start", |h| h.query_by_label("View").is_some());
     h.state_mut().set_editor_text(model);

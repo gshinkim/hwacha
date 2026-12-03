@@ -144,11 +144,27 @@ impl Project {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum DarkTheme {
+    #[default]
+    Slate,
+    Charcoal,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum LightTheme {
+    #[default]
+    Frost,
+    Paper,
+}
+
 /// App-wide settings (not per project).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
     pub light: bool, pub last_project: Option<String>, pub show_sliders: bool,
+    pub dark_theme: DarkTheme,
+    pub light_theme: LightTheme,
     /// Antimony editor font size (points); `auto_simulate`: picking an example also runs the current panel.
     pub editor_font: f32, pub auto_simulate: bool,
     /// Text View table font size (points).
@@ -161,7 +177,7 @@ pub struct Settings {
     pub plot_bg: Option<[u8; 3]>,
 }
 impl Default for Settings {
-    fn default() -> Self { Settings { light: false, last_project: None, show_sliders: false, editor_font: 13.0, auto_simulate: false, text_font: 13.0, chat_height: 0.0, splitters: Default::default(), plot_bg: None } }
+    fn default() -> Self { Settings { light: false, dark_theme: DarkTheme::default(), light_theme: LightTheme::default(), last_project: None, show_sliders: false, editor_font: 13.0, auto_simulate: false, text_font: 13.0, chat_height: 0.0, splitters: Default::default(), plot_bg: None } }
 }
 
 /// Summary row for the start screen.
@@ -330,7 +346,9 @@ mod tests {
         // settings written before the font and auto-simulate options existed get their defaults
         assert_eq!(serde_json::from_str::<Settings>(r#"{"light":true,"hide_sliders":true}"#).unwrap().editor_font, 13.0);
         assert_eq!(serde_json::from_str::<Settings>(r#"{"editor_font":17.0}"#).unwrap().text_font, 13.0);
-        let set = Settings { light: true, last_project: Some(a.id.clone()), editor_font: 17.0, auto_simulate: true, ..Default::default() };
+        let old: Settings = serde_json::from_str(r#"{"light":true,"editor_font":17.0}"#).unwrap();
+        assert_eq!((old.light, old.dark_theme, old.light_theme), (true, DarkTheme::Slate, LightTheme::Frost));
+        let set = Settings { light: true, dark_theme: DarkTheme::Charcoal, light_theme: LightTheme::Paper, last_project: Some(a.id.clone()), editor_font: 17.0, auto_simulate: true, ..Default::default() };
         s.save_settings(&set).unwrap();
         assert_eq!(s.settings(), set);
         std::fs::remove_dir_all(dir).unwrap();

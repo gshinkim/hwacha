@@ -715,7 +715,7 @@ impl State {
             self.error("Data not loaded", e);
         }
         if self.settings.plot_bg != before {
-            workspaces::set_plot_bg(ui.ctx(), self.settings.plot_bg);
+            workspaces::set_plot_bg(ui.ctx(), &self.settings);
             let _ = self.store.save_settings(&self.settings);
             ui.ctx().request_repaint();
         }

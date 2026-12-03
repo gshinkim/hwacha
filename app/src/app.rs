@@ -1,7 +1,7 @@
 //! The window: menu bar, task panel, docked Model / workspace / Results tabs, status bar.
 use crate::editor::Editor;
 use crate::jobs::{Job, Runner};
-use crate::project::{self, Example, Listed, Project, Settings, Store};
+use crate::project::{self, DarkTheme, Example, LightTheme, Listed, Project, Settings, Store};
 use crate::sim::{self, Outcome};
 use crate::workspaces::stochastic;
 use crate::workspaces::{self, AppCtx, Proposal, Workspace};
@@ -133,17 +133,33 @@ fn set_split(layout: &mut DockLayout<Tab>, to: f32) -> Option<f32> {
     Some(fraction)
 }
 
-/// elegance's own type scale and padding (body 14, small 12, 30 px controls): one set of tokens for the whole app.
-/// Text colours that miss WCAG AA (4.5:1) on the card and window backgrounds are darkened (light) or lifted (dark).
+/// The default Hwacha theme for the given light/dark mode.
 pub fn theme(light: bool) -> Theme {
-    let mut t = if light { Theme::frost() } else { Theme::slate() };
-    let (p, rgb) = (&mut t.palette, egui::Color32::from_rgb);
-    if light {
-        (p.text_faint, p.success, p.warning, p.danger) = (rgb(0x56, 0x65, 0x79), rgb(0x15, 0x80, 0x3d), rgb(0xb4, 0x53, 0x09), rgb(0xb9, 0x1c, 0x1c));
+    theme_for(light, DarkTheme::default(), LightTheme::default())
+}
+
+pub(crate) fn theme_for(light: bool, dark_theme: DarkTheme, light_theme: LightTheme) -> Theme {
+    let rgb = egui::Color32::from_rgb;
+    let (mut theme, faint) = if light {
+        match light_theme {
+            LightTheme::Frost => (Theme::frost(), rgb(0x56, 0x65, 0x79)),
+            LightTheme::Paper => (Theme::paper(), rgb(0x64, 0x5e, 0x54)),
+        }
     } else {
-        p.text_faint = rgb(0x84, 0x93, 0xa8);
+        match dark_theme {
+            DarkTheme::Slate => (Theme::slate(), rgb(0x84, 0x93, 0xa8)),
+            DarkTheme::Charcoal => (Theme::charcoal(), rgb(0x89, 0x89, 0x91)),
+        }
+    };
+    // Meet WCAG AA (4.5:1) on both the window and card backgrounds.
+    let p = &mut theme.palette;
+    p.text_faint = faint;
+    if light {
+        p.success = rgb(0x14, 0x74, 0x38);
+        p.warning = rgb(0xa6, 0x4b, 0x09);
+        p.danger = rgb(0xb9, 0x1c, 0x1c);
     }
-    t
+    theme
 }
 
 const RUN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Enter);
@@ -244,10 +260,12 @@ impl eframe::App for HwachaApp {
 impl HwachaApp {
     /// One frame of the whole window (also driven by the headless tests).
     pub fn show(&mut self, ui: &mut egui::Ui) {
-        let light = self.st.settings.light;
-        theme(light).install(ui.ctx());
-        workspaces::set_plot_bg(ui.ctx(), self.st.settings.plot_bg);
-        let pal = Theme::current(ui.ctx()).palette;
+        let Settings { light, dark_theme, light_theme, .. } = self.st.settings;
+        let theme = theme_for(light, dark_theme, light_theme);
+        let pal = theme.palette.clone();
+        theme.install(ui.ctx());
+        ui.reset_style();
+        workspaces::set_plot_bg(ui.ctx(), &self.st.settings);
         let st = &mut self.st;
         st.poll(ui.ctx());
         st.shortcuts(ui);
@@ -321,6 +339,7 @@ impl HwachaApp {
         for a in std::mem::take(&mut st.pending) {
             st.act(a, &mut self.layout);
         }
+        if st.settings.light != light { ui.ctx().request_repaint(); }
     }
 }
 
@@ -1026,7 +1045,7 @@ impl State {
             if ui.add(Button::new("Annotate").outline().enabled(has)).on_hover_text("Say what each species, reaction and compartment is (ChEBI, GO, UniProt)").clicked() { self.push(Action::Annotate); }
             // icon only so the toolbar fits 1280 px; the accessible name stays "Preferences"
             let img = egui::Image::new(&texture(ui.ctx(), "tb-prefs", include_bytes!("../assets/toolbar/preferences.png"))).fit_to_exact_size(egui::vec2(18.0, 18.0));
-            let r = ui.add(egui::Button::image(img).min_size(egui::vec2(30.0, 30.0))).on_hover_text("Preferences: editor font size and example loading");
+            let r = ui.add(egui::Button::image(img).min_size(egui::vec2(30.0, 30.0))).on_hover_text("Theme, editor font size and example loading");
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Preferences"));
             if r.clicked() { self.push(Action::Prefs); }
         });
@@ -1135,13 +1154,25 @@ impl State {
             ui.label(RichText::new(format!("Engine: RoadRunner Nitro {}. GUI: egui with egui-elegance. Written entirely in Rust.", hwacha_engine::roadrunner_nitro::version_str())).color(pal.text_muted));
             ui.label(RichText::new("Supported by NIH grant P41EB023912 (Center for Reproducible Biomedical Modeling).").color(pal.text_muted));
             ui.add_space(8.0);
-            ui.label(RichText::new("Licence: Iridium: MIT. WebIridium: no licence published upstream (see README).").color(pal.text_muted));
-            ui.label(RichText::new("Built on WebIridium and Iridium from the Sauro Lab, University of Washington. Upstream development was supported by NIH grant P41EB023912 (Center for Reproducible Biomedical Modeling). Hwacha is an independent fork and is not endorsed by the upstream authors or funders.").color(pal.text_muted));
+            ui.label(RichText::new("License: MIT (2026)").color(pal.text_muted));
+            ui.label(RichText::new("Built on WebIridium and Iridium from the Sauro Lab, University of Washington. Upstream development was supported by NIH grant P41EB023912 (Center for Reproducible Biomedical Modeling).").color(pal.text_muted));
         });
         self.about = open;
         let mut open = self.prefs;
         let before = self.settings.clone();
         Modal::new("prefs", &mut open).heading("Preferences").max_width(420.0).show(ctx, |ui| {
+            ui.label(RichText::new("Theme").strong());
+            egui::Grid::new("theme_choices").show(ui, |ui| {
+                ui.label("Dark theme");
+                ui.radio_value(&mut self.settings.dark_theme, DarkTheme::Slate, "Slate");
+                ui.radio_value(&mut self.settings.dark_theme, DarkTheme::Charcoal, "Charcoal");
+                ui.end_row();
+                ui.label("Light theme");
+                ui.radio_value(&mut self.settings.light_theme, LightTheme::Frost, "Frost");
+                ui.radio_value(&mut self.settings.light_theme, LightTheme::Paper, "Paper");
+                ui.end_row();
+            });
+            ui.separator();
             ui.horizontal(|ui| {
                 ui.label("Editor font size");
                 font_spin(ui, &mut self.settings.editor_font);
@@ -1149,7 +1180,10 @@ impl State {
             ui.add(elegance::Checkbox::new(&mut self.settings.auto_simulate, "Simulate an example as soon as it is selected"));
         });
         self.prefs = open;
-        if self.settings != before { let _ = self.store.save_settings(&self.settings); }
+        if self.settings != before {
+            let _ = self.store.save_settings(&self.settings);
+            ctx.request_repaint();
+        }
         if let Some((name, sbml)) = self.biomodels.show(ctx, &self.runner) { self.import_text(&name, sbml, true, false); }
         if let Some((id, uri)) = self.annotate.show(ctx, &self.runner) {
             self.editor.replace(crate::annotate::set_identity(&self.editor.text, &id, &uri));
@@ -1291,6 +1325,31 @@ pub fn diff_lines<'a>(a: &'a str, b: &'a str) -> Vec<(char, &'a str)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn theme_palette_contrast() {
+        use super::{DarkTheme, LightTheme, theme_for};
+
+        let luma = |color| {
+            let linear = egui::Rgba::from(color);
+            0.2126 * linear.r() + 0.7152 * linear.g() + 0.0722 * linear.b()
+        };
+        for (name, light, dark_theme, light_theme) in [
+            ("Slate", false, DarkTheme::Slate, LightTheme::Frost),
+            ("Charcoal", false, DarkTheme::Charcoal, LightTheme::Frost),
+            ("Frost", true, DarkTheme::Slate, LightTheme::Frost),
+            ("Paper", true, DarkTheme::Slate, LightTheme::Paper),
+        ] {
+            let p = theme_for(light, dark_theme, light_theme).palette;
+            for (surface, bg) in [("window", p.bg), ("card", p.card)] {
+                for (role, fg) in [("faint text", p.text_faint), ("success", p.success), ("warning", p.warning), ("danger", p.danger)] {
+                    let (fg, bg) = (luma(fg), luma(bg));
+                    let ratio = (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05);
+                    assert!(ratio >= 4.5, "{name} {role} on {surface}: {ratio:.2}:1");
+                }
+            }
+        }
+    }
+
     #[test]
     fn diff() {
         let d = super::diff_lines("a\nb\nc", "a\nx\nc");

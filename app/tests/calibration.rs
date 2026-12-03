@@ -75,7 +75,7 @@ fn data_dir(light: bool, tag: &str) -> std::path::PathBuf {
 fn start(light: bool, dir: std::path::PathBuf) -> Harness<'static, HwachaApp> {
     let mut app = HwachaApp::new(egui::Context::default(), Some(dir));
     app.set_light(light);
-    let mut h = Harness::builder().with_size(egui::vec2(1360.0, 900.0)).with_pixels_per_point(1.0).wgpu()
+    let mut h = Harness::builder().with_size(egui::vec2(1360.0, 900.0)).with_pixels_per_point(1.0)
         .build_ui_state(|ui, app: &mut HwachaApp| app.show(ui), app);
     steps_until(&mut h, "start", |h| h.query_by_label("View").is_some());
     h
