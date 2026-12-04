@@ -74,7 +74,21 @@ fn plot_draws_what_is_ticked() {
     let e = run(&ctx, MODEL, request(0.0, 10.0, 11, 2, 1), TRACES, true).unwrap();
     let st = series(&e, "time", Show { steps: true, ..all }, true);
     assert_eq!(names(&st), ["[A]", "[B]", "[C]"]);
-    assert_eq!(st[0].points.len(), 2 * e.runs[0].len() - 1, "a step per event");
+    let rows = &e.runs[0];
+    let corners: Vec<_> = st[0].points.windows(2).filter(|p| p[0][1] != p[1][1]).map(|p| {
+        assert_eq!(p[0][0], p[1][0], "count changes at a single time");
+        p[1]
+    }).collect();
+    let changes: Vec<_> = rows.windows(2).filter(|r| r[0][1] != r[1][1]).map(|r| [r[1][0], r[1][1]]).collect();
+    assert_eq!(corners, changes);
+    assert!(st[0].points.windows(2).all(|p| p[0] != p[1]));
+
+    let one = run(&ctx, MODEL, request(0.0, 10.0, 11, 1, 1), TRACES, false).unwrap();
+    let single = series(&one, "time", Show { traces: false, ..all }, true);
+    assert_eq!(names(&single), ["A", "B", "C"]);
+    assert!(single.iter().all(|s| s.rgb.unwrap().a() == 255));
+    assert!(single[0].points.len() > one.rows.len(), "fixed-grid trajectory is also a staircase");
+    assert!(single[0].points.windows(2).all(|p| p[0][0] == p[1][0] || p[0][1] == p[1][1]));
 }
 
 fn steps_until(h: &mut Harness<'_, HwachaApp>, what: &str, done: impl Fn(&Harness<'_, HwachaApp>) -> bool) {
@@ -102,10 +116,50 @@ fn stochastic_panel(dir: &std::path::Path) -> Harness<'static, HwachaApp> {
     h
 }
 
-fn run_ensemble(h: &mut Harness<'_, HwachaApp>) {
+fn run_stochastic(h: &mut Harness<'_, HwachaApp>, repeats: usize) {
     h.get_by_label("Run stochastic").click();
-    steps_until(h, "the ensemble", |h| h.query_by_label_contains("Stochastic, 100 repeats").is_some() && h.query_by_label("Run stochastic").is_some());
+    let title = format!("Stochastic, {repeats} repeats, seed");
+    steps_until(h, "the stochastic result", |h| h.query_by_label_contains(&title).is_some()
+        && h.query_by_label("Run stochastic").is_some());
     assert!(h.state().shows(Tab::Plot));
+}
+
+fn set_repeats(h: &mut Harness<'_, HwachaApp>, repeats: usize) {
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Repeats").focus();
+    h.step();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Repeats").type_text(&repeats.to_string());
+    h.run_steps(2);
+}
+
+#[test]
+fn results_views_use_the_stochastic_run_and_selection() {
+    let dir = std::env::temp_dir().join(format!("hwacha-ssa-results-{}", std::process::id()));
+    let mut h = stochastic_panel(&dir);
+    for repeats in [1, 100] {
+        h.state_mut().project_mut().unwrap().selection.clear();
+        if repeats > 1 { set_repeats(&mut h, repeats); }
+        run_stochastic(&mut h, repeats);
+        h.state_mut().show_tab(Tab::Text);
+        h.run_steps(4);
+        h.get_by_label("201 rows × 4 columns");
+        h.state_mut().project_mut().unwrap().selection = vec!["C".into()];
+        h.run_steps(4);
+        h.get_by_label("201 rows × 2 columns");
+        h.get_by_role_and_label(egui::accesskit::Role::Label, "C");
+        let plotted = h.state().plotted();
+        if repeats == 1 {
+            assert_eq!(names(&plotted), ["C"]);
+        } else {
+            assert_eq!(names(&plotted), ["[C]", "[C] mean", "[C] ± SD"]);
+        }
+        h.state_mut().show_tab(Tab::Plot3d);
+        h.run_steps(4);
+        let expected_points: usize = plotted.iter().map(|s| s.points.len()).sum();
+        assert!(expected_points > 0);
+        assert_eq!(hwacha::plot3d::geometry(&h.ctx, "lines").len(), expected_points);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The y range the stochastic plot shows.
@@ -116,7 +170,7 @@ fn view(h: &Harness<'_, HwachaApp>) -> [f64; 2] { h.ctx.data(|d| d.get_temp(egui
 fn graph_options_fix_y_axis() {
     let dir = std::env::temp_dir().join(format!("hwacha-ssa-y-{}", std::process::id()));
     let mut h = stochastic_panel(&dir);
-    run_ensemble(&mut h);
+    run_stochastic(&mut h, 1);
     h.get_by_label("Graph options").click();
     h.run_steps(3);
     h.get_by_label("Axes").click();
@@ -134,7 +188,7 @@ fn graph_options_fix_y_axis() {
     }
     let p = h.state_mut().project_mut().unwrap();
     assert!(p.y_fixed && [p.y_min, p.y_max] == [-5.0, 70.0], "{} {} {}", p.y_fixed, p.y_min, p.y_max);
-    run_ensemble(&mut h);
+    run_stochastic(&mut h, 1);
     assert_eq!(view(&h), [-5.0, 70.0]);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -144,7 +198,7 @@ fn graph_options_fix_y_axis() {
 fn graph_options_grid() {
     let dir = std::env::temp_dir().join(format!("hwacha-ssa-grid-{}", std::process::id()));
     let mut h = stochastic_panel(&dir);
-    run_ensemble(&mut h);
+    run_stochastic(&mut h, 1);
     h.get_by_label("Graph options").click();
     h.run_steps(3);
     h.get_by_label("Grid").click();
@@ -168,9 +222,9 @@ fn panel_snapshot() {
     }
     h.get_by_label("Random seed").click();
     steps_until(&mut h, "the seed field", |h| h.query_all_by_label("Seed").next().is_some());
-    h.get_by_label("Run stochastic").click();
-    steps_until(&mut h, "the ensemble", |h| h.query_by_label("Stochastic, 100 repeats, seed 0").is_some());
-    assert!(h.state().shows(Tab::Plot));
+    set_repeats(&mut h, 100);
+    run_stochastic(&mut h, 100);
+    h.get_by_label("Stochastic, 100 repeats, seed 0");
     h.snapshot_options("stochastic_dark", &SnapshotOptions::new().max_failed_pixels(400));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -192,16 +246,16 @@ fn plotting_switches_between_last_results_without_running() {
 
     h.get_by_label("Stochastic").click();
     steps_until(&mut h, "empty stochastic plot", |h| h.query_by_label_contains("No plot yet").is_some());
-    run_ensemble(&mut h);
-    let mean = curve(&h, "[A] mean");
+    run_stochastic(&mut h, 1);
+    let trajectory = curve(&h, "A");
     let n = h.state_mut().project_mut().unwrap().history.len();
 
     h.get_by_label("Time Course").click();
     steps_until(&mut h, "previous ODE plot", |h| h.query_by_label("Time Course (ODE)").is_some());
     assert_eq!(curve(&h, "A"), ode);
     h.get_by_label("Stochastic").click();
-    steps_until(&mut h, "previous stochastic plot", |h| h.query_by_label_contains("Stochastic, 100 repeats").is_some());
-    assert_eq!(curve(&h, "[A] mean"), mean);
+    steps_until(&mut h, "previous stochastic plot", |h| h.query_by_label_contains("Stochastic, 1 repeats").is_some());
+    assert_eq!(curve(&h, "A"), trajectory);
     assert!(h.state().shows(Tab::Plot));
     assert!(!h.state_mut().is_busy());
     assert_eq!(h.state_mut().project_mut().unwrap().history.len(), n);
@@ -213,7 +267,8 @@ fn history_replays_random_seed_and_keeps_only_settings() {
     let dir = std::env::temp_dir().join(format!("hwacha-ssa-history-{}", std::process::id()));
     let mut h = stochastic_panel(&dir);
     h.state_mut().project_mut().unwrap().x_axis = "B".into();
-    run_ensemble(&mut h);
+    set_repeats(&mut h, 100);
+    run_stochastic(&mut h, 100);
     let mean = curve(&h, "[A] mean");
     let (summary, seed) = {
         let entry = &h.state_mut().project_mut().unwrap().history[0];
@@ -228,7 +283,7 @@ fn history_replays_random_seed_and_keeps_only_settings() {
     steps_until(&mut h, "restored stochastic settings", |h| h.query_all_by_label("Seed").next().is_some());
     assert!(h.state().shows(Tab::Plot));
     assert!(h.query_by_label_contains("No plot yet").is_some());
-    run_ensemble(&mut h);
+    run_stochastic(&mut h, 100);
     assert!(h.query_by_label(&title).is_some());
     assert_eq!(curve(&h, "[A] mean"), mean);
 

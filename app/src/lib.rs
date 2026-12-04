@@ -1,5 +1,4 @@
 //! Hwacha's native shell: eframe + egui-elegance, engine called in process.
-pub mod annotate;
 pub mod app;
 pub mod biomodels;
 mod editor;

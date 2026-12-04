@@ -15,11 +15,16 @@ const UNIPROT: &str = "https://rest.uniprot.org/uniprotkb/search";
 pub type Fetch = fn(&str, &[(&str, &str)]) -> Result<Value, String>;
 
 pub fn fetch(url: &str, query: &[(&str, &str)]) -> Result<Value, String> {
-    let agent = ureq::Agent::config_builder().timeout_global(Some(TIMEOUT)).build().new_agent();
-    let mut r = agent.get(url).query_pairs(query.iter().copied())
-        .header("Accept", "application/json").header("User-Agent", "hwacha").call().map_err(|e| e.to_string())?;
-    let body = r.body_mut().read_to_string().map_err(|e| e.to_string())?;
+    let body = fetch_text(url, query, "application/json")?;
     hwacha_engine::serde_json::from_str(&body).map_err(|e| e.to_string())
+}
+
+/// GET a public annotation database response using the same TLS client and timeout.
+pub fn fetch_text(url: &str, query: &[(&str, &str)], accept: &str) -> Result<String, String> {
+    let agent = ureq::Agent::config_builder().timeout_global(Some(TIMEOUT)).build().new_agent();
+    let mut response = agent.get(url).query_pairs(query.iter().copied())
+        .header("Accept", accept).header("User-Agent", "hwacha").call().map_err(|e| e.to_string())?;
+    response.body_mut().read_to_string().map_err(|e| e.to_string())
 }
 
 /// identifiers.org URI for a raw id from OLS/UniProt (CHEBI_17234, CHEBI:17234, GO:0006096, P12345).

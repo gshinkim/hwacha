@@ -9,6 +9,7 @@ use elegance::{
     SegmentedControl, Select, Slider, TextInput, Theme, glyphs,
 };
 use hwacha_engine::NamedMatrix;
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// A number box: on Enter / focus loss the text is checked; a bad value is refused with a reason
@@ -243,7 +244,7 @@ fn graph_options(ui: &mut egui::Ui, id: &str, p: &mut crate::project::Project, f
                             }
                             if scan {
                                 ui.add(Select::new("scan_colors", &mut p.scan_colors).options(workspaces::SCAN_GRADIENTS.iter().enumerate().map(|(i, g)| (i, g.0)))
-                                    .label("Scan colours")).on_hover_text("First scan value at the start, last at the end. Each variable has its own dash style.");
+                                    .label("Scan colours")).on_hover_text("First scan value at the start, last at the end.");
                             }
                         });
                         // one row per curve: its colour, width and dash; data markers take their curve's colour
@@ -361,20 +362,21 @@ impl State {
         let pal = Theme::current(ui.ctx()).palette;
         // the panel is chosen on the toolbar (#4)
         if self.task != Task::History {
-            if self.run.is_some() {
+            let slider_refresh = self.task == Task::TimeCourse && self.run.as_ref().is_some_and(|r| r.slider_refresh);
+            if self.run.is_some() && !slider_refresh {
                 if crate::jobs::stop_clicked(&ui.add(Button::icon_text(glyphs::STOP, "Stop").accent(Accent::Red).full_width()).on_hover_text("Cancel the run (⌘.)")) { self.push(Action::Stop); }
                 if let Some((d, t)) = self.progress { ui.add(ProgressBar::new(d as f32 / t as f32).text(format!("{d} of {t}"))); }
             } else {
                 let label = match self.task { Task::TimeCourse => "Simulate", Task::Stochastic => "Run stochastic", Task::Steady => "Compute", _ => "Run Scan" };
-                let button = Button::icon_text(glyphs::PLAY, label).full_width();
+                let button = Button::icon_text(glyphs::PLAY, label).full_width().enabled(!slider_refresh);
                 let button = if self.task == Task::Stochastic {
                     let why = self.project.as_ref().unwrap().stochastic.run_settings().err();
                     button.accent(Accent::Green).enabled(why.is_none()).disabled_reason(why)
                 } else { button };
                 if ui.add(button).on_hover_text("Run (⌘↵)").clicked() { self.push(Action::Run); }
-                if self.task == Task::TimeCourse && ui.add(Button::icon_text(glyphs::REFRESH, "Reset").outline().full_width())
+                if self.task == Task::TimeCourse && ui.add(Button::icon_text(glyphs::REFRESH, "Reset").outline().full_width().enabled(!slider_refresh))
                     .on_hover_text("Simulate again from the model's initial conditions").clicked() {
-                    self.start_with_reset(Task::TimeCourse, true);
+                    self.start_run(Task::TimeCourse, true, false);
                 }
             }
         }
@@ -382,7 +384,7 @@ impl State {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.task {
             Task::TimeCourse => { self.time_fields(ui, "tc"); self.y_axis(ui, true); }
             Task::Stochastic => {
-                let seed = self.stochastic.as_ref().and_then(|(t, _)| t.seed);
+                let seed = self.stochastic.as_ref().and_then(|(t, _, _)| t.seed);
                 self.project.as_mut().unwrap().stochastic.controls(ui, self.run.is_some(), seed);
                 self.y_axis(ui, true);
             }
@@ -587,8 +589,7 @@ impl State {
                 ui.add(TextInput::new(&mut self.slider_filter).hint("Filter parameters…").desired_width(ui.available_width()).id_salt("sfilter")).accessible_name("Filter sliders");
             });
         });
-        if p.sliders.is_empty() { ui.label(RichText::new("Parameters and boundary species get a slider when the model loads.").color(pal.text_muted)); }
-        else if !ok { ui.label(RichText::new("Sliders of the last model that loaded; fix the model error to use them.").color(pal.text_muted)); }
+        if !ok && !p.sliders.is_empty() { ui.label(RichText::new("Sliders of the last model that loaded; fix the model error to use them.").color(pal.text_muted)); }
         // above the list (#37): below a long list it scrolled out of sight
         if !addable.is_empty() || !p.sliders.is_empty() {
             // wrapped, not right-aligned: in a narrow pane a right-aligned button overlapped Add
@@ -598,17 +599,19 @@ impl State {
                     ui.label(RichText::new("Add a slider for").color(pal.text_muted));
                     ui.add(Select::new("addslider", &mut self.add_slider).options(addable.iter().map(|(n, l, _)| (n.clone(), l.clone()))).width(180.0))
                         .accessible_name("Value to add a slider for");
-                    if ui.add(Button::icon(glyphs::PLUS, "Add slider").outline()).clicked() {
-                        if let Some((n, l, v)) = addable.iter().find(|a| a.0 == self.add_slider) {
-                            let (lo, hi) = range_for(*v);
-                            p.sliders.push(crate::project::SliderState { name: n.clone(), label: l.clone(), value: *v, min: lo, max: hi, model_value: *v });
-                            p.no_slider.retain(|x| x != n);
+                    let add = ui.add(Button::icon(glyphs::PLUS, "Add slider").outline()).clicked();
+                    let all = ui.add(Button::new("Add All").outline()).clicked();
+                    if add || all {
+                        for (name, label, value) in addable.iter().filter(|(name, _, _)| all || *name == self.add_slider) {
+                            let (min, max) = range_for(*value);
+                            p.sliders.push(crate::project::SliderState { name: name.clone(), label: label.clone(), value: *value, min, max, model_value: *value });
                         }
+                        if all { self.slider_filter.clear(); }
                     }
                 }
                 // #40: one click instead of an X per slider
                 if !p.sliders.is_empty() && ui.add(Button::icon_text(glyphs::TRASH, "Remove All").outline()).clicked() {
-                    while !p.sliders.is_empty() { rerun |= p.remove_slider(0); }
+                    rerun |= p.sliders.drain(..).any(|s| s.value != s.model_value);
                 }
             });
         }
@@ -658,7 +661,7 @@ impl State {
         if let Some(i) = remove { rerun |= p.remove_slider(i); }
         if reload { self.model_changed(0.0); }
         if hide { self.push(Action::ToggleSliders); }
-        if rerun && self.task != Task::Stochastic { self.start(Task::TimeCourse); }
+        if rerun && self.task != Task::Stochastic { self.start_run(Task::TimeCourse, false, true); }
     }
 
     /// (x label, series) of the current outcome, as the Plotting tab draws it.
@@ -675,10 +678,10 @@ impl State {
         let mut s: Vec<Series> = t.columns.iter().enumerate().filter(|(i, c)| *i != x && *i != 0 && shown(c)).map(|(i, c)| {
             let pts = xs.iter().zip(t.column(i)).filter(|(a, b)| a.is_finite() && b.is_finite()).map(|(a, b)| [*a, b]).collect();
             if per == 0 { return Series::line(c.clone(), pts); }
-            // time-course scan: every variable on the chosen gradient across the scan values, told apart by dash (#44) (the 3D view still uses the slot); legend reads "[k1=0.1] S1"
+            // time-course scan: every variable on the chosen gradient across the scan values; legend reads "[k1=0.1] S1"
             let name = c.rsplit_once(" [").map_or(c.clone(), |(v, k)| format!("[{k} {v}"));
             let g = self.project.as_ref().map_or(0, |p| p.scan_colors);
-            Series { rgb: Some(workspaces::scan_color(g, (i - 1) / per, (t.columns.len() - 1) / per)), ..Series::line(name, pts).styled((i - 1) / per, ((i - 1) % per % 3) as u8) }
+            Series { rgb: Some(workspaces::scan_color(g, (i - 1) / per, (t.columns.len() - 1) / per)), ..Series::line(name, pts).styled((i - 1) / per, 0) }
         }).map(|mut s: Series| {
             if let Some(p) = &self.project {
                 s.width = p.line_width;
@@ -749,20 +752,12 @@ impl State {
         self.plot_rect = egui::Rect::from_min_max(top, ui.min_rect().max);
     }
 
-    /// The result the Plotting tab shows, as a table (Text View, Copy, Export CSV): the last stochastic run while the
-    /// Stochastic panel is selected, else the last ODE time course or scan.
-    pub(crate) fn shown_table(&self) -> Option<sim::Table> {
-        if self.task == Task::Stochastic {
-            return self.stochastic.as_ref().map(|(tc, _)| sim::Table { columns: tc.column_names.clone(), rows: tc.rows.clone() });
-        }
-        self.outcome.as_ref().and_then(Outcome::table).cloned()
-    }
-
+    /// The selected stochastic series and their graph options, shared by the Plotting and 3D tabs.
     pub(crate) fn stochastic_series(&self) -> (String, Vec<Series>, Vec<Series>) {
-        let (Some((tc, steps)), Some(p)) = (&self.stochastic, &self.project) else { return Default::default() };
+        let (Some((tc, settings, _)), Some(p)) = (&self.stochastic, &self.project) else { return Default::default() };
         let x = tc.column_names.iter().find(|c| **c == p.x_axis).map_or("time", String::as_str);
         let dark = workspaces::plot_dark(&self.runner.egui);
-        let mut series = stochastic::series(tc, x, p.stochastic.display(*steps), dark);
+        let mut series = stochastic::series(tc, x, p.stochastic.display(settings.stochastic.as_ref().is_some_and(|run| !run.fixed_grid)), dark);
         let selection = self.selection();
         series.retain(|s| selection.iter().any(|v| v == stochastic::variable(s)));
         let mut rows = stochastic::style(&mut series, p);
@@ -774,7 +769,7 @@ impl State {
     }
 
     fn stochastic_plot(&mut self, ui: &mut egui::Ui) {
-        let Some((tc, _)) = &self.stochastic else { return Self::empty(ui, "No plot yet. Press Run stochastic (⌘↵).") };
+        let Some((tc, _, _)) = &self.stochastic else { return Self::empty(ui, "No plot yet. Press Run stochastic (⌘↵).") };
         let repeats = tc.replicates.unwrap_or(1);
         let suffix = if tc.cancelled == Some(true) { " (stopped early)" } else { "" };
         ui.label(RichText::new(format!("Stochastic, {repeats} repeats, seed {}{suffix}", tc.seed.unwrap_or(0))).strong());
@@ -787,14 +782,22 @@ impl State {
         self.plot_rect = egui::Rect::from_min_max(top, ui.min_rect().max);
     }
 
-    /// The 3D results tab: the plotted series drawn in depth, one lane per curve.
+    /// The 3D results tab: the plotted series drawn in depth.
     pub(crate) fn plot3d_tab(&mut self, ui: &mut egui::Ui) {
         self.results_header(ui);
-        let (x, series) = self.series();
-        if series.is_empty() { return Self::empty(ui, "No plot yet. Press Simulate (⌘↵)."); }
-        let z = if matches!(self.outcome, Some(Outcome::Scan { steady: true, .. })) { "steady-state value" } else { "value" };
+        let stochastic = self.task == Task::Stochastic;
+        let (x, series) = if stochastic {
+            let (x, series, _) = self.stochastic_series();
+            (x, series)
+        } else { self.series() };
+        if series.is_empty() {
+            let message = if stochastic { "No plot yet. Press Run stochastic (⌘↵)." } else { "No plot yet. Press Simulate (⌘↵)." };
+            return Self::empty(ui, message);
+        }
+        let z = if stochastic { "molecules" }
+            else if matches!(self.outcome, Some(Outcome::Scan { steady: true, .. })) { "steady-state value" } else { "value" };
         // a time course can be drawn as a trajectory through any three result columns or floating species
-        let table = match &self.outcome { Some(Outcome::TimeCourse(t)) => Some(t), _ => None };
+        let table = match &self.outcome { Some(Outcome::TimeCourse(t)) if !stochastic => Some(t), _ => None };
         // time, the floating species (so the default X, Y, Z are the first three), then the other result columns
         let mut opts = vec!["time".to_string()];
         opts.extend(self.info.iter().flat_map(|i| sim::variable_groups(i).swap_remove(0).1));
@@ -804,11 +807,29 @@ impl State {
         self.plot_rect = r.rect;
         if let Some(k) = r.export { self.push(plot_action(k)); }
         // a newly chosen variable the run did not keep (unticked in Y Axis): run again with it (request() adds self.traj)
-        if r.traj != self.traj {
+        if !stochastic && r.traj != self.traj {
             let missing = r.traj.as_ref().is_some_and(|n| self.outcome.as_ref().and_then(Outcome::table).is_some_and(|t| n.iter().any(|v| !t.columns.contains(v))));
             self.traj = r.traj;
             if missing { self.start(Task::TimeCourse); }
         }
+    }
+
+    /// The table used by Text View and CSV export.
+    pub(crate) fn results_table(&self) -> Option<Cow<'_, sim::Table>> {
+        if self.task != Task::Stochastic { return self.outcome.as_ref().and_then(Outcome::table).map(Cow::Borrowed); }
+        let (tc, settings, _) = self.stochastic.as_ref()?;
+        let selection = self.selection();
+        let x = &self.project.as_ref()?.x_axis;
+        let indices: Vec<_> = tc.column_names.iter().enumerate()
+            .filter(|(i, c)| *i == 0 || *c == x || selection.contains(c))
+            .map(|(i, _)| i).collect();
+        let rows = if settings.stochastic.as_ref().is_some_and(|run| !run.fixed_grid) {
+            tc.runs.first().unwrap_or(&tc.rows)
+        } else { &tc.rows };
+        Some(Cow::Owned(sim::Table {
+            columns: indices.iter().map(|&i| tc.column_names[i].clone()).collect(),
+            rows: rows.iter().map(|row| indices.iter().map(|&i| row[i]).collect()).collect(),
+        }))
     }
 
     pub(crate) fn text_tab(&mut self, ui: &mut egui::Ui) {
@@ -817,9 +838,17 @@ impl State {
         ui.add(SegmentedControl::new(&mut i, ["Results", "Python"]).id_salt("text_view"));
         self.text_python = i == 1;
         if self.text_python { return self.python_view(ui); }
-        let Some(t) = self.shown_table() else { return Self::empty(ui, "No results yet. Press Simulate (⌘↵).") };
+        let Some(t) = self.results_table().map(Cow::into_owned) else {
+            let message = if self.task == Task::Stochastic { "No results yet. Press Run stochastic (⌘↵)." } else { "No results yet. Press Simulate (⌘↵)." };
+            return Self::empty(ui, message);
+        };
         ui.horizontal_wrapped(|ui| {
             if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Download CSV").outline()).clicked() { self.push(Action::ExportCsv); }
+            if self.task == Task::Stochastic && self.stochastic.as_ref().is_some_and(|(_, settings, _)| {
+                settings.stochastic.as_ref().is_some_and(|run| !run.fixed_grid)
+            }) {
+                ui.label("First trajectory");
+            }
             ui.label(RichText::new(format!("{} rows × {} columns", t.rows.len(), t.columns.len())).small().color(Theme::current(ui.ctx()).palette.text_muted));
             ui.label("Text size");
             let before = self.settings.text_font;
@@ -843,9 +872,13 @@ impl State {
         }
     }
 
-    /// The script Export > Python script writes, for the current model and time-course settings (#25).
+    /// Preview the script written by Export > Python script.
     fn python_view(&mut self, ui: &mut egui::Ui) {
-        let key = format!("{}\n{}", self.editor.text, self.export_payload());
+        if self.task == Task::Stochastic && self.stochastic.is_none() {
+            return Self::empty(ui, "Run a stochastic simulation to export its Python script.");
+        }
+        let (model, payload) = self.export_model("python");
+        let key = format!("{model}\n{payload}");
         if self.python.as_ref().is_none_or(|p| p.0 != key) { self.python = Some((key, self.export_job("python"))); }
         let text = match self.python.as_mut().unwrap().1.poll() {
             None => { ui.spinner(); return; }

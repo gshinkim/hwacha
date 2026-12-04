@@ -70,6 +70,23 @@ fn example_light() { shot(true, "pathway_example_light", None); }
 #[test]
 fn imported_drawing_light() { shot(true, "pathway_sbml_light", Some(&imported())); }
 
+#[test]
+fn reversible_arrowheads_start_hidden_in_the_embedded_editor() {
+    let mut pd = pd_app::PathwayApp::embedded(&egui::Context::default());
+    assert!(pd.open("model.ant", "\
+S2 -> S1+S2; k0*S2;
+S0 -> S2+S0; k1*S0;
+S1 -> S2+S2; k2*S1;
+S2 + S2 -> S0; k3*S2*S2;
+S0 + S1 -> S1; k4*S0*S1;
+S2 + S1 -> S1; k5*S2*S1;
+k0 = 21.68; k1 = 216.9; k2 = 9.04; k3 = 38.9; k4 = 5.15; k5 = 43.5;
+S0 = 1.0; S1 = 5.0; S2 = 9.0;
+"));
+    assert_eq!(pd.view().model().reactions().len(), 6);
+    assert!(!pd.view().show_reversible);
+}
+
 /// Issue #2: a diagram arranged in the Pathway tab (one node moved, resized and recoloured, then
 /// "Apply to model") is exported as SBML Layout + Render and, imported again, opens as arranged.
 #[test]

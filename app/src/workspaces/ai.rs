@@ -419,7 +419,9 @@ impl Assistant {
 
     // ---------------------------------------------------------------- conversation
 
-    fn conversation(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx) {
+    fn conversation(&mut self, ui: &mut egui::Ui, ctx: &mut AppCtx, font: f32) {
+        let scale = font / egui::TextStyle::Body.resolve(ui.style()).size;
+        for id in ui.style_mut().text_styles.values_mut() { id.size *= scale; }
         let p = ctx.theme().palette.clone();
         if self.messages.is_empty() {
             ui.add_space(24.0);
@@ -478,7 +480,7 @@ impl Assistant {
 
     /// The card above `pill`, floating over `over` (the docked tabs): options, consent, or the
     /// conversation. Folded away, the plot behind it is fully visible.
-    pub fn card_over(&mut self, egui: &egui::Context, ctx: &mut AppCtx, pill: egui::Rect, over: egui::Rect) {
+    pub fn card_over(&mut self, egui: &egui::Context, ctx: &mut AppCtx, pill: egui::Rect, over: egui::Rect, font: f32) {
         let open = self.options_open || self.asking_consent || (self.transcript_open && !self.messages.is_empty());
         if !open { return; }
         let p = ctx.theme().palette.clone();
@@ -486,7 +488,7 @@ impl Assistant {
         let want = if self.options_open { over.height() * 0.85 } else if self.chat_height > 0.0 { self.chat_height } else { over.height() * 0.55 };
         let height = (bottom - over.top() - 8.0).min(want).max(120.0);
         let rect = egui::Rect::from_min_max(egui::pos2(pill.left(), bottom - height), egui::pos2(pill.right(), bottom));
-        self.card(egui, ctx, &p, rect, bottom - over.top() - 8.0);
+        self.card(egui, ctx, &p, rect, bottom - over.top() - 8.0, font);
     }
 
     fn pill(&mut self, ui: &mut egui::Ui, ctx: &AppCtx, p: &elegance::Palette) -> egui::Rect {
@@ -541,7 +543,7 @@ impl Assistant {
     }
 
     /// The card above the pill: options, the send-consent question, or the conversation.
-    fn card(&mut self, egui: &egui::Context, ctx: &mut AppCtx, p: &elegance::Palette, rect: egui::Rect, max: f32) {
+    fn card(&mut self, egui: &egui::Context, ctx: &mut AppCtx, p: &elegance::Palette, rect: egui::Rect, max: f32, font: f32) {
         egui::Area::new(egui::Id::unique("ai_card")).order(egui::Order::Middle).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(rect.left_bottom()).show(egui, |ui| {
             let frame = egui::Frame::NONE.fill(p.card).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(CARD_R)
                 .shadow(egui::Shadow { offset: [0, 10], blur: 32, spread: 0, color: egui::Color32::from_black_alpha(80) })
@@ -589,7 +591,7 @@ impl Assistant {
                         }
                     });
                     egui::ScrollArea::vertical().id_salt("ai_transcript").auto_shrink([false, true]).stick_to_bottom(true)
-                        .show(ui, |ui| self.conversation(ui, ctx));
+                        .show(ui, |ui| self.conversation(ui, ctx, font));
                 }).response.rect;
             if self.options_open { return; }
             // drag the card's top edge to resize the conversation (added last, so it wins the hit test)
@@ -842,7 +844,8 @@ fn math(ui: &mut egui::Ui, tex: &str, display: bool, color: egui::Color32) {
     };
     match crate::app::png_texture(ui.ctx(), &format!("math {display} {tex}"), png) {
         Some(t) => {
-            let img = egui::Image::new((t.id(), t.size_vec2() / 2.0)).tint(color).alt_text(tex);
+            let scale = egui::TextStyle::Body.resolve(ui.style()).size / 28.0;
+            let img = egui::Image::new((t.id(), t.size_vec2() * scale)).tint(color).alt_text(tex);
             if display { ui.end_row(); ui.add(img); ui.end_row(); } else { ui.add(img); }
         }
         None => { ui.label(egui::RichText::new(tex).monospace().color(color)); }

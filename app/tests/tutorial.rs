@@ -453,6 +453,7 @@ fn tutorial() {
     t.click("Always reset initial conditions");
     t.say("Drag a slider and the plot follows");
     t.click("Show sliders");
+    t.click("Add All");
     t.idle(0.4);
     let s = t.need("VM1 slider", |l| l == "VM1", |r| r.left() > 340.0 && r.width() > 60.0 && r.height() < 24.0);
     t.drag(s.lerp_inside(vec2(0.35, 0.5)), s.lerp_inside(vec2(0.7, 0.5)), 1.4);

@@ -31,6 +31,11 @@ pd-core = { git = "https://github.com/sys-bio/PathwayDesigner-rs", rev = "0732fe
 pd-export = { git = "https://github.com/sys-bio/PathwayDesigner-rs", rev = "0732fe1cf0cc591d863986979cf0132136cb69b7" }
 hwacha-validation = { path = "../engine/features/validation" }
 hwacha-sbml-import = { path = "../engine/features/sbmlimport" }
+# PathwayAnnotator (sys-bio/PathwayAnnotator @ ab6e5bb): annotation engine; knowledge pack in assets/annotate/kpack.bin, built from its data/snapshot
+kpack = { git = "https://github.com/sys-bio/PathwayAnnotator", rev = "ab6e5bb18d837d2b8f15928da7016e5948bca38a" }
+annot-engine = { git = "https://github.com/sys-bio/PathwayAnnotator", rev = "ab6e5bb18d837d2b8f15928da7016e5948bca38a" }
+annot-model = { git = "https://github.com/sys-bio/PathwayAnnotator", rev = "ab6e5bb18d837d2b8f15928da7016e5948bca38a" }
+annot-online = { git = "https://github.com/sys-bio/PathwayAnnotator", rev = "ab6e5bb18d837d2b8f15928da7016e5948bca38a" }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 egui = "0.37"
 egui-elegance = "0.21"
@@ -44,6 +49,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 rustls-rustcrypto = "0.1.0-pre.0"
 # Instant/SystemTime that also work in the browser (std's panic on wasm32); already in the tree via eframe
 web-time = "1"
+time = { version = "0.3", features = ["formatting"] }
 
 [features]
 # built-in AI assistant (Assistant tab, ai.* handlers, Skills, Layla router in Rust); build without it: --no-default-features

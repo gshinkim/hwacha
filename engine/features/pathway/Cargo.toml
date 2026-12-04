@@ -16,7 +16,7 @@ base64 = "0.22"
 ureq = { version = "3", default-features = false, features = ["gzip", "rustls-no-provider", "rustls-webpki-roots"] } # TLS provider: rustls-rustcrypto, installed by the app (pure Rust, no ring)
 # PathwayDesigner's model, layout and SBML Layout/Render writer (same rev as app/ and vendor/pathway-designer)
 pd-core = { git = "https://github.com/sys-bio/PathwayDesigner-rs", rev = "0732fe1cf0cc591d863986979cf0132136cb69b7" }
-antimony = { package = "antimony-rs", git = "https://github.com/gshinkimchi/libroadrunner_nitro", rev = "7d82f6338c38b5ce1c75663a6fe1a2af174b0616", features = ["sbml"] }
+antimony = { package = "antimony-rs", git = "https://github.com/gshinkimchi/libroadrunner_nitro", rev = "a678c59731dac24873cfb9d0caf94163087dd536", features = ["sbml"] }
 
 [dev-dependencies]
 regex = "1"

@@ -64,7 +64,6 @@ pub struct HistoryEntry {
 pub struct RunSettings {
     pub time_course: TimeCourseSettings,
     pub sliders: Vec<SliderState>,
-    pub no_slider: Vec<String>,
     pub selection: Vec<String>,
     pub x_axis: String,
     pub trajectory: Option<[String; 3]>,
@@ -122,8 +121,9 @@ pub struct Project {
     /// into `datasets` when the project opens, never written
     #[serde(skip_serializing)]
     pub data: Option<(String, serde_json::Value)>,
-    /// parameters whose slider the user removed: not given one again when the model reloads
-    pub no_slider: Vec<String>,
+    /// Consume the retired slider exclusion list when opening projects saved before sliders were opt-in.
+    #[serde(rename = "no_slider", skip_serializing)]
+    _legacy_no_slider: Option<serde::de::IgnoredAny>,
     /// Each workspace as the user left it (`Workspace::state`), at the top level under its name ("calibration"); absent = none
     #[serde(flatten)]
     pub workspaces: std::collections::BTreeMap<String, serde_json::Value>,
@@ -132,14 +132,13 @@ impl Default for Project {
     fn default() -> Self {
         Project { id: String::new(), name: String::new(), created: 0, updated: 0, model: STARTER.into(), time_course: Default::default(),
                   scan: Default::default(), stochastic: Default::default(), selection: vec![], x_axis: "time".into(), sliders: vec![], history: vec![],
-                  line_width: 2.0, colors: Default::default(), line_styles: Default::default(), y_fixed: false, y_min: 0.0, y_max: 1.0, axis_titles: Default::default(), log_x: false, log_y: false, grid: true, grid_strength: 1.0, grid_x: true, grid_y: true, grid_minor_x: true, grid_minor_y: true, scan_colors: 0, datasets: vec![], data: None, no_slider: vec![], workspaces: Default::default() }
+                  line_width: 2.0, colors: Default::default(), line_styles: Default::default(), y_fixed: false, y_min: 0.0, y_max: 1.0, axis_titles: Default::default(), log_x: false, log_y: false, grid: true, grid_strength: 1.0, grid_x: true, grid_y: true, grid_minor_x: true, grid_minor_y: true, scan_colors: 0, datasets: vec![], data: None, _legacy_no_slider: None, workspaces: Default::default() }
     }
 }
 impl Project {
     /// Remove the slider at `i` and keep it off on reload; true if it was moved off its model value (the run is stale).
     pub fn remove_slider(&mut self, i: usize) -> bool {
         let s = self.sliders.remove(i);
-        if !self.no_slider.contains(&s.name) { self.no_slider.push(s.name); }
         s.value != s.model_value
     }
 }
@@ -169,6 +168,8 @@ pub struct Settings {
     pub editor_font: f32, pub auto_simulate: bool,
     /// Text View table font size (points).
     pub text_font: f32,
+    /// Assistant output font size (points).
+    pub ai_font: f32,
     /// Assistant conversation card height (points) the user dragged it to; 0 = automatic.
     pub chat_height: f32,
     /// Splitter positions: each resizable panel's size (points) by panel id ("cal_left"); absent = the panel's default.
@@ -177,7 +178,7 @@ pub struct Settings {
     pub plot_bg: Option<[u8; 3]>,
 }
 impl Default for Settings {
-    fn default() -> Self { Settings { light: false, dark_theme: DarkTheme::default(), light_theme: LightTheme::default(), last_project: None, show_sliders: false, editor_font: 13.0, auto_simulate: false, text_font: 13.0, chat_height: 0.0, splitters: Default::default(), plot_bg: None } }
+    fn default() -> Self { Settings { light: false, dark_theme: DarkTheme::default(), light_theme: LightTheme::default(), last_project: None, show_sliders: false, editor_font: 13.0, auto_simulate: false, text_font: 13.0, ai_font: 16.0, chat_height: 0.0, splitters: Default::default(), plot_bg: None } }
 }
 
 /// Summary row for the start screen.
@@ -348,7 +349,8 @@ mod tests {
         assert_eq!(serde_json::from_str::<Settings>(r#"{"editor_font":17.0}"#).unwrap().text_font, 13.0);
         let old: Settings = serde_json::from_str(r#"{"light":true,"editor_font":17.0}"#).unwrap();
         assert_eq!((old.light, old.dark_theme, old.light_theme), (true, DarkTheme::Slate, LightTheme::Frost));
-        let set = Settings { light: true, dark_theme: DarkTheme::Charcoal, light_theme: LightTheme::Paper, last_project: Some(a.id.clone()), editor_font: 17.0, auto_simulate: true, ..Default::default() };
+        assert_eq!(old.ai_font, 16.0);
+        let set = Settings { light: true, dark_theme: DarkTheme::Charcoal, light_theme: LightTheme::Paper, last_project: Some(a.id.clone()), editor_font: 17.0, ai_font: 21.0, auto_simulate: true, ..Default::default() };
         s.save_settings(&set).unwrap();
         assert_eq!(s.settings(), set);
         std::fs::remove_dir_all(dir).unwrap();
@@ -365,11 +367,13 @@ mod tests {
     #[test]
     fn remove_all_sliders() {
         let sl = |n: &str, v| SliderState { name: n.into(), label: n.into(), value: v, min: 0.1, max: 10.0, model_value: 1.0 };
-        let mut p = Project { sliders: vec![sl("a", 1.0), sl("b", 2.0)], no_slider: vec!["a".into()], ..Default::default() };
+        let mut p: Project = serde_json::from_str(r#"{"no_slider":["a"]}"#).unwrap();
+        p.sliders = vec![sl("a", 1.0), sl("b", 2.0)];
         let mut moved = false;
         while !p.sliders.is_empty() { moved |= p.remove_slider(0); }
         assert!(moved);
-        assert_eq!(p.no_slider, ["a", "b"]);
+        assert!(p.sliders.is_empty());
+        assert!(serde_json::to_value(&p).unwrap().get("no_slider").is_none());
     }
 
     /// #42: files in the user examples folder are listed after the bundled ones and load from disk.

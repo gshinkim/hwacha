@@ -5,10 +5,11 @@
 //! double-click or Reset view to go back. Projected geometry is cached and only
 //! recomputed when the data, view or canvas size changes.
 use crate::sim::Table;
-use crate::workspaces::{Series, color_of, num, series_color};
+use crate::workspaces::{Series, color_of, num};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use elegance::{Checkbox, SegmentedControl, SegmentedSize, Theme};
 use hwacha_engine::{NamedMatrix, SteadyState};
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 /// Camera angles (radians), zoom factor and on-screen pan (points), and whether the box outline is drawn
@@ -314,7 +315,9 @@ fn draw(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, st: &mut St, src: &S
         (Source::Lines { x, z, series, .. }, _) => {
             let (x0, x1) = range(series.iter().flat_map(|s| s.points.iter().map(|p| p[0])));
             let (z0, z1) = range(series.iter().flat_map(|s| s.points.iter().map(|p| p[1])));
-            (Axis { title: x.to_string(), cats: vec![], lo: x0, hi: x1 }, Axis { title: "Variable".into(), cats: series.iter().map(|s| s.name.clone()).collect(), lo: 0.0, hi: 0.0 },
+            let mut seen = HashSet::new();
+            let names = series.iter().filter(|s| seen.insert(&s.name)).map(|s| s.name.clone()).collect();
+            (Axis { title: x.to_string(), cats: vec![], lo: x0, hi: x1 }, Axis { title: "Variable".into(), cats: names, lo: 0.0, hi: 0.0 },
              Axis { title: z.to_string(), cats: vec![], lo: z0, hi: z1 }, [1.0, 0.8, 0.7])
         }
         (_, Some(m)) => {
@@ -363,11 +366,13 @@ fn draw(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, st: &mut St, src: &S
         match (src, m) {
             (Source::Lines { series, .. }, _) => {
                 let mut order: Vec<usize> = (0..series.len()).collect();
-                let yd = |i: usize| depth([0.0, ay.map(i as f64, e[1]), 0.0]);
+                // Replicates with the same label share a lane.
+                let lanes: HashMap<_, _> = ay.cats.iter().enumerate().map(|(i, name)| (name, ay.map(i as f64, e[1]))).collect();
+                let y: Vec<_> = series.iter().map(|s| lanes[&s.name]).collect();
+                let yd = |i: usize| depth([0.0, y[i], 0.0]);
                 order.sort_by(|a, b| yd(*b).total_cmp(&yd(*a)));
                 g.lines = order.into_iter().map(|i| {
-                    let y = ay.map(i as f64, e[1]);
-                    (i, series[i].points.iter().map(|p| to_screen([ax.map(p[0], e[0]), y, az.map(p[1].clamp(az.lo, az.hi), e[2])])).collect())
+                    (i, series[i].points.iter().map(|p| to_screen([ax.map(p[0], e[0]), y[i], az.map(p[1].clamp(az.lo, az.hi), e[2])])).collect())
                 }).collect();
             }
             (Source::Path { pts, .. }, _) => {
@@ -422,7 +427,7 @@ fn draw(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, st: &mut St, src: &S
     // data
     if let (Source::Lines { series, .. }, None) = (src, m) {
         for (i, pts) in &st.geo.lines {
-            let col = series_color(series[*i].color.unwrap_or(*i), dark);
+            let col = color_of(&series[*i], *i, dark);
             painter.add(egui::Shape::line(pts.clone(), Stroke::new(1.8, col)));
         }
     }
@@ -496,7 +501,7 @@ fn draw(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, st: &mut St, src: &S
     match (src, best.1) {
         (Source::Lines { series, x, z, .. }, Some((i, j, p))) => {
             let pt = series[i].points[j];
-            painter.circle(p, 4.0, series_color(series[i].color.unwrap_or(i), dark), Stroke::new(1.5, pal.text));
+            painter.circle(p, 4.0, color_of(&series[i], i, dark), Stroke::new(1.5, pal.text));
             read = Some(format!("{}\n{x} = {}\n{z} = {}", series[i].name, num(pt[0]), num(pt[1])));
         }
         (Source::Path { names, pts, color }, Some((_, j, p))) => {

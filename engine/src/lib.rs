@@ -21,6 +21,7 @@
 //! assert!((out["S1"].as_f64().unwrap() - 10.0 * (-2.0f64).exp()).abs() < 1e-4);
 //! assert_eq!(ctx.with_model(|rr| Ok(rr.reaction_ids())).unwrap(), vec!["J1"]);  // the shared model, briefly
 //! ```
+pub mod annotation_terms;
 mod interaction;
 mod session;
 

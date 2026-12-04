@@ -163,18 +163,23 @@ fn steady_state_tab_dark() {
     h.snapshot_options("steady_dark", &SnapshotOptions::new().max_failed_pixels(400));
 }
 
-#[test]
-fn parameter_scan_light() {
-    let mut h = harness("scan", true);
+fn scan_example(tag: &str) -> Harness<'static, HwachaApp> {
+    let mut h = harness(tag, true);
     settle(&mut h);
     h.state_mut().load_example("Simple Three Step Pathway");
     settle(&mut h);
     h.state_mut().run_task(Task::Scan);
     settle(&mut h);
     assert_eq!(h.state().run_error(), None);
+    h
+}
+
+#[test]
+fn parameter_scan_solid_lines_and_selection() {
+    let mut h = scan_example("scan-series");
     // default scan: first parameter, 5 values -> 5 curves per plotted species
     assert_eq!(h.state().plotted().len() % 5, 0);
-    // every variable on the chosen gradient (#44): first scan value at its start, last at its end; variables told apart by dash
+    // every variable on the chosen gradient (#44): first scan value at its start, last at its end; curves are solid by default
     let rgb = |x: u32| Some(egui::Color32::from_rgb((x >> 16) as u8, (x >> 8) as u8, x as u8));
     let g = hwacha::workspaces::SCAN_GRADIENTS;
     for k in [0, g.len() - 1] {
@@ -182,9 +187,9 @@ fn parameter_scan_light() {
         let s = h.state().plotted();
         let per = s.len() / 5;
         let tab = g[k].1;
+        assert!(s.iter().all(|s| s.dash == 0));
         for v in 0..per {
             assert_eq!((s[v].rgb, s[4 * per + v].rgb), (rgb(tab[0]), rgb(tab[tab.len() - 1])), "{}", s[v].name);
-            assert_eq!(s[v].dash as usize, v % 3);
         }
     }
     h.state_mut().project_mut().unwrap().scan_colors = 0;
@@ -194,7 +199,11 @@ fn parameter_scan_light() {
     h.state_mut().project_mut().unwrap().selection = vec![first.clone()];
     let s = h.state().plotted();
     assert!(s.len() == 5 && s.len() < all && s.iter().all(|s| s.name.ends_with(&format!("] {first}"))), "{:?}", s.iter().map(|s| &s.name).collect::<Vec<_>>());
-    h.state_mut().project_mut().unwrap().selection = vec![];
+}
+
+#[test]
+fn parameter_scan_light() {
+    let mut h = scan_example("scan");
     h.state_mut().show_tab(Tab::Plot);
     h.state_mut().hide_run_time();
     h.run_steps(6);
@@ -226,6 +235,9 @@ fn model_error_shown_with_line() {
     let mut h = harness("err", false);
     settle(&mut h);
     h.get_by_label("Show sliders").click();
+    h.run_steps(2);
+    h.get_by_label("Add slider").click();
+    h.run_steps(2);
     let good = h.state().editor_text().to_string();
     h.state_mut().set_editor_text("A -> B; k*A\nk = 0.5\nA = = 10\n");
     settle(&mut h);
@@ -360,6 +372,8 @@ fn history_restores_slider_values_and_repeats_the_ode_run() {
     settle(&mut h);
     h.get_by_label("Show sliders").click();
     h.run_steps(4);
+    h.get_by_label("Add slider").click();
+    h.run_steps(2);
     let set_slider = |h: &mut Harness<'_, HwachaApp>, text: &str| {
         h.get_by_label("k value").focus();
         h.run_steps(2);
@@ -367,6 +381,9 @@ fn history_restores_slider_values_and_repeats_the_ode_run() {
         h.get_by_label("k value").type_text(text);
         h.run_steps(2);
         h.key_press(egui::Key::Enter);
+        // A slider-triggered job keeps the Simulate button in place while it runs.
+        h.get_by_label("Simulate");
+        assert!(h.query_by_label("Stop").is_none());
         settle(h);
     };
     let points = |h: &Harness<'_, HwachaApp>| h.state().plotted().into_iter().find(|s| s.name == "A").unwrap().points;
@@ -427,6 +444,9 @@ fn history_restores_scan_and_steady_state_results() {
     settle(&mut h);
     h.state_mut().set_editor_text("A -> B; k*A\nB -> A; kr*B\nk = 0.5\nkr = 0.2\nA = 10\nB = 0\n");
     settle(&mut h);
+    h.get_by_label("Show sliders").click();
+    h.run_steps(2);
+    h.get_by_label("Add slider").click();
     let p = h.state_mut().project_mut().unwrap();
     p.scan.parameter = "k".into();
     p.scan.use_list = true;
@@ -477,28 +497,22 @@ fn sliders_closed_by_default_and_chosen() {
     h.state_mut().set_editor_text("A -> B; k*A + j\nk = 0.5\nj = 0\nA = 10\nB = 0\n");
     settle(&mut h);
     let sliders = |h: &mut Harness<'_, HwachaApp>| h.state_mut().project_mut().unwrap().sliders.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
-    assert_eq!(sliders(&mut h), ["k", "j"]);
+    assert!(sliders(&mut h).is_empty());
     assert!(h.query_by_label("Copy Slider Values to Model").is_none(), "closed by default");
     h.get_by_label("Show sliders").click();
     h.run_steps(2);
-    assert!(h.query_by_label("Copy Slider Values to Model").is_some());
+    h.get_by_label("Add slider").click();
+    h.run_steps(2);
+    assert_eq!(sliders(&mut h), ["k"]);
+    h.get_by_label("Add All").click();
+    h.run_steps(2);
+    assert_eq!(sliders(&mut h), ["k", "j", "init([A])", "init([B])"]);
     h.get_by_label("Remove k slider").click();
     h.run_steps(2);
-    assert_eq!(sliders(&mut h), ["j"]);
-    // a reload keeps it off; Add brings it back
+    assert_eq!(sliders(&mut h), ["j", "init([A])", "init([B])"]);
     h.state_mut().set_editor_text("A -> B; k*A + j\nk = 0.5\nj = 0\nA = 9\nB = 0\n");
     settle(&mut h);
-    assert_eq!(sliders(&mut h), ["j"], "a removed slider stays removed");
-    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Value to add a slider for").click();
-    h.run_steps(2);
-    h.get_by_label("k").click();
-    h.run_steps(2);
-    h.get_by_label("Add slider").click();
-    settle(&mut h);
-    assert_eq!(sliders(&mut h), ["j", "k"]);
-    h.state_mut().set_editor_text("A -> B; k*A + j\nk = 0.5\nj = 0\nA = 10\nB = 0\n");
-    settle(&mut h);
-    assert_eq!(sliders(&mut h), ["k", "j"]);
+    assert_eq!(sliders(&mut h), ["j", "init([A])", "init([B])"], "reload preserves the chosen sliders");
     // #40: one button removes them all, and they stay off on reload
     h.get_by_label("Remove All").click();
     settle(&mut h);
@@ -583,20 +597,27 @@ fn checkboxes_drive_the_plot() {
     assert!(names(&h).is_empty(), "nothing checked plots nothing, not every species: {:?}", names(&h));
 }
 
-/// #33: the editor font size steps with − / + buttons.
+/// The editor and AI font sizes have independent − / + controls.
 #[test]
 fn font_size_spin_buttons() {
     let mut h = harness("fontspin", false);
     settle(&mut h);
     h.get_by_label("Preferences").click();
     h.run_steps(20);
-    h.get_by_label("+").click();
+    h.query_all_by_label("+").next().unwrap().click();
     h.run_steps(2);
     assert_eq!(h.state_mut().settings_mut().editor_font, 14.0);
-    h.get_by_label("−").click();
-    h.get_by_label("−").click();
+    h.query_all_by_label("−").next().unwrap().click();
+    h.query_all_by_label("−").next().unwrap().click();
     h.run_steps(2);
     assert_eq!(h.state_mut().settings_mut().editor_font, 12.0);
+    #[cfg(feature = "assistant")]
+    {
+        h.query_all_by_label("+").last().unwrap().click();
+        h.run_steps(2);
+        let settings = h.state_mut().settings_mut();
+        assert_eq!((settings.editor_font, settings.ai_font), (12.0, 17.0));
+    }
 }
 
 /// Text View: the table's text size steps with − / + and is kept in the settings.

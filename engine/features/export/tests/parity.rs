@@ -116,6 +116,22 @@ fn python_script_parity() {
 }
 
 #[test]
+fn python_gillespie_event_times() {
+    let ctx = Ctx::for_source(&fx("m1.ant")).unwrap();
+    let script = call("export.python", &ctx, json!({
+        "startTime": 0.0, "endTime": 2.0, "numberOfPoints": 400, "selections": ["S1", "S2"],
+        "stochastic": {"seed": u64::MAX - 1, "repeats": 3, "fixedGrid": false},
+        "values": [["k1", 0.4]]
+    })).unwrap();
+    let code = script["python"].as_str().unwrap();
+    for line in ["r.timeCourseSelections = ['time', \"S1\", \"S2\"]", "r[\"init(k1)\"] = 0.4",
+        "for i in range(3):\n    r.reset()", "seed = (18446744073709551614 + i) % (2**64)",
+        "r.setSeed(seed)", "r.gillespie(0.0, 2.0)"] {
+        assert!(code.contains(line), "{code}");
+    }
+}
+
+#[test]
 fn sedml_details_and_errors() {
     let ctx = Ctx::for_source(&fx("m1.ant")).unwrap();
     let tc = json!({"startTime": 0, "endTime": 5, "numberOfPoints": 51, "selections": ["S1", "S2", "J1"]});
@@ -203,4 +219,25 @@ fn annotate_live() {
     if r["offline"] == true { println!("annotate live SKIPPED (offline: {})", r["error"]); return; }
     assert!(r["results"].as_array().unwrap().iter().any(|x| x["uri"] == "http://identifiers.org/CHEBI:17234"), "{r}");
     println!("annotate live OK: {} results", r["results"].as_array().unwrap().len());
+}
+
+#[test]
+fn omex_contains_the_annotated_sbml() {
+    let source = r#"model example()
+  species ATP; ATP = 1;
+  ATP identity "https://identifiers.org/CHEBI:15422";
+  ATP.sboTerm = 247;
+  model notes "Example notes";
+  model creator1.familyName "Curator";
+end
+"#;
+    let ctx = Ctx::for_source(source).unwrap();
+    let sbml = sbml_of(&ctx).unwrap();
+    let bytes = omex_bytes(&ctx, &json!({})).unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut model = String::new();
+    archive.by_name("model.xml").unwrap().read_to_string(&mut model).unwrap();
+    assert_eq!(model, sbml);
+    assert!(sbml.contains("meta_ATP") && sbml.contains("CHEBI:15422"));
+    assert!(sbml.contains("Example notes") && sbml.contains("Curator"));
 }

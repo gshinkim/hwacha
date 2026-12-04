@@ -49,7 +49,7 @@ impl Default for Preferences {
             show_null_species: true,
             write_functions_in: false,
             selected_reaction: SELECTED_REACTION,
-            show_reversible: true,
+            show_reversible: false,
             show_grid: false,
             snap_to_grid: false,
             layout_method: LayoutMethod::Stress,

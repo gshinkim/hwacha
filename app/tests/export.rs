@@ -241,4 +241,36 @@ fn python_export_in_text_view() {
     assert!(text.contains("te.loada(model)") && text.contains("S1"), "{text}");
     h.get_by_label("Copy");
     h.get_by_label("Save .py");
+
+    for repeats in [1, 100] {
+        if repeats > 1 {
+            h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Repeats").focus();
+            h.step();
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+            h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Repeats").type_text(&repeats.to_string());
+            h.run_steps(2);
+        }
+        h.state_mut().0.run_task(Task::Stochastic);
+        settle(&mut h);
+        assert_eq!(h.state().0.run_error(), None);
+        let project = h.state_mut().0.project_mut().unwrap();
+        let run = project.history[0].settings.as_ref().unwrap().stochastic.as_ref().unwrap();
+        assert_eq!(run.repeats, repeats);
+        let seed = run.seed;
+        h.state_mut().0.show_tab(Tab::Text);
+        h.step();
+        let mut script = None;
+        for _ in 0..300 {
+            h.step();
+            script = h.query_all(By::new().predicate(|n| n.value().is_some_and(|v| {
+                v.contains("r.gillespie(0.0, 20.0, 201)") && v.contains(&format!("range({repeats})"))
+                    && v.contains(&format!("seed = ({seed} + i)"))
+            }))).filter_map(|n| n.value()).max_by_key(String::len);
+            if script.is_some() { break; }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let script = script.unwrap_or_else(|| panic!("Python view did not show the completed Gillespie run with {repeats} repeats"));
+        let selections = script.lines().find(|line| line.starts_with("r.timeCourseSelections")).unwrap();
+        assert!(selections.contains("\"S1\"") && !selections.contains("[S1]") && !selections.contains(" sd"), "{selections}");
+    }
 }

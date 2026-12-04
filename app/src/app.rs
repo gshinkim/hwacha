@@ -27,7 +27,7 @@ pub enum ModelStatus { Empty, Loading, Loaded, Error(String) }
 pub(crate) enum Action {
     NewProject, Import, BioModels, ExportAnt, Export(&'static str), ExportCsv, ExportPng, ExportPdf, CopyPng, CloseProject, OpenProject(String),
     DeleteProject(String), Run, RunTask(Task), Stop, SetTask(Task), ToggleSliders, ToggleTheme, LoadExample(usize),
-    Restore(usize, bool), About, Prefs, Url(&'static str), ShowTab(Tab), OpenExamples, AddExample, Annotate,
+    Restore(usize, bool), About, Prefs, Url(&'static str), ShowTab(Tab), OpenExamples, AddExample,
 }
 
 enum RunOutput {
@@ -38,6 +38,7 @@ enum RunOutput {
 pub(crate) struct Running {
     job: Job<RunOutput>,
     pub(crate) task: Task,
+    pub(crate) slider_refresh: bool,
     model: String,
     settings: project::RunSettings,
 }
@@ -77,14 +78,15 @@ pub struct State {
     pub(crate) status: ModelStatus,
     load_job: Option<Job<ModelInfo>>,
     load_due: Option<f64>,
-    run_after_load: Option<(Task, bool)>,
+    run_after_load: Option<(Task, bool, bool)>,
     pub(crate) run: Option<Running>,
-    pub(crate) rerun: bool,
+    /// A queued time-course run, with flags for reset and slider refresh.
+    rerun: Option<(bool, bool)>,
     pub(crate) run_ms: Option<f64>,
     pub(crate) run_error: Option<String>,
     pub(crate) progress: Option<(u64, u64)>,
     pub(crate) outcome: Option<Outcome>,
-    pub(crate) stochastic: Option<(hwacha_engine::TimeCourse, bool)>,
+    pub(crate) stochastic: Option<(hwacha_engine::TimeCourse, project::RunSettings, String)>,
     continuation: Option<(Task, String)>,
     pub(crate) steady: Option<SteadyState>,
     pub(crate) fields: HashMap<String, NumField>,
@@ -104,7 +106,6 @@ pub struct State {
     pub(crate) about: bool,
     pub(crate) prefs: bool,
     pub(crate) biomodels: crate::biomodels::BioModels,
-    pub(crate) annotate: crate::annotate::Annotate,
     saved: Vec<u8>,
     /// Bit i: workspace i was drawn (could have changed) since the last save check.
     drawn: u64,
@@ -181,13 +182,13 @@ impl HwachaApp {
         let mut st = State {
             runner: Runner::new(egui), store, settings, project: None, projects: vec![], confirm_delete: None, renaming: None,
             editor: Editor::default(), examples: project::examples(), task: Task::TimeCourse, info: None, status: ModelStatus::Empty,
-            load_job: None, load_due: None, run_after_load: None, run: None, rerun: false, run_ms: None, run_error: None, progress: None, outcome: None,
+            load_job: None, load_due: None, run_after_load: None, run: None, rerun: None, run_ms: None, run_error: None, progress: None, outcome: None,
             steady: None, stochastic: None, continuation: None, fields: HashMap::new(), var_filter: String::new(), var_group: 1, slider_filter: String::new(),
             add_slider: String::new(), decimals: 4, proposal: None, workspaces, ws_view: None,
             #[cfg(feature = "assistant")]
             assistant: Default::default(),
             plot_rect: egui::Rect::NOTHING,
-            about: false, prefs: false, biomodels: Default::default(), annotate: Default::default(), saved: vec![], drawn: 0, last_save_check: 0.0, pending: vec![], exports: vec![], python: None, text_python: false, text_sel: Default::default(), text_anchor: 0, focus_tab: None, traj: None,
+            about: false, prefs: false, biomodels: Default::default(), saved: vec![], drawn: 0, last_save_check: 0.0, pending: vec![], exports: vec![], python: None, text_python: false, text_sel: Default::default(), text_anchor: 0, focus_tab: None, traj: None,
         };
         #[cfg(feature = "assistant")]
         { st.assistant.chats_dir = Some(st.store.chats_dir()); st.assistant.chat_height = st.settings.chat_height; }
@@ -319,7 +320,10 @@ impl HwachaApp {
             }
         }).response.rect;
         #[cfg(feature = "assistant")]
-        if let Some(pill) = pill { st.with_ai(ui.ctx(), |ai, ctx| ai.card_over(ui.ctx(), ctx, pill, dock.shrink(8.0))); }
+        if let Some(pill) = pill {
+            let font = st.settings.ai_font.clamp(8.0, 32.0);
+            st.with_ai(ui.ctx(), |ai, ctx| ai.card_over(ui.ctx(), ctx, pill, dock.shrink(8.0), font));
+        }
         // the conversation card's height, saved once the drag that resized it ends
         #[cfg(feature = "assistant")]
         if st.assistant.chat_height != st.settings.chat_height && !ui.ctx().input(|i| i.pointer.any_down()) {
@@ -349,7 +353,7 @@ impl State {
     fn with_ai<R>(&mut self, egui: &egui::Context, f: impl FnOnce(&mut workspaces::ai::Assistant, &mut AppCtx) -> R) -> R {
         let theme = Theme::current(egui);
         let State { assistant, editor, proposal, runner, .. } = self;
-        f(assistant, &mut AppCtx { antimony: &editor.text, theme: &theme, proposal, runner, time_course: Default::default(), graph: None, edit_model: false })
+        f(assistant, &mut AppCtx { antimony: &editor.text, theme: &theme, proposal, runner, time_course: Default::default(), graph: None, edit_model: false, model_edit: None, editor_history: (false, false), export_sbml: false })
     }
 
     /// Workspace `i`'s controls (left panel) or output (its tab), with the app as it sees it.
@@ -360,9 +364,22 @@ impl State {
         let time_course = if self.project.is_some() { self.request() } else { Default::default() };
         let State { workspaces, editor, proposal, runner, project, .. } = self;
         let graph = project.as_mut();
-        let mut ctx = AppCtx { antimony: &editor.text, theme: &theme, proposal, runner, time_course, graph, edit_model: false };
+        let mut ctx = AppCtx { antimony: &editor.text, theme: &theme, proposal, runner, time_course, graph, edit_model: false, model_edit: None, editor_history: editor.history(), export_sbml: false };
         if controls { workspaces[i].controls(ui, &mut ctx) } else { workspaces[i].output(ui, &mut ctx) }
-        if ctx.edit_model {
+        let AppCtx { edit_model, model_edit, export_sbml, .. } = ctx;
+        let changed = match model_edit {
+            Some(workspaces::ModelEdit::Replace(text)) => {
+                let changed = editor.text != text;
+                editor.replace(text);
+                changed
+            }
+            Some(workspaces::ModelEdit::Undo) => editor.undo(),
+            Some(workspaces::ModelEdit::Redo) => editor.redo(),
+            None => false,
+        };
+        if changed { self.model_changed(0.0); }
+        if export_sbml { self.push(Action::Export("sbml")); }
+        if edit_model {
             self.push(Action::ShowTab(Tab::Model));
             ui.memory_mut(|m| m.request_focus(crate::editor::Editor::id()));
         }
@@ -464,7 +481,7 @@ impl State {
                     // the last good model's variables no longer apply; project sliders and selection stay for recovery
                     Err(e) => { self.status = ModelStatus::Error(e); self.info = None; }
                 }
-                if let Some((task, reset)) = self.run_after_load.take() { self.start_with_reset(task, reset); }
+                if let Some((task, reset, slider_refresh)) = self.run_after_load.take() { self.start_run(task, reset, slider_refresh); }
             }
         }
         if let Some(running) = &mut self.run {
@@ -480,7 +497,7 @@ impl State {
                     Ok(o) => self.finished(o, running),
                     Err(e) => { self.run_error = Some(e.clone()); self.error("Simulation failed", e); }
                 }
-                if std::mem::take(&mut self.rerun) { self.start(Task::TimeCourse); }
+                if let Some((reset, slider_refresh)) = self.rerun.take() { self.start_run(Task::TimeCourse, reset, slider_refresh); }
             }
         }
         for (mut job, path) in std::mem::take(&mut self.exports) {
@@ -501,19 +518,15 @@ impl State {
 
     fn model_loaded(&mut self, info: ModelInfo) {
         let Some(p) = &mut self.project else { return };
-        // sliders: parameters and boundary species unless the user removed theirs; others the user added (§9)
+        // Refresh the sliders the project already has. New controls are added from the selector.
         let set = sim::settable(&info);
-        let auto: Vec<&(String, String, f64)> = set.iter().filter(|(n, _, _)| !p.no_slider.contains(n)).filter(|(n, _, _)| {
-            info.parameters.iter().any(|(k, _)| k == n && !info.rate_rules.contains(k)) || info.boundary_species.iter().any(|(k, _)| format!("init([{k}])") == *n)
-        }).collect();
         let mut sliders = vec![];
         for (name, label, v) in &set {
-            let old = p.sliders.iter().find(|s| &s.name == name);
-            if !(auto.iter().any(|a| &a.0 == name) || old.is_some()) { continue; }
+            let Some(old) = p.sliders.iter().find(|s| &s.name == name) else { continue };
             let (lo, hi) = range_for(*v);
             sliders.push(match old {
-                Some(s) if s.model_value == *v => s.clone(),
-                Some(s) if s.value != s.model_value => {
+                s if s.model_value == *v => s.clone(),
+                s if s.value != s.model_value => {
                     Toast::new("Variable changed while slider active").tone(BadgeTone::Warning)
                         .description(format!("The {label} slider still overrides the model value; reset the slider to use {v}.")).show(&self.runner.egui);
                     project::SliderState { model_value: *v, ..s.clone() }
@@ -560,24 +573,30 @@ impl State {
 
     /// Start a run of `task` (one at a time; a slider move while running queues one re-run).
     pub(crate) fn start(&mut self, task: Task) {
-        self.start_with_reset(task, false);
+        self.start_run(task, false, false);
     }
 
-    pub(crate) fn start_with_reset(&mut self, task: Task, reset: bool) {
+    pub(crate) fn start_run(&mut self, task: Task, reset: bool, slider_refresh: bool) {
         let Some(p) = &self.project else { return };
         if task == Task::History { return; }
         // Resolve the default variables and slider metadata before building a request for a new or restored model.
         if self.info.is_none() && self.status == ModelStatus::Loading {
-            self.run_after_load = Some((task, reset));
+            self.run_after_load = Some((task, reset, slider_refresh));
             return;
         }
-        if self.run.is_some() { if task == Task::TimeCourse { self.rerun = true; } return; }
+        if self.run.is_some() {
+            if task == Task::TimeCourse {
+                let (queued_reset, queued_slider) = self.rerun.unwrap_or((false, true));
+                self.rerun = Some((queued_reset || reset, queued_slider && slider_refresh));
+            }
+            return;
+        }
         let src = self.editor.text.clone();
         let model = src.clone();
         let mut req = self.request();
         req.reset_initial_conditions |= reset;
         let mut settings = project::RunSettings {
-            time_course: p.time_course.clone(), sliders: p.sliders.clone(), no_slider: p.no_slider.clone(),
+            time_course: p.time_course.clone(), sliders: p.sliders.clone(),
             selection: p.selection.clone(), x_axis: p.x_axis.clone(), trajectory: self.traj.clone(),
             scan: (task == Task::Scan).then(|| p.scan.clone()), stochastic: None, continuation: None,
         };
@@ -619,7 +638,7 @@ impl State {
             }
             Task::History => unreachable!(),
         };
-        self.run = Some(Running { job, task, model, settings });
+        self.run = Some(Running { job, task, model, settings, slider_refresh });
     }
 
     fn take_continuation(&mut self, task: Task, reset: bool) -> Option<String> {
@@ -638,7 +657,7 @@ impl State {
             RunOutput::Stochastic(tc) => {
                 let st = settings.stochastic.as_mut().unwrap();
                 st.seed = tc.seed.unwrap_or(st.seed);
-                self.stochastic = Some((tc, !st.fixed_grid));
+                self.stochastic = Some((tc, settings.clone(), model.clone()));
                 ("Stochastic".into(), None)
             }
         };
@@ -655,7 +674,7 @@ impl State {
         self.load_job = None;
         self.load_due = None;
         self.run_after_load = None;
-        self.rerun = false;
+        self.rerun = None;
         self.progress = None;
         self.run_error = None;
     }
@@ -685,7 +704,6 @@ impl State {
             },
             Action::Import => self.import(),
             Action::BioModels => self.biomodels.open = true,
-            Action::Annotate => self.annotate.start(&self.runner),
             Action::ExportAnt => {
                 let name = self.project.as_ref().map(|p| p.name.clone()).unwrap_or_default();
                 save_file(self, "Antimony", &["ant"], &format!("{name}.ant"), || Ok(self.editor.text.clone().into_bytes()));
@@ -698,7 +716,7 @@ impl State {
                 }
             }
             Action::ExportCsv => {
-                if let Some(t) = self.shown_table() {
+                if let Some(t) = self.results_table() {
                     let body = sim::csv(&t.columns, &t.rows);
                     save_file(self, "CSV", &["csv"], "results.csv", || Ok(body.into_bytes()));
                 }
@@ -752,7 +770,7 @@ impl State {
             Action::Run => self.start(self.task),
             Action::RunTask(t) => { self.act(Action::SetTask(t), layout); self.start(t); }
             Action::Stop => {
-                self.rerun = false;
+                self.rerun = None;
                 self.run_after_load = None;
                 match &self.run {
                     // the ODE integrator and the steady-state solver have no cancel point: abandon, discard the result
@@ -807,7 +825,7 @@ impl State {
                 };
                 let mut continuation = None;
                 if let Some(s) = h.settings {
-                    (p.sliders, p.no_slider, p.selection, p.x_axis) = (s.sliders, s.no_slider, s.selection, s.x_axis);
+                    (p.sliders, p.selection, p.x_axis) = (s.sliders, s.selection, s.x_axis);
                     if let Some(st) = s.stochastic {
                         p.stochastic.restore(&s.time_course, &st);
                     } else {
@@ -859,16 +877,33 @@ impl State {
         self.exports.push((job, path));
     }
 
-    /// The time-course settings every export uses.
-    pub(crate) fn export_payload(&self) -> hwacha_engine::serde_json::Value {
+    /// Python can reproduce the last stochastic run. The other exports use the current model.
+    pub(crate) fn export_model(&self, kind: &str) -> (&str, hwacha_engine::serde_json::Value) {
+        use hwacha_engine::serde_json::json;
         let p = self.project.as_ref().unwrap();
-        hwacha_engine::serde_json::json!({"startTime": p.time_course.start, "endTime": p.time_course.end,
-            "numberOfPoints": p.time_course.points, "selections": self.selection()})
+        if kind == "python" && self.task == Task::Stochastic
+            && let Some((result, settings, model)) = &self.stochastic
+            && let Some(run) = &settings.stochastic
+        {
+            let time = &settings.time_course;
+            let selections: Vec<_> = result.column_names.iter().filter(|c| !c.ends_with(" sd")).collect();
+            let values: Vec<_> = settings.sliders.iter().filter(|s| s.value != s.model_value)
+                .map(|s| (&s.name, s.value)).collect();
+            return (model, json!({"startTime": time.start, "endTime": time.end, "numberOfPoints": time.points,
+                "selections": selections, "stochastic": {"seed": run.seed, "repeats": result.replicates.unwrap_or(run.repeats),
+                    "fixedGrid": run.fixed_grid}, "values": values}));
+        }
+        (&self.editor.text, json!({"startTime": p.time_course.start, "endTime": p.time_course.end,
+            "numberOfPoints": p.time_course.points, "selections": self.selection()}))
     }
 
     /// One export's bytes, made on a worker thread.
     pub(crate) fn export_job(&self, kind: &'static str) -> Job<Vec<u8>> {
-        let (src, reg, payload) = (self.editor.text.clone(), self.runner.registry.clone(), self.export_payload());
+        if kind == "python" && self.task == Task::Stochastic && self.stochastic.is_none() {
+            return self.runner.spawn(|_| Err(hwacha_engine::Error::value("Run a stochastic simulation to export its Python script.")));
+        }
+        let (src, payload) = self.export_model(kind);
+        let (src, reg) = (src.to_owned(), self.runner.registry.clone());
         self.runner.spawn(move |c| {
             c.session().model(Some(&src))?;
             if kind == "omex" { return hwacha_export::omex_bytes(c, &payload); }
@@ -971,10 +1006,11 @@ impl State {
                 if ui.add(MenuItem::new("SBML…").enabled(has)).clicked() { out.push(Action::Export("sbml")); }
                 if ui.add(MenuItem::new("SED-ML…").enabled(has)).on_hover_text("The current time-course settings as a SED-ML experiment").clicked() { out.push(Action::Export("sedml")); }
                 if ui.add(MenuItem::new("COMBINE archive (.omex)…").enabled(has)).on_hover_text("SBML model plus SED-ML experiment in one archive").clicked() { out.push(Action::Export("omex")); }
-                if ui.add(MenuItem::new("Python script (.py)…").enabled(has))
-                    .on_hover_text("A script that repeats the current time course in your own Python with tellurium. Hwacha does not run it.")
+                if ui.add(MenuItem::new("Python script (.py)…").enabled(has && (self.task != Task::Stochastic || self.stochastic.is_some())))
+                    .on_hover_text("Reproduce the simulation in Python with tellurium")
                     .clicked() { out.push(Action::Export("python")); }
-                let table = self.outcome.as_ref().and_then(Outcome::table).is_some();
+                let table = if self.task == Task::Stochastic { self.stochastic.is_some() }
+                    else { self.outcome.as_ref().and_then(Outcome::table).is_some() };
                 if ui.add(MenuItem::new("Results as CSV…").enabled(table)).clicked() { out.push(Action::ExportCsv); }
                 if ui.add(MenuItem::new("Plot as PNG…").enabled(table)).clicked() { out.push(Action::ExportPng); }
                 if ui.add(MenuItem::new("Plot as PDF…").enabled(table)).on_hover_text("Vector PDF of the plot in view").clicked() { out.push(Action::ExportPdf); }
@@ -1030,7 +1066,8 @@ impl State {
             // the workspaces too: each puts its controls on the left and brings its output tab to the front
             let ws_button = |app: &mut Self, ui: &mut egui::Ui, i: usize| {
                 let b = Button::new(app.workspaces[i].tab_label()).enabled(has);
-                let tip = format!("{} panel: settings on the left, output on the right", app.workspaces[i].tab_label());
+                let tip = if app.workspaces[i].wide() { format!("Open {}", app.workspaces[i].tab_label()) }
+                    else { format!("{} panel: settings on the left, output on the right", app.workspaces[i].tab_label()) };
                 if ui.add(if app.ws_view == Some(i) { b } else { b.outline() }).on_hover_text(tip).clicked() { app.push(Action::ShowTab(Tab::Workspace(i))); }
             };
             // Stochastic sits beside Steady, with the other simulations (#30)
@@ -1042,7 +1079,6 @@ impl State {
             }
             for i in 0..self.workspaces.len() { ws_button(self, ui, i); }
             ui.separator();
-            if ui.add(Button::new("Annotate").outline().enabled(has)).on_hover_text("Say what each species, reaction and compartment is (ChEBI, GO, UniProt)").clicked() { self.push(Action::Annotate); }
             // icon only so the toolbar fits 1280 px; the accessible name stays "Preferences"
             let img = egui::Image::new(&texture(ui.ctx(), "tb-prefs", include_bytes!("../assets/toolbar/preferences.png"))).fit_to_exact_size(egui::vec2(18.0, 18.0));
             let r = ui.add(egui::Button::image(img).min_size(egui::vec2(30.0, 30.0))).on_hover_text("Theme, editor font size and example loading");
@@ -1156,6 +1192,22 @@ impl State {
             ui.add_space(8.0);
             ui.label(RichText::new("License: MIT (2026)").color(pal.text_muted));
             ui.label(RichText::new("Built on WebIridium and Iridium from the Sauro Lab, University of Washington. Upstream development was supported by NIH grant P41EB023912 (Center for Reproducible Biomedical Modeling).").color(pal.text_muted));
+            egui::CollapsingHeader::new("Annotation data sources and licenses").show(ui, |ui| {
+                ui.label("PathwayAnnotator knowledge pack");
+                ui.hyperlink_to("BiGG Models · CC BY 4.0 (BRIGHT) and BiGG Models license", "https://bigg.bio");
+                ui.hyperlink_to("ChEBI release 257 · CC BY 4.0", "https://www.ebi.ac.uk/chebi");
+                ui.hyperlink_to("BioModels curated data · CC0 1.0", "https://www.biomodels.org");
+                let sources = include_str!("../assets/annotate/DATA-SOURCES.md");
+                if let Some((_, notice)) = sources.split_once("## BiGG Models license notice") {
+                    egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                        ui.strong("BiGG Models license notice");
+                        for paragraph in notice.trim().split("\n\n") {
+                            let text = paragraph.replace("&copy;", "©").replace('\n', " ");
+                            ui.label(text);
+                        }
+                    });
+                }
+            });
         });
         self.about = open;
         let mut open = self.prefs;
@@ -1177,6 +1229,11 @@ impl State {
                 ui.label("Editor font size");
                 font_spin(ui, &mut self.settings.editor_font);
             });
+            #[cfg(feature = "assistant")]
+            ui.horizontal(|ui| {
+                ui.label("AI output font size");
+                font_spin(ui, &mut self.settings.ai_font);
+            });
             ui.add(elegance::Checkbox::new(&mut self.settings.auto_simulate, "Simulate an example as soon as it is selected"));
         });
         self.prefs = open;
@@ -1185,11 +1242,6 @@ impl State {
             ctx.request_repaint();
         }
         if let Some((name, sbml)) = self.biomodels.show(ctx, &self.runner) { self.import_text(&name, sbml, true, false); }
-        if let Some((id, uri)) = self.annotate.show(ctx, &self.runner) {
-            self.editor.replace(crate::annotate::set_identity(&self.editor.text, &id, &uri));
-            self.model_changed(0.0);
-            self.toast("Annotated", Some(&format!("{id} identity {uri}")));
-        }
         let mut keep = self.proposal.is_some();
         if let Some(prop) = self.proposal.clone() {
             let pal = Theme::current(ctx).palette;

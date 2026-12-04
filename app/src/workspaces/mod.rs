@@ -50,6 +50,7 @@
 //! ```
 #[cfg(feature = "assistant")]
 pub(crate) mod ai;
+mod annotate;
 mod bifurcation;
 mod calibration;
 mod floating_legend;
@@ -91,12 +92,19 @@ pub fn registered() -> Vec<Box<dyn Workspace>> {
         Box::new(validation::Validate::default()),
         Box::new(pathway::Pathway::default()),
         Box::new(interaction::Interaction::default()),
+        Box::new(annotate::Annotate::default()),
     ]
 }
 
 /// A model text a workspace wants to put in the editor; the user applies or discards it.
 #[derive(Clone, Debug)]
 pub struct Proposal { pub title: String, pub text: String }
+
+pub(crate) enum ModelEdit {
+    Replace(String),
+    Undo,
+    Redo,
+}
 
 /// The app, as a workspace sees it.
 pub struct AppCtx<'a> {
@@ -110,6 +118,10 @@ pub struct AppCtx<'a> {
     pub(crate) graph: Option<&'a mut crate::project::Project>,
     /// Set by [`AppCtx::edit_model`]: bring the Model editor to the front after this frame.
     pub(crate) edit_model: bool,
+    /// Apply an explicit annotation action through the Model editor's history.
+    pub(crate) model_edit: Option<ModelEdit>,
+    pub(crate) editor_history: (bool, bool),
+    pub(crate) export_sbml: bool,
 }
 
 impl AppCtx<'_> {

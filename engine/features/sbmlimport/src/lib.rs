@@ -4,12 +4,13 @@
 //! an error (when it changes the simulation) or a named warning (when it does not).
 //! [`biomodels`] searches and downloads models from the BioModels REST API.
 
+pub mod annotations;
 pub mod biomodels;
 
 use antimony::expr::{BinaryOp, Constant, Expr, ExprKind, UnaryOp};
 use antimony::model::{
     AlgebraicRule, Constness, Constraint, ConstraintKind, Creator, CvTerm, Event, EventAssignment, Function, Interaction,
-    InteractionKind, Metadata, Module, Participant, Qualifier, Reaction, ReactionKind, Rule, RuleKind, Symbol, SymbolKind,
+    InteractionKind, Metadata, Module, Participant, Qualifier, RawSection, Reaction, ReactionKind, Rule, RuleKind, Symbol, SymbolKind,
     UnitDef,
 };
 use antimony::Span;
@@ -32,7 +33,7 @@ const RESERVED: &[&str] = &[
 ];
 
 fn reserved(id: &str) -> bool {
-    RESERVED.contains(&id) || antimony::builtins::is_builtin_function(id)
+    RESERVED.contains(&id) || antimony::lexer::Keyword::from_word(id).is_some() || antimony::builtins::is_builtin_function(id)
 }
 
 pub fn sbml_to_antimony(xml: &str) -> Result<Imported, String> {
@@ -42,8 +43,9 @@ pub fn sbml_to_antimony(xml: &str) -> Result<Imported, String> {
     })?;
     let doc = read.document;
     let model = doc.model.as_ref().ok_or("The SBML file has no <model>.")?;
-    let mut c = Conv { ns: &doc.namespaces, names: HashMap::new(), warnings: vec![], dropped: BTreeMap::new() };
-    let module = c.module(&doc, model)?;
+    let mut c = Conv { ns: &doc.namespaces, names: HashMap::new(), warnings: vec![], dropped: BTreeMap::new(), extra_annotations: vec![] };
+    let mut module = c.module(&doc, model)?;
+    module.unparsed_sections.append(&mut c.extra_annotations);
     let mut text = hwacha_pathway::preserve(&antimony::write_module(&module), xml);
     for (old, new) in &c.names {
         if model.species.iter().any(|s| &s.id == old) {
@@ -66,6 +68,7 @@ struct Conv<'a> {
     warnings: Vec<String>,
     /// Things not carried over that do not change the simulation, counted by kind.
     dropped: BTreeMap<String, usize>,
+    extra_annotations: Vec<RawSection>,
 }
 
 type Local = HashMap<String, String>;
@@ -188,10 +191,11 @@ impl Conv<'_> {
     /// Name, notes, SBO term and MIRIAM annotation of an element onto its symbol.
     fn annotate(&mut self, s: &mut Symbol, name: &Option<String>, meta: &Meta, what: &str) {
         s.display_name = present(name);
-        s.notes = present(&meta.notes);
+        s.notes = annotations::notes_with_namespaces(meta, self.ns);
         s.sbo_term = sbo(meta);
         let (terms, _) = self.annotation(meta, false, what);
         s.cv_terms = terms;
+        self.extra_annotations.extend(annotations::extra_statements(&s.name, meta, self.ns, false));
         self.extra(&meta.extra, what);
     }
 
@@ -200,6 +204,9 @@ impl Conv<'_> {
         let a = sbml_io::miriam::read_annotation(xml, self.ns);
         let mut terms = vec![];
         for t in &a.terms {
+            if annotations::ExtraQualifier::from_xml(t.model, &t.qualifier, for_model).is_some() {
+                continue;
+            }
             let q = match (t.model, t.qualifier.as_str()) {
                 (true, "is") => Some(Qualifier::ModelIs),
                 (true, "isDerivedFrom") => Some(Qualifier::IsDerivedFrom),
@@ -264,10 +271,11 @@ impl Conv<'_> {
         let mut md = Module::new(m.id.as_ref().map(|i| self.name(i)), sp());
         md.is_main = true;
         md.display_name = present(&m.name);
-        md.notes = present(&m.meta.notes);
+        md.notes = annotations::notes_with_namespaces(&m.meta, self.ns);
         md.sbo_term = sbo(&m.meta);
         md.conversion_factor = m.conversion_factor.as_ref().map(|c| self.name(c));
         (md.cv_terms, md.metadata) = self.annotation(&m.meta, true, "the model");
+        self.extra_annotations.extend(annotations::extra_statements("model", &m.meta, self.ns, true));
         self.extra(&m.meta.extra, "the model");
         for (k, v) in [("substanceUnits", &m.substance_units), ("timeUnits", &m.time_units), ("volumeUnits", &m.volume_units),
             ("areaUnits", &m.area_units), ("lengthUnits", &m.length_units), ("extentUnits", &m.extent_units)] {
@@ -310,8 +318,23 @@ impl Conv<'_> {
             }
             let mut def = if top.is_empty() { "dimensionless".to_string() } else { top.join(" ") };
             if !bottom.is_empty() { def = format!("{def} / {}", bottom.join(" ")); }
-            md.units.push(UnitDef { name: self.name(&u.id), definition: def, display_name: present(&u.name), cv_terms: vec![],
-                metadata: Metadata::default(), comment: None, span: sp() });
+            let name = self.name(&u.id);
+            let (cv_terms, metadata) = self.annotation(&u.meta, false, &u.id);
+            self.extra_annotations.extend(annotations::extra_statements(&name, &u.meta, self.ns, false));
+            for (key, value) in [
+                (hwacha_engine::annotation_terms::UNIT_NOTES, annotations::notes_with_namespaces(&u.meta, self.ns)),
+                (hwacha_engine::annotation_terms::UNIT_SBO, sbo(&u.meta).map(|term| term.to_string())),
+            ] {
+                if let Some(value) = value {
+                    self.extra_annotations.push(RawSection {
+                        kind: antimony::model::RawKind::Annotation,
+                        text: format!("{name} {key} {};", antimony::write::quoted(&value)),
+                        span: sp(),
+                    });
+                }
+            }
+            md.units.push(UnitDef { name, definition: def, display_name: present(&u.name), cv_terms,
+                metadata, comment: None, span: sp() });
         }
 
         // initial assignments and rules by target, applied as symbols are made

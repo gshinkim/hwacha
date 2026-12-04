@@ -6,6 +6,7 @@
 //! selections default to the floating species. SED-ML targets the SBML from `export.sbml`, so the
 //! archive's model.xml and simulation.sedml always agree.
 pub mod annotate;
+mod miriam;
 
 use hwacha_engine::serde_json::{json, Map, Value};
 use hwacha_engine::{Ctx, Error, Handler, RoadRunner};
@@ -39,8 +40,55 @@ fn tc(rr: &RoadRunner, p: &Value) -> Result<(f64, f64, usize, Vec<String>), Erro
 
 /// The model's SBML with the Layout and Render of the current drawing.
 pub fn sbml_of(ctx: &Ctx) -> Result<String, Error> {
-    let sbml = ctx.with_model(|rr| Ok(rr.get_sbml()?))?;
-    hwacha_pathway::export_sbml(&sbml, &ctx.source().unwrap_or_default())
+    let (sbml, source) = {
+        let mut session = ctx.session();
+        let source = session.source().unwrap_or_default().to_owned();
+        (session.model(None)?.get_sbml()?, source)
+    };
+    let sbml = miriam::supplement(&sbml, &source);
+    let sbml = unwrap_sbml_notes(&sbml);
+    let sbml = miriam::add_metaids(&sbml, &source);
+    hwacha_pathway::export_sbml(&sbml, &source)
+}
+
+/// Antimony wraps markup in XHTML body. Imported notes may already have a
+/// body (or HTML document), which must sit directly inside SBML's notes.
+fn unwrap_sbml_notes(sbml: &str) -> std::borrow::Cow<'_, str> {
+    const XHTML: &str = "http://www.w3.org/1999/xhtml";
+    let Ok(document) = roxmltree::Document::parse(sbml) else { return sbml.into() };
+    let namespace = document.root_element().tag_name().namespace();
+    let nested: Vec<_> = document.descendants().filter(|node| {
+        node.is_element() && node.has_tag_name((namespace.unwrap_or_default(), "notes"))
+    }).filter_map(|notes| {
+        let body = notes.first_element_child()?;
+        if !body.has_tag_name((XHTML, "body")) || body.attributes().len() != 0
+            || notes.children().filter(|child| child.is_element()).count() != 1
+        {
+            return None;
+        }
+        let first = body.first_child()?;
+        let last = body.last_child()?;
+        let range = first.range().start..last.range().end;
+        // When the original nodes have their own XHTML namespaces, they
+        // can stand directly inside notes and keep their original structure.
+        let fragment = format!("<notes>{}</notes>", &sbml[range.clone()]);
+        let parsed = roxmltree::Document::parse(&fragment).ok()?;
+        let root = parsed.root_element();
+        let xhtml = root.children().all(|node| {
+            if node.is_element() {
+                node.tag_name().namespace() == Some(XHTML)
+            } else {
+                !node.is_text() || node.text().is_some_and(|text| text.trim().is_empty())
+            }
+        });
+        (xhtml && root.first_element_child().is_some()).then(|| (body.range(), range))
+    }).collect();
+    if nested.is_empty() { return sbml.into() }
+    let mut result = sbml.to_owned();
+    for (outer, inner) in nested.into_iter().rev() {
+        result.replace_range(outer, &sbml[inner]);
+    }
+    result.into()
 }
 
 fn sbml(ctx: &Ctx, _: &Value) -> Result<Value, Error> { Ok(json!({"sbml": sbml_of(ctx)?})) }
@@ -58,17 +106,63 @@ pub fn py_float(x: f64) -> String {
     if (-4..16).contains(&e) { format!("{x:?}") } else { format!("{m}e{}{:02}", if e < 0 { '-' } else { '+' }, e.abs()) }
 }
 
-/// A script for the user's own Python + tellurium_nitro that repeats the time course (text only).
+/// A script for the user's own Python + tellurium_nitro that repeats the simulation (text only).
 fn python(ctx: &Ctx, p: &Value) -> Result<Value, Error> {
-    let src = ctx.source().unwrap_or_default().replace("\"\"\"", "\\\"\\\"\\\"");
-    let (start, end, n, cols) = ctx.with_model(|rr| {
+    let stochastic = p.get("stochastic");
+    let (src, start, end, n, cols) = {
+        let mut session = ctx.session();
+        let src = session.source().unwrap_or_default().to_owned();
+        let rr = session.model(None)?;
         let (start, end, n, sel) = tc(rr, p)?;
         let species = [rr.floating_ids(), rr.boundary_ids()].concat();
-        let cols: Vec<String> = std::iter::once("'time'".to_string())
-            .chain(sel.iter().map(|s| if species.contains(s) { format!("'[{s}]'") } else { format!("'{s}'") })).collect();
-        Ok((start, end, n, cols))
-    })?;
-    Ok(json!({"python": format!(r#""""Exported from Hwacha: reproduces the current time course."""
+        let variables = if stochastic.is_some() {
+            hwacha_engine::selectors(rr, &sel).into_iter().map(|s| {
+                let amount = s.strip_prefix('[').and_then(|name| name.strip_suffix(']')).unwrap_or(&s);
+                json!(amount).to_string()
+            }).collect::<Vec<_>>()
+        } else {
+            sel.iter().map(|s| if species.contains(s) { format!("'[{s}]'") } else { format!("'{s}'") }).collect()
+        };
+        let cols: Vec<_> = std::iter::once("'time'".to_string()).chain(variables).collect();
+        (src, start, end, n, cols)
+    };
+    let (start, end, cols) = (py_float(start), py_float(end), cols.join(", "));
+    let (description, code) = if let Some(run) = stochastic {
+        let seed = run["seed"].as_u64().ok_or_else(|| Error::value("A stochastic seed is required."))?;
+        let repeats = run["repeats"].as_u64().filter(|n| *n > 0).ok_or_else(|| Error::value("Repeats must be at least 1."))?;
+        let points = if run["fixedGrid"].as_bool().unwrap_or(true) { format!(", {n}") } else { String::new() };
+        let mut values = String::new();
+        for item in p["values"].as_array().into_iter().flatten() {
+            let (Some(name), Some(value)) = (item[0].as_str(), item[1].as_f64()) else {
+                return Err(Error::value("Expected slider name and value."));
+            };
+            // RoadRunner resets parameters between simulations, so write to the initial value.
+            let name = if name.starts_with("init(") { name.to_owned() } else { format!("init({name})") };
+            values.push_str(&format!("r[{}] = {}\n", json!(name), py_float(value)));
+        }
+        ("stochastic simulation", format!(r#"r.setIntegrator('gillespie')
+r.integrator.setValue('nonnegative', True)
+r.integrator.setValue('maximum_num_steps', {})
+r.integrator.setValue('variable_step_size', True)
+{values}for i in range({repeats}):
+    r.reset()
+    seed = ({seed} + i) % (2**64)
+    try:
+        r.setSeed(seed)
+    except OverflowError:
+        # Older RoadRunner bindings use signed seeds and reserve -1 for random seeding.
+        if seed == 2**64 - 1:
+            raise ValueError("This RoadRunner version needs an unsigned seed API for this run.") from None
+        r.setSeed(seed - 2**64)
+    result = r.gillespie({start}, {end}{points})
+    r.plot(result, show=False)
+r.show()
+"#, hwacha_engine::MAX_FIRINGS_PER_INTERVAL))
+    } else {
+        ("time course", format!("result = r.simulate({start}, {end}, {n})\nr.plot(result)\n"))
+    };
+    let src = src.replace('\\', "\\\\").replace("\"\"\"", "\\\"\\\"\\\"");
+    Ok(json!({"python": format!(r#""""Exported from Hwacha: reproduces the current {description}."""
 import tellurium_nitro as te
 
 model = """
@@ -76,10 +170,8 @@ model = """
 """
 
 r = te.loada(model)
-r.timeCourseSelections = [{}]
-result = r.simulate({}, {}, {n})
-r.plot(result)
-"#, cols.join(", "), py_float(start), py_float(end))}))
+r.timeCourseSelections = [{cols}]
+{code}"#)}))
 }
 
 /// xml.sax.saxutils.quoteattr for our values (ids and XPaths, never containing `"`).

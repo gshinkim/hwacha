@@ -36,6 +36,8 @@ impl Editor {
     pub fn undo(&mut self) -> bool { step(&mut self.undo, &mut self.redo, &mut self.text) }
     pub fn redo(&mut self) -> bool { step(&mut self.redo, &mut self.undo, &mut self.text) }
 
+    pub fn history(&self) -> (bool, bool) { (!self.undo.is_empty(), !self.redo.is_empty()) }
+
     /// The text field's id (focus requests).
     pub fn id() -> egui::Id { egui::Id::unique("antimony_editor") }
 
