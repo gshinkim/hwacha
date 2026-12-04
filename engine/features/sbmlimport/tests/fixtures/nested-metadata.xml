@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core"
+      xmlns:xhtml="http://www.w3.org/1999/xhtml"
+      xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+      xmlns:bqbiol="http://biomodels.net/biology-qualifiers/"
+      xmlns:dcterms="http://purl.org/dc/terms/"
+      xmlns:layout="http://www.sbml.org/sbml/level3/version1/layout/version1"
+      layout:required="false" level="3" version="2" metaid="nested15" sboTerm="SBO:0000001">
+      <notes><xhtml:body><xhtml:p>Notes for sbml */</xhtml:p></xhtml:body></notes>
+      <annotation><rdf:RDF><rdf:Description rdf:about="#nested15">
+        <bqbiol:is><rdf:Bag><rdf:li rdf:resource="https://identifiers.org/CHEBI:115"/></rdf:Bag></bqbiol:is>
+        <dcterms:created rdf:parseType="Resource"><dcterms:W3CDTF>2026-01-01T00:00:00Z</dcterms:W3CDTF></dcterms:created>
+      </rdf:Description></rdf:RDF></annotation>
+      <model id="nested">
+<listOfUnitDefinitions>
+<unitDefinition id="u"><listOfUnits>
+<unit kind="second" exponent="1" scale="0" multiplier="60" metaid="nested0" sboTerm="SBO:0000001">
+      <notes><xhtml:body><xhtml:p>Notes for unit */</xhtml:p></xhtml:body></notes>
+      <annotation><rdf:RDF><rdf:Description rdf:about="#nested0">
+        <bqbiol:is><rdf:Bag><rdf:li rdf:resource="https://identifiers.org/CHEBI:100"/></rdf:Bag></bqbiol:is>
+        <dcterms:created rdf:parseType="Resource"><dcterms:W3CDTF>2026-01-01T00:00:00Z</dcterms:W3CDTF></dcterms:created>
+      </rdf:Description></rdf:RDF></annotation>
+      
+    </unit>
+</listOfUnits></unitDefinition>
+</listOfUnitDefinitions>
+<listOfCompartments>
+<compartment id="cell" constant="true" size="1" spatialDimensions="3"/>
+</listOfCompartments>
+<listOfSpecies>
+<species id="S" compartment="cell" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false" initialConcentration="1"/>
+<species id="P" compartment="cell" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false" initialConcentration="0"/>
+<species id="M" compartment="cell" hasOnlySubstanceUnits="false" boundaryCondition="true" constant="false" initialConcentration="1"/>
+</listOfSpecies>
+<listOfParameters>
+<parameter id="p" constant="true" value="2" units="u"/>
+<parameter id="x" constant="true"/>
+<parameter id="a" constant="false"/>
+<parameter id="b" constant="false" value="1"/>
+<parameter id="z" constant="false"/>
+<parameter id="q" constant="false" value="1"/>
+</listOfParameters>
+<listOfInitialAssignments>
+<initialAssignment symbol="x" metaid="nested1" sboTerm="SBO:0000001">
+      <notes><xhtml:body><xhtml:p>Notes for initialAssignment */</xhtml:p></xhtml:body></notes>
+      <annotation><rdf:RDF><rdf:Description rdf:about="#nested1">
+        <bqbiol:is><rdf:Bag><rdf:li rdf:resource="https://identifiers.org/CHEBI:101"/></rdf:Bag></bqbiol:is>
+        <dcterms:created rdf:parseType="Resource"><dcterms:W3CDTF>2026-01-01T00:00:00Z</dcterms:W3CDTF></dcterms:created>
+      </rdf:Description></rdf:RDF></annotation>
+      <math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><ci>p</ci><cn>2</cn></apply></math>
+    </initialAssignment>
+</listOfInitialAssignments>
+<listOfRules>
+<assignmentRule variable="a" metaid="nested2" sboTerm="SBO:0000001">
+      <notes><xhtml:body><xhtml:p>Notes for assignmentRule */</xhtml:p></xhtml:body></notes>
+      <annotation><rdf:RDF><rdf:Description rdf:about="#nested2">
+        <bqbiol:is><rdf:Bag><rdf:li rdf:resource="https://identifiers.org/CHEBI:102"/></rdf:Bag></bqbiol:is>
+        <dcterms:created rdf:parseType="Resource"><dcterms:W3CDTF>2026-01-01T00:00:00Z</dcterms:W3CDTF></dcterms:created>
+      </rdf:Description></rdf:RDF></annotation>
+      <math xmlns="http://www.w3.org/1998/Math/MathML"><apply><plus/><ci>x</ci><cn>1</cn></apply></math>
+    </assignmentRule>
+<rateRule variable="b" metaid="nested3" sboTerm="SBO:0000001">
+      <notes><xhtml:body><xhtml:p>Notes for rateRule */</xhtml:p></xhtml:body></notes>
+      <annotation><rdf:RDF><rdf:Description rdf:about="#nested3">
+        <bqbiol:is><rdf:Bag><rdf:li rdf:resource="https://identifiers.org/CHEBI:103"/></rdf:Bag></bqbiol:is>
+        <dcterms:created rdf:parseType="Resource"><dcterms:W3CDTF>2026-01-01T00:00:00Z</dcterms:W3CDTF></dcterms:created>
+      </rdf:Description></rdf:RDF></annotation>
+      <math xmlns="http://www.w3.org/1998/Math/MathML"><cn>1</cn></math>
+    </rateRule>
+<algebraicRule metaid="nested4" sboTerm="SBO:0000001">
+      <notes><xhtml:body><xhtml:p>Notes for algebraicRule */</xhtml:p></xhtml:body></notes>
+      <annotation><rdf:RDF><rdf:Description rdf:about="#nested4">
+        <bqbiol:is><rdf:Bag><rdf:li rdf:resource="https://identifiers.org/CHEBI:104"/></rdf:Bag></bqbiol:is>
+        <dcterms:created rdf:parseType="Resource"><dcterms:W3CDTF>2026-01-01T00:00:00Z</dcterms:W3CDTF></dcterms:created>
+      </rdf:Description></rdf:RDF></annotation>
+      <math xmlns="http://www.w3.org/1998/Math/MathML"><apply><minus/><ci>z</ci><ci>a</ci></apply></math>
+    </algebraicRule>
+</listOfRules>
+<listOfConstraints>
+<constraint metaid="nested5" sboTerm="SBO:0000001">
+      <notes><xhtml:body><xhtml:p>Notes for constraint */</xhtml:p></xhtml:body></notes>
+      <annotation><rdf:RDF><rdf:Description rdf:about="#nested5">
+        <bqbiol:is><rdf:Bag><rdf:li rdf:resource="https://identifiers.org/CHEBI:105"/></rdf:Bag></bqbiol:is>
+        <dcterms:created rdf:parseType="Resource"><dcterms:W3CDTF>2026-01-01T00:00:00Z</dcterms:W3CDTF></dcterms:created>
+      </rdf:Description></rdf:RDF></annotation>
+      <math xmlns="http://www.w3.org/1998/Math/MathML"><apply><geq/><ci>S</ci><cn>0</cn></apply></math>
+    </constraint>
+</listOfConstraints>
+<listOfReactions>
+<reaction id="R" reversible="false"><listOfReactants>
+<speciesReference species="S" stoichiometry="1" constant="true" metaid="nested6" sboTerm="SBO:0000001">
+      <notes><xhtml:body><xhtml:p>Notes for reactant */</xhtml:p></xhtml:body></notes>
+      <annotation><rdf:RDF><rdf:Description rdf:about="#nested6">
+        <bqbiol:is><rdf:Bag><rdf:li rdf:resource="https://identifiers.org/CHEBI:106"/></rdf:Bag></bqbiol:is>
+        <dcterms:created rdf:parseType="Resource"><dcterms:W3CDTF>2026-01-01T00:00:00Z</dcterms:W3CDTF></dcterms:created>
+      </rdf:Description></rdf:RDF></annotation>
+      
+    </speciesReference>
+</listOfReactants><listOfProducts>
+<speciesReference species="P" stoichiometry="1" constant="true" metaid="nested7" sboTerm="SBO:0000001">
+      <notes><xhtml:body><xhtml:p>Notes for product */</xhtml:p></xhtml:body></notes>
+      <annotation><rdf:RDF><rdf:Description rdf:about="#nested7">
+        <bqbiol:is><rdf:Bag><rdf:li rdf:resource="https://identifiers.org/CHEBI:107"/></rdf:Bag></bqbiol:is>
+        <dcterms:created rdf:parseType="Resource"><dcterms:W3CDTF>2026-01-01T00:00:00Z</dcterms:W3CDTF></dcterms:created>
+      </rdf:Description></rdf:RDF></annotation>
+      
+    </speciesReference>
+</listOfProducts><listOfModifiers>
+<modifierSpeciesReference species="M" metaid="nested8" sboTerm="SBO:0000001">
+      <notes><xhtml:body><xhtml:p>Notes for modifierSpeciesReference */</xhtml:p></xhtml:body></notes>
+      <annotation><rdf:RDF><rdf:Description rdf:about="#nested8">
+        <bqbiol:is><rdf:Bag><rdf:li rdf:resource="https://identifiers.org/CHEBI:108"/></rdf:Bag></bqbiol:is>
+        <dcterms:created rdf:parseType="Resource"><dcterms:W3CDTF>2026-01-01T00:00:00Z</dcterms:W3CDTF></dcterms:created>
+      </rdf:Description></rdf:RDF></annotation>
+      
+    </modifierSpeciesReference>
+</listOfModifiers><kineticLaw metaid="nested9" sboTerm="SBO:0000001">
+      <notes><xhtml:body><xhtml:p>Notes for kineticLaw */</xhtml:p></xhtml:body></notes>
+      <annotation><rdf:RDF><rdf:Description rdf:about="#nested9">
+        <bqbiol:is><rdf:Bag><rdf:li rdf:resource="https://identifiers.org/CHEBI:109"/></rdf:Bag></bqbiol:is>
+        <dcterms:created rdf:parseType="Resource"><dcterms:W3CDTF>2026-01-01T00:00:00Z</dcterms:W3CDTF></dcterms:created>
+      </rdf:Description></rdf:RDF></annotation>
+      <math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><ci>p</ci><ci>S</ci><ci>M</ci></apply></math>
+    </kineticLaw></reaction>
+</listOfReactions>
+<listOfEvents>
+<event id="E" useValuesFromTriggerTime="true"><trigger initialValue="false" persistent="true" metaid="nested10" sboTerm="SBO:0000001">
+      <notes><xhtml:body><xhtml:p>Notes for trigger */</xhtml:p></xhtml:body></notes>
+      <annotation><rdf:RDF><rdf:Description rdf:about="#nested10">
+        <bqbiol:is><rdf:Bag><rdf:li rdf:resource="https://identifiers.org/CHEBI:110"/></rdf:Bag></bqbiol:is>
+        <dcterms:created rdf:parseType="Resource"><dcterms:W3CDTF>2026-01-01T00:00:00Z</dcterms:W3CDTF></dcterms:created>
+      </rdf:Description></rdf:RDF></annotation>
+      <math xmlns="http://www.w3.org/1998/Math/MathML"><apply><gt/><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time">time</csymbol><cn>1</cn></apply></math>
+    </trigger><delay metaid="nested11" sboTerm="SBO:0000001">
+      <notes><xhtml:body><xhtml:p>Notes for delay */</xhtml:p></xhtml:body></notes>
+      <annotation><rdf:RDF><rdf:Description rdf:about="#nested11">
+        <bqbiol:is><rdf:Bag><rdf:li rdf:resource="https://identifiers.org/CHEBI:111"/></rdf:Bag></bqbiol:is>
+        <dcterms:created rdf:parseType="Resource"><dcterms:W3CDTF>2026-01-01T00:00:00Z</dcterms:W3CDTF></dcterms:created>
+      </rdf:Description></rdf:RDF></annotation>
+      <math xmlns="http://www.w3.org/1998/Math/MathML"><cn>2</cn></math>
+    </delay><priority metaid="nested12" sboTerm="SBO:0000001">
+      <notes><xhtml:body><xhtml:p>Notes for priority */</xhtml:p></xhtml:body></notes>
+      <annotation><rdf:RDF><rdf:Description rdf:about="#nested12">
+        <bqbiol:is><rdf:Bag><rdf:li rdf:resource="https://identifiers.org/CHEBI:112"/></rdf:Bag></bqbiol:is>
+        <dcterms:created rdf:parseType="Resource"><dcterms:W3CDTF>2026-01-01T00:00:00Z</dcterms:W3CDTF></dcterms:created>
+      </rdf:Description></rdf:RDF></annotation>
+      <math xmlns="http://www.w3.org/1998/Math/MathML"><cn>3</cn></math>
+    </priority><listOfEventAssignments>
+<eventAssignment variable="q" metaid="nested13" sboTerm="SBO:0000001">
+      <notes><xhtml:body><xhtml:p>Notes for eventAssignment */</xhtml:p></xhtml:body></notes>
+      <annotation><rdf:RDF><rdf:Description rdf:about="#nested13">
+        <bqbiol:is><rdf:Bag><rdf:li rdf:resource="https://identifiers.org/CHEBI:113"/></rdf:Bag></bqbiol:is>
+        <dcterms:created rdf:parseType="Resource"><dcterms:W3CDTF>2026-01-01T00:00:00Z</dcterms:W3CDTF></dcterms:created>
+      </rdf:Description></rdf:RDF></annotation>
+      <math xmlns="http://www.w3.org/1998/Math/MathML"><cn>4</cn></math>
+    </eventAssignment>
+</listOfEventAssignments></event>
+</listOfEvents>
+<layout:listOfLayouts metaid="nested14" sboTerm="SBO:0000001">
+      <notes><xhtml:body><xhtml:p>Notes for layout:listOfLayouts */</xhtml:p></xhtml:body></notes>
+      <annotation><rdf:RDF><rdf:Description rdf:about="#nested14">
+        <bqbiol:is><rdf:Bag><rdf:li rdf:resource="https://identifiers.org/CHEBI:114"/></rdf:Bag></bqbiol:is>
+        <dcterms:created rdf:parseType="Resource"><dcterms:W3CDTF>2026-01-01T00:00:00Z</dcterms:W3CDTF></dcterms:created>
+      </rdf:Description></rdf:RDF></annotation>
+      <layout:layout layout:id="diagram"><layout:dimensions layout:width="100" layout:height="100"/></layout:layout>
+    </layout:listOfLayouts>
+</model>
+    </sbml>

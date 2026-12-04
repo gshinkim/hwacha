@@ -48,6 +48,7 @@ pub fn sbml_of(ctx: &Ctx) -> Result<String, Error> {
     let sbml = miriam::supplement(&sbml, &source);
     let sbml = unwrap_sbml_notes(&sbml);
     let sbml = miriam::add_metaids(&sbml, &source);
+    let sbml = hwacha_sbml_import::nested::graft(&sbml, &source);
     hwacha_pathway::export_sbml(&sbml, &source)
 }
 

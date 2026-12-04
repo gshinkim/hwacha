@@ -6,6 +6,7 @@
 
 pub mod annotations;
 pub mod biomodels;
+pub mod nested;
 
 use antimony::expr::{BinaryOp, Constant, Expr, ExprKind, UnaryOp};
 use antimony::model::{
@@ -43,10 +44,12 @@ pub fn sbml_to_antimony(xml: &str) -> Result<Imported, String> {
     })?;
     let doc = read.document;
     let model = doc.model.as_ref().ok_or("The SBML file has no <model>.")?;
-    let mut c = Conv { ns: &doc.namespaces, names: HashMap::new(), warnings: vec![], dropped: BTreeMap::new(), extra_annotations: vec![] };
+    let mut c = Conv { ns: &doc.namespaces, names: HashMap::new(), warnings: vec![], dropped: BTreeMap::new(), extra_annotations: vec![], bare_modifiers: HashSet::new() };
     let mut module = c.module(&doc, model)?;
     module.unparsed_sections.append(&mut c.extra_annotations);
     let mut text = hwacha_pathway::preserve(&antimony::write_module(&module), xml);
+    let meta = nested::block(xml, &c.names, &c.bare_modifiers);
+    if !meta.is_empty() { text = format!("{}\n\n{meta}", text.trim_end()); }
     for (old, new) in &c.names {
         if model.species.iter().any(|s| &s.id == old) {
             text = hwacha_pathway::layout::rename_species(&text, old, new);
@@ -69,6 +72,8 @@ struct Conv<'a> {
     /// Things not carried over that do not change the simulation, counted by kind.
     dropped: BTreeMap<String, usize>,
     extra_annotations: Vec<RawSection>,
+    /// Modifier paths (as `nested` names them) the file gave no SBO term.
+    bare_modifiers: HashSet<String>,
 }
 
 type Local = HashMap<String, String>;
@@ -462,7 +467,7 @@ impl Conv<'_> {
                         }
                         x.stoichiometry.filter(|v| *v != 1.0).map(num)
                     };
-                    if x.name.is_some() || x.meta.sbo_term.is_some() || x.meta.annotation.is_some() { c.drop("species reference name/SBO/annotation"); }
+                    if x.name.is_some() { c.drop("species reference name"); }
                     out.push(Participant { species: c.name(&x.species), stoichiometry, is_boundary: false, span: sp() });
                 }
                 Ok(out)
@@ -475,6 +480,8 @@ impl Conv<'_> {
                 let kind = match sbo(&x.meta) { Some(20) => InteractionKind::Inhibits, Some(459) => InteractionKind::Activates, _ => InteractionKind::Unknown };
                 // a modifier used in the law is derived again on SBML export; keep the others, and any with a role
                 if kind != InteractionKind::Unknown || !in_law.contains(n.as_str()) {
+                    // Antimony writes this interaction as SBO:0000019: remember the file had no SBO term (#66)
+                    if x.meta.sbo_term.is_none() { self.bare_modifiers.insert(format!("reaction:{rid}/modifier:{n}")); }
                     md.interactions.push(Interaction { name: None, species: n, reaction: rid.clone(), kind, comment: None, span: sp() });
                 }
             }

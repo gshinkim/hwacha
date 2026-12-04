@@ -499,6 +499,7 @@ pub fn import_annotations(
         warnings: vec![],
         dropped: Default::default(),
         extra_annotations: vec![],
+        bare_modifiers: Default::default(),
     };
     let mut copied = Vec::new();
     let mut changed = false;
@@ -600,6 +601,10 @@ pub fn import_annotations(
     } else {
         source.to_owned()
     };
+    // objects with no Antimony name: kinetic laws, species references, rules, event parts, units (#66)
+    let (result, nested, absent) = super::nested::merge(&result, xml);
+    copied.extend(nested);
+    missing.extend(absent);
     Ok((result, copied, missing))
 }
 
@@ -609,6 +614,13 @@ pub(crate) fn notes_with_namespaces(
     meta: &sbml_io::Meta,
     ns: &[(Option<String>, String)],
 ) -> Option<String> {
+    let notes = meta.notes.as_deref()?.trim();
+    (!notes.is_empty()).then(|| with_namespaces(notes, ns))
+}
+
+/// `xml` (notes or annotation content) with the prefix declarations it uses from the document root `ns`
+/// added to each top-level element, so it stays valid outside its document.
+pub(crate) fn with_namespaces(notes: &str, ns: &[(Option<String>, String)]) -> String {
     fn declaration(prefix: &str, uri: &str) -> String {
         let uri = uri
             .replace('&', "&amp;")
@@ -617,10 +629,6 @@ pub(crate) fn notes_with_namespaces(
         format!(" xmlns:{prefix}=\"{uri}\"")
     }
 
-    let notes = meta.notes.as_deref()?.trim();
-    if notes.is_empty() {
-        return None;
-    }
     let prefixes: std::collections::HashMap<_, _> = ns
         .iter()
         .filter_map(|(prefix, uri)| {
@@ -631,12 +639,12 @@ pub(crate) fn notes_with_namespaces(
         })
         .collect();
     if prefixes.is_empty() {
-        return Some(notes.to_owned());
+        return notes.to_owned();
     }
     let declarations: String = prefixes.values().map(String::as_str).collect();
     let wrapped = format!("<notes{declarations}>{notes}</notes>");
     let Ok(parsed) = roxmltree::Document::parse(&wrapped) else {
-        return Some(notes.to_owned());
+        return notes.to_owned();
     };
     let mut output = notes.to_owned();
     let offset = "<notes>".len() + declarations.len();
@@ -664,7 +672,7 @@ pub(crate) fn notes_with_namespaces(
             output.replace_range(range.start - offset..range.end - offset, &standalone);
         }
     }
-    Some(output)
+    output
 }
 
 fn extra_terms(

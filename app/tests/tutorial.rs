@@ -436,7 +436,9 @@ fn tutorial() {
     t.say("Graph options: y axis limits, line width and a colour for each curve");
     t.click("Graph options");
     t.idle(0.5);
-    let w = t.need("Line width", |l| l == "Line width", |r| r.width() > 60.0 && r.height() < 30.0);
+    t.click("Lines");
+    t.idle(0.4);
+    let w = t.need("All lines slider", |l| l == "All lines", |r| r.width() > 60.0 && r.height() < 30.0);
     t.drag(w.lerp_inside(vec2(0.2, 0.5)), w.lerp_inside(vec2(0.32, 0.5)), 0.9);
     t.idle(1.0);
     t.click("Graph options");
@@ -512,7 +514,7 @@ fn tutorial() {
     t.fill("Repeats", "1000");
     t.say("An ensemble of 1000 runs, with a progress bar");
     t.click("Run stochastic");
-    t.wait("ensemble", 4.0, |h| h.query_by_label_contains("1000 runs, seed").is_some());
+    t.wait("ensemble", 4.0, |h| h.query_by_label_contains("1000 repeats, seed").is_some());
     t.say("The mean and one standard deviation either side");
     t.idle(2.4);
 
@@ -542,19 +544,14 @@ fn tutorial() {
     t.frame();
     t.idle(0.6);
     t.click("Add as experiment");
-    t.wait("mapping", 1.0, |h| h.query_by_label_contains("(2 mapped)").is_some());
+    t.wait("mapping", 1.0, |h| h.query_by_label_contains("2 species").is_some());
     t.say("Columns map to species by themselves, in the table on the right");
     t.idle(1.6);
-    t.say("Choose the parameters to fit in the table on the right");
-    t.click("Parameters step");
-    t.wait("parameters", 1.0, |h| h.query_by_label("Problem is valid.").is_some());
+    t.say("Tick the parameters to fit, below the data");
+    t.wait("validation", 1.0, |h| h.query_by_label("Problem is valid.").is_some()
+        && h.query_by_label("Run fit").is_some_and(|r| !r.accesskit_node().is_disabled()));
     t.idle(1.4);
     t.say("Run the fit");
-    t.click("Run step");
-    t.idle(0.3);
-    t.click("Quick");
-    t.wait("validation", 1.0, |h| h.query_by_label_contains("Checking the problem").is_none()
-        && h.query_by_label("Run fit").is_some_and(|r| !r.accesskit_node().is_disabled()));
     t.click("Run fit");
     t.wait("fit", 1.5, |h| h.query_by_label("Export JSON").is_some());
     t.say("Fitted values, fit quality and plots, on the right");

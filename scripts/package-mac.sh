@@ -21,4 +21,6 @@ STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 ditto "$APP" "$STAGE/Hwacha.app"
 ln -s /Applications "$STAGE/Applications"
-hdiutil create -ov -format UDZO -volname Hwacha -srcfolder "$STAGE" "$ROOT/build/release/Hwacha-$VERSION-macos-$ARCH.dmg"
+# explicit size: the -srcfolder estimate came out too small for the x86_64 app on CI (no space left on the volume)
+SIZE=$(( $(du -sm "$STAGE" | cut -f1) * 3 / 2 + 20 ))
+hdiutil create -ov -format UDZO -volname Hwacha -size "${SIZE}m" -srcfolder "$STAGE" "$ROOT/build/release/Hwacha-$VERSION-macos-$ARCH.dmg"

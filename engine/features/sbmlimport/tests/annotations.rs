@@ -189,7 +189,94 @@ fn snapshot(sbml: &str) -> BTreeMap<String, Annotations> {
         // The fixture locals with annotations have globally unique ids.
         record(format!("element:{}", parameter.id), &parameter.meta);
     }
+    record("sbml".into(), &doc.meta);
+    record("listOfLayouts".into(), &model.layouts_meta);
+    for (id, meta) in model.compartment_types.iter().map(|x| (&x.id, &x.meta)) {
+        record(format!("compartmentType:{id}"), meta);
+    }
+    for (id, meta) in model.species_types.iter().map(|x| (&x.id, &x.meta)) {
+        record(format!("speciesType:{id}"), meta);
+    }
+    for def in &model.unit_definitions {
+        for (i, unit) in def.units.iter().enumerate() {
+            record(format!("unitDefinition:{}/unit:{i}", def.id), &unit.meta);
+        }
+    }
+    for assignment in &model.initial_assignments {
+        record(format!("initialAssignment:{}", assignment.symbol), &assignment.meta);
+    }
+    let mut algebraic = 0;
+    for rule in &model.rules {
+        let key = match rule.variable() {
+            Some(variable) => format!("rule:{variable}"),
+            None => {
+                let key = format!("algebraicRule:{algebraic}");
+                algebraic += 1;
+                key
+            }
+        };
+        record(key, rule.meta());
+    }
+    for (i, constraint) in model.constraints.iter().enumerate() {
+        record(format!("constraint:{i}"), &constraint.meta);
+    }
+    for r in &model.reactions {
+        let path = format!("reaction:{}", r.id);
+        if let Some(law) = &r.kinetic_law {
+            record(format!("{path}/kineticLaw"), &law.meta);
+        }
+        for (role, side) in [
+            ("reactant", r.reactants.iter().map(|x| (&x.species, &x.meta)).collect::<Vec<_>>()),
+            ("product", r.products.iter().map(|x| (&x.species, &x.meta)).collect()),
+            ("modifier", r.modifiers.iter().map(|x| (&x.species, &x.meta)).collect()),
+        ] {
+            let mut seen = BTreeMap::new();
+            for (species, meta) in side {
+                let count = seen.entry(species).or_insert(0);
+                let suffix = if *count == 0 { String::new() } else { format!(":{count}") };
+                record(format!("{path}/{role}:{species}{suffix}"), meta);
+                *count += 1;
+            }
+        }
+    }
+    for (i, event) in model.events.iter().enumerate() {
+        let path = event.id.as_ref().map_or_else(|| format!("event:#{i}"), |id| format!("event:{id}"));
+        if event.id.is_none() {
+            record(path.clone(), &event.meta);
+        }
+        for (kind, meta) in [
+            ("trigger", event.trigger.as_ref().map(|x| &x.meta)),
+            ("delay", event.delay.as_ref().map(|x| &x.meta)),
+            ("priority", event.priority.as_ref().map(|x| &x.meta)),
+        ] {
+            if let Some(meta) = meta {
+                record(format!("{path}/{kind}"), meta);
+            }
+        }
+        for assignment in &event.assignments {
+            record(format!("{path}/assignment:{}", assignment.variable), &assignment.meta);
+        }
+    }
     result
+}
+
+const NESTED_METADATA: &str = include_str!("fixtures/nested-metadata.xml");
+
+#[test]
+fn round_trips_nested_metadata() {
+    let expected = snapshot(NESTED_METADATA);
+    assert_eq!(expected.len(), 16, "{:?}", expected.keys());
+    for (path, annotation) in &expected {
+        assert!(annotation.sbo.is_some() && annotation.notes.is_some()
+            && !annotation.terms.is_empty() && annotation.history.created.is_some(), "{path}: {annotation:?}");
+    }
+    let imported = sbml_to_antimony(NESTED_METADATA).unwrap();
+    let output = hwacha_export::sbml_of(&Ctx::for_source(&imported.antimony).unwrap()).unwrap();
+    let actual = snapshot(&output);
+    let mismatches: Vec<_> = expected.keys().chain(actual.keys())
+        .filter(|key| actual.get(*key) != expected.get(*key))
+        .collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    assert!(mismatches.is_empty(), "Metadata differs at {mismatches:?}");
 }
 
 #[test]
@@ -317,4 +404,55 @@ end
     let (patched, copied, _) = import_annotations("species ATP; ATP = 2;\n", &original).unwrap();
     assert_eq!(copied, ["Model", "ATP"]);
     assert_eq!(snapshot(&convert(&patched)), snapshot(&original));
+}
+
+/// Exported SBML of `antimony`, as a snapshot.
+fn exported(antimony: &str) -> BTreeMap<String, Annotations> {
+    snapshot(&hwacha_export::sbml_of(&Ctx::for_source(antimony).unwrap()).unwrap())
+}
+
+#[test]
+fn nested_metadata_survives_annotate_edits_and_stale_paths() {
+    let expected = snapshot(NESTED_METADATA);
+    let imported = sbml_to_antimony(NESTED_METADATA).unwrap().antimony;
+    assert!(imported.contains("// @sbml-meta "), "{imported}");
+    // an Annotate edit rewrites annotation statements only
+    let edited = Review::edit(&imported, &Subject::Element("S".into()), |a| {
+        a.terms.push(Term { qualifier: Qualifier::Is, uri: GLUCOSE.into() });
+    }).unwrap();
+    let after = exported(&edited);
+    for (path, a) in &expected { assert_eq!(after.get(path), Some(a), "{path} after an Annotate edit"); }
+    // a line for an object the model no longer has is skipped, the rest still apply
+    let stale = format!("{edited}\n// @sbml-meta {{\"path\":\"reaction:Gone/kineticLaw\",\"sbo\":\"SBO:0000001\"}}\n");
+    assert_eq!(exported(&stale), after);
+}
+
+#[test]
+fn import_annotations_copies_nested_metadata() {
+    let expected = snapshot(NESTED_METADATA);
+    // the same model without any metadata
+    let mut plain = sbml_to_antimony(NESTED_METADATA).unwrap().antimony;
+    plain = plain.lines().filter(|l| !l.contains("@sbml-meta")).collect::<Vec<_>>().join("\n");
+    assert!(exported(&plain).keys().all(|k| !k.contains('/')), "nothing nested before the import");
+    let (patched, copied, missing) = import_annotations(&plain, NESTED_METADATA).unwrap();
+    assert!(copied.iter().any(|c| c == "reaction:R/kineticLaw") && copied.iter().any(|c| c == "event:E/assignment:q"), "{copied:?}");
+    assert!(missing.is_empty(), "{missing:?}");
+    let after = exported(&patched);
+    for (path, a) in expected.iter().filter(|(p, _)| p.contains('/') || p.contains(':') && !p.starts_with("element:")) {
+        assert_eq!(after.get(path), Some(a), "{path}");
+    }
+    // copying again replaces the lines instead of adding a second set
+    let (again, _, _) = import_annotations(&patched, NESTED_METADATA).unwrap();
+    assert_eq!(again.matches("@sbml-meta").count(), patched.matches("@sbml-meta").count());
+}
+
+#[test]
+fn nested_metadata_of_an_event_without_id() {
+    let xml = NESTED_METADATA.replace("<event id=\"E\"", "<event");
+    let before = snapshot(&xml);
+    let after = exported(&sbml_to_antimony(&xml).unwrap().antimony);
+    for part in ["trigger", "delay", "priority", "assignment:q"] {
+        let theirs = after.iter().find(|(k, _)| k.starts_with("event:") && k.ends_with(&format!("/{part}"))).map(|(_, a)| a);
+        assert_eq!(before.get(&format!("event:#0/{part}")), theirs, "{part}");
+    }
 }

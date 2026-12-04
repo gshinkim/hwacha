@@ -122,7 +122,9 @@ fn fetch_hits(
     pack: Option<&kpack::Pack>,
     is_model: bool,
 ) -> Result<Vec<Hit>, String> {
-    let fetch = |url: String, accept| hwacha_export::annotate::fetch_text(&url, &[], accept);
+    // queries are percent-encoded, so whitespace is only from a URL template's line breaks
+    // (annot-online's go_process_url at ab6e5bb lost its `\` continuations; a browser forgives that, ureq does not)
+    let fetch = |url: String, accept| hwacha_export::annotate::fetch_text(&url.split_whitespace().collect::<String>(), &[], accept);
     match db {
         Db::Chebi => annot_online::parse_chebi(
             &fetch(annot_online::chebi_url(query), "application/json")?,
@@ -190,6 +192,24 @@ fn fetch_hits(
             }
             hits.truncate(10);
             Ok(hits)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The four databases answer and parse (network; run with --ignored).
+    #[test]
+    #[ignore]
+    fn live() {
+        let _ = rustls_rustcrypto::provider().install_default(); // the app does this in main
+        for (db, query, is_model) in [(Db::Chebi, "glucose", false), (Db::Go, "cytosol", false), (Db::Go, "glycolysis", true),
+            (Db::Uniprot, "hexokinase", false), (Db::Rhea, "2.7.1.1", false), (Db::Rhea, "hexokinase", false)] {
+            let hits = fetch_hits(db, query, Some(9606), None, &[], None, is_model).unwrap_or_else(|e| panic!("{query}: {e}"));
+            println!("{query}: {} hits, first {:?}", hits.len(), hits.first().map(|h| &h.uri));
+            assert!(!hits.is_empty(), "{query}: no hits");
         }
     }
 }

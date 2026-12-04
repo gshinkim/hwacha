@@ -23,7 +23,8 @@ pub fn fetch(url: &str, query: &[(&str, &str)]) -> Result<Value, String> {
 pub fn fetch_text(url: &str, query: &[(&str, &str)], accept: &str) -> Result<String, String> {
     let agent = ureq::Agent::config_builder().timeout_global(Some(TIMEOUT)).build().new_agent();
     let mut response = agent.get(url).query_pairs(query.iter().copied())
-        .header("Accept", accept).header("User-Agent", "hwacha").call().map_err(|e| e.to_string())?;
+        // uncompressed: UniProt answers a gzip request with a body compressed twice under one Content-Encoding
+        .header("Accept", accept).header("Accept-Encoding", "identity").header("User-Agent", "hwacha").call().map_err(|e| e.to_string())?;
     response.body_mut().read_to_string().map_err(|e| e.to_string())
 }
 
