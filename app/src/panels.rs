@@ -749,6 +749,15 @@ impl State {
         self.plot_rect = egui::Rect::from_min_max(top, ui.min_rect().max);
     }
 
+    /// The result the Plotting tab shows, as a table (Text View, Copy, Export CSV): the last stochastic run while the
+    /// Stochastic panel is selected, else the last ODE time course or scan.
+    pub(crate) fn shown_table(&self) -> Option<sim::Table> {
+        if self.task == Task::Stochastic {
+            return self.stochastic.as_ref().map(|(tc, _)| sim::Table { columns: tc.column_names.clone(), rows: tc.rows.clone() });
+        }
+        self.outcome.as_ref().and_then(Outcome::table).cloned()
+    }
+
     pub(crate) fn stochastic_series(&self) -> (String, Vec<Series>, Vec<Series>) {
         let (Some((tc, steps)), Some(p)) = (&self.stochastic, &self.project) else { return Default::default() };
         let x = tc.column_names.iter().find(|c| **c == p.x_axis).map_or("time", String::as_str);
@@ -808,7 +817,7 @@ impl State {
         ui.add(SegmentedControl::new(&mut i, ["Results", "Python"]).id_salt("text_view"));
         self.text_python = i == 1;
         if self.text_python { return self.python_view(ui); }
-        let Some(t) = self.outcome.as_ref().and_then(Outcome::table).cloned() else { return Self::empty(ui, "No results yet. Press Simulate (⌘↵).") };
+        let Some(t) = self.shown_table() else { return Self::empty(ui, "No results yet. Press Simulate (⌘↵).") };
         ui.horizontal_wrapped(|ui| {
             if ui.add(Button::icon_text(glyphs::DOWNLOAD, "Download CSV").outline()).clicked() { self.push(Action::ExportCsv); }
             ui.label(RichText::new(format!("{} rows × {} columns", t.rows.len(), t.columns.len())).small().color(Theme::current(ui.ctx()).palette.text_muted));
