@@ -83,7 +83,8 @@ pub struct State {
     /// A queued time-course run, with flags for reset and slider refresh.
     rerun: Option<(bool, bool)>,
     pub(crate) run_ms: Option<f64>,
-    pub(crate) run_error: Option<String>,
+    /// The last run's error, with the task that failed: shown only with that task's results.
+    pub(crate) run_error: Option<(Task, String)>,
     pub(crate) progress: Option<(u64, u64)>,
     pub(crate) outcome: Option<Outcome>,
     pub(crate) stochastic: Option<(hwacha_engine::TimeCourse, project::RunSettings, String)>,
@@ -216,7 +217,7 @@ impl HwachaApp {
     pub fn set_task(&mut self, t: Task) { self.st.task = t; }
     pub fn is_busy(&mut self) -> bool { self.st.run.is_some() || !self.st.exports.is_empty() || self.st.load_job.is_some() || self.st.load_due.is_some() || !self.st.pending.is_empty() }
     pub fn status(&self) -> &ModelStatus { &self.st.status }
-    pub fn run_error(&self) -> Option<&str> { self.st.run_error.as_deref() }
+    pub fn run_error(&self) -> Option<&str> { self.st.run_error.as_ref().map(|e| e.1.as_str()) }
     pub fn steady_state(&self) -> Option<&SteadyState> { self.st.steady.as_ref() }
     /// Exactly what the Plotting tab draws.
     pub fn plotted(&self) -> Vec<workspaces::Series> {
@@ -495,7 +496,7 @@ impl State {
                 if running.task != Task::Stochastic { self.run_ms = Some(ms); }
                 match r {
                     Ok(o) => self.finished(o, running),
-                    Err(e) => { self.run_error = Some(e.clone()); self.error("Simulation failed", e); }
+                    Err(e) => { self.run_error = Some((running.task, e.clone())); self.error("Simulation failed", e); }
                 }
                 if let Some((reset, slider_refresh)) = self.rerun.take() { self.start_run(Task::TimeCourse, reset, slider_refresh); }
             }
@@ -630,7 +631,7 @@ impl State {
             Task::Scan => {
                 let s = p.scan.clone();
                 let values = if s.use_list { sim::parse_list(&s.list) } else { sim::scan_values(s.min, s.max, s.count, s.log) };
-                let values = match values { Ok(v) => v, Err(e) => { self.run_error = Some(e.clone()); self.error("Parameter scan not started", e); return; } };
+                let values = match values { Ok(v) => v, Err(e) => { self.run_error = Some((Task::Scan, e.clone())); self.error("Parameter scan not started", e); return; } };
                 if s.steady { req.selection_list = self.selection(); }
                 let state = self.take_continuation(task, s.steady || req.reset_initial_conditions);
                 self.runner.spawn(move |c| sim::run_scan(c, &src, req, &s, &values, true, state.as_deref())

@@ -380,7 +380,6 @@ impl State {
                 }
             }
         }
-        if let Some(e) = &self.run_error { ui.label(RichText::new(e).small().color(pal.danger)); }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.task {
             Task::TimeCourse => { self.time_fields(ui, "tc"); self.y_axis(ui, true); }
             Task::Stochastic => {
@@ -706,7 +705,8 @@ impl State {
         if self.run.as_ref().is_some_and(|r| r.task == Task::Scan) && let Some((d, t)) = self.progress {
             ui.add(ProgressBar::new(d as f32 / t as f32).text(format!("Scan {d} of {t}")));
         }
-        if let Some(e) = &self.run_error {
+        // the plot shows the stochastic run on Stochastic, the ODE result otherwise: only the error of the run it shows
+        if let Some((task, e)) = &self.run_error && (*task == Task::Stochastic) == (self.task == Task::Stochastic) {
             Callout::new(CalloutTone::Danger).title("Run failed").body(RichText::new(e).monospace().size(12.0)).multiline().tinted().show(ui, |_| {});
         }
     }
@@ -897,7 +897,7 @@ impl State {
 
     pub(crate) fn steady_tab(&mut self, ui: &mut egui::Ui) {
         if self.run.as_ref().is_some_and(|r| r.task == Task::Steady) { ui.spinner(); }
-        if let Some(e) = &self.run_error { Callout::new(CalloutTone::Danger).title("Run failed").body(RichText::new(e).monospace().size(12.0)).multiline().tinted().show(ui, |_| {}); }
+        if let Some((Task::Steady, e)) = &self.run_error { Callout::new(CalloutTone::Danger).title("Run failed").body(RichText::new(e).monospace().size(12.0)).multiline().tinted().show(ui, |_| {}); }
         let Some(ss) = self.steady.clone() else { return Self::empty(ui, "No steady state yet. Open Steady and press Compute (⌘↵).") };
         if let Some(r) = crate::plot3d::tab(ui, crate::plot3d::Source::Steady(&ss)) { self.plot_rect = r.rect; if let Some(k) = r.export { self.push(plot_action(k)); } return; }
         let pal = Theme::current(ui.ctx()).palette;
