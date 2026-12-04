@@ -144,6 +144,9 @@ pub(crate) fn apply(rr: &mut RoadRunner, values: &Values, scan: &Option<ScanOpti
         items.retain(|(k, _)| *k != s.varying_parameter);
         items.push((s.varying_parameter.clone(), s.varying_parameter_value));
     }
+    // Setting an init(...) value makes roadrunner reset the model, which drops any parameter set
+    // before it: set the init values first (stable sort keeps the rest in order).
+    items.sort_by_key(|(name, _)| !name.starts_with("init("));
     let rules = if items.is_empty() { vec![] } else { assignment_rule_ids(rr) };
     let mut init = false;
     for (name, v) in &items {
