@@ -160,7 +160,25 @@ r.integrator.setValue('variable_step_size', True)
 r.show()
 "#, hwacha_engine::MAX_FIRINGS_PER_INTERVAL))
     } else {
-        ("time course", format!("result = r.simulate({start}, {end}, {n})\nr.plot(result)\n"))
+        // solver settings the user changed (Time Course > Solver settings), as RoadRunner integrator values
+        let mut solver = String::new();
+        if let Ok(set) = hwacha_engine::serde_json::from_value::<hwacha_engine::IntegratorSettings>(p["integrator"].clone()) {
+            let d = hwacha_engine::IntegratorSettings::default();
+            let flag = |b: bool| if b { "True" } else { "False" }.to_string();
+            for (name, value, default) in [
+                ("relative_tolerance", py_float(set.relative_tolerance), py_float(d.relative_tolerance)),
+                ("absolute_tolerance", py_float(set.absolute_tolerance), py_float(d.absolute_tolerance)),
+                ("stiff", flag(set.stiff), flag(d.stiff)),
+                ("maximum_bdf_order", set.maximum_bdf_order.to_string(), d.maximum_bdf_order.to_string()),
+                ("maximum_num_steps", set.maximum_num_steps.to_string(), d.maximum_num_steps.to_string()),
+                ("maximum_time_step", py_float(set.maximum_time_step), py_float(d.maximum_time_step)),
+                ("minimum_time_step", py_float(set.minimum_time_step), py_float(d.minimum_time_step)),
+                ("initial_time_step", py_float(set.initial_time_step), py_float(d.initial_time_step)),
+            ] {
+                if value != default { solver.push_str(&format!("r.integrator.setValue('{name}', {value})\n")); }
+            }
+        }
+        ("time course", format!("{solver}result = r.simulate({start}, {end}, {n})\nr.plot(result)\n"))
     };
     let src = src.replace('\\', "\\\\").replace("\"\"\"", "\\\"\\\"\\\"");
     Ok(json!({"python": format!(r#""""Exported from Hwacha: reproduces the current {description}."""

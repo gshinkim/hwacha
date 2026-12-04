@@ -568,6 +568,7 @@ impl State {
             variable_values: p.sliders.iter().filter(|s| s.value != s.model_value).map(|s| (s.name.clone(), s.value)).collect(),
             parameter_scan_options: None,
             stochastic: None,
+            integrator: tc.solver.clone(),
         }
     }
 
@@ -894,7 +895,7 @@ impl State {
                     "fixedGrid": run.fixed_grid}, "values": values}));
         }
         (&self.editor.text, json!({"startTime": p.time_course.start, "endTime": p.time_course.end,
-            "numberOfPoints": p.time_course.points, "selections": self.selection()}))
+            "numberOfPoints": p.time_course.points, "selections": self.selection(), "integrator": p.time_course.solver}))
     }
 
     /// One export's bytes, made on a worker thread.

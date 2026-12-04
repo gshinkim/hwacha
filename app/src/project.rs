@@ -9,9 +9,13 @@ pub fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
-pub struct TimeCourseSettings { pub start: f64, pub end: f64, pub points: usize, pub reset: bool }
+pub struct TimeCourseSettings {
+    pub start: f64, pub end: f64, pub points: usize, pub reset: bool,
+    /// the ODE integrator's settings (Time Course and Parameter Scan share them)
+    pub solver: hwacha_engine::IntegratorSettings,
+}
 impl Default for TimeCourseSettings {
-    fn default() -> Self { TimeCourseSettings { start: 0.0, end: 20.0, points: 200, reset: true } }
+    fn default() -> Self { TimeCourseSettings { start: 0.0, end: 20.0, points: 200, reset: true, solver: Default::default() } }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

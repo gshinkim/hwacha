@@ -13,6 +13,49 @@ pub type Values = Vec<(String, f64)>;
 #[serde(rename_all = "camelCase")]
 pub struct ScanOptions { pub varying_parameter: String, pub varying_parameter_value: f64 }
 
+/// The ODE integrator's tuning settings (roadrunner's cvode names). Defaults are the library's own.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct IntegratorSettings {
+    pub relative_tolerance: f64,
+    pub absolute_tolerance: f64,
+    /// false: the non-stiff solver
+    pub stiff: bool,
+    pub maximum_bdf_order: u32,
+    /// per output interval
+    pub maximum_num_steps: u32,
+    /// 0: no limit
+    pub maximum_time_step: f64,
+    /// 0: no limit
+    pub minimum_time_step: f64,
+    /// 0: estimated
+    pub initial_time_step: f64,
+}
+impl Default for IntegratorSettings {
+    fn default() -> Self {
+        let s = roadrunner_nitro::rr::Solver::integrator("cvode").expect("cvode integrator");
+        IntegratorSettings {
+            relative_tolerance: s.num("relative_tolerance"), absolute_tolerance: s.num("absolute_tolerance"),
+            stiff: s.num("stiff") != 0.0, maximum_bdf_order: s.num("maximum_bdf_order") as u32,
+            maximum_num_steps: s.num("maximum_num_steps") as u32, maximum_time_step: s.num("maximum_time_step"),
+            minimum_time_step: s.num("minimum_time_step"), initial_time_step: s.num("initial_time_step"),
+        }
+    }
+}
+impl IntegratorSettings {
+    /// Set every value on `rr`'s integrator (a session reuses its model, so unset values must not linger).
+    pub fn apply(&self, rr: &mut RoadRunner) -> Result<(), Error> {
+        let i = rr.integrator_mut();
+        for (k, v) in [
+            ("relative_tolerance", Value::Double(self.relative_tolerance)), ("absolute_tolerance", Value::Double(self.absolute_tolerance)),
+            ("stiff", Value::Bool(self.stiff)), ("maximum_bdf_order", Value::Int(self.maximum_bdf_order as i64)),
+            ("maximum_num_steps", Value::Int(self.maximum_num_steps as i64)), ("maximum_time_step", Value::Double(self.maximum_time_step)),
+            ("minimum_time_step", Value::Double(self.minimum_time_step)), ("initial_time_step", Value::Double(self.initial_time_step)),
+        ] { i.set(k, v).map_err(Error::value)?; }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Stochastic { pub replicates: usize, pub seed: u64 }
@@ -35,12 +78,15 @@ pub struct TimeCourseRequest {
     pub parameter_scan_options: Option<ScanOptions>,
     #[serde(default)]
     pub stochastic: Option<Stochastic>,
+    /// ODE runs only (Gillespie ignores it)
+    #[serde(default)]
+    pub integrator: IntegratorSettings,
 }
 fn yes() -> bool { true }
 impl Default for TimeCourseRequest {
     fn default() -> Self {
         TimeCourseRequest { start_time: 0.0, end_time: 10.0, number_of_points: 101, selection_list: vec![], reset_initial_conditions: true,
-                            variable_values: vec![], parameter_scan_options: None, stochastic: None }
+                            variable_values: vec![], parameter_scan_options: None, stochastic: None, integrator: Default::default() }
     }
 }
 
@@ -238,6 +284,7 @@ impl Session {
         }
         if p.reset_initial_conditions { self.reset()?; }
         self.apply(&p.variable_values, &p.parameter_scan_options)?;
+        p.integrator.apply(self.model(None)?)?;
         let sel = time_first(&p.selection_list);
         let rows = grid(self.model(None)?, p, &sel)?;
         Ok(TimeCourse { column_names: sel, rows, ..Default::default() })
