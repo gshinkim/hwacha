@@ -92,7 +92,42 @@ impl Default for TimeCourseRequest {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct SteadyStateRequest { pub variable_values: Values, pub parameter_scan_options: Option<ScanOptions> }
+pub struct SteadyStateRequest { pub variable_values: Values, pub parameter_scan_options: Option<ScanOptions>, pub solver: SteadyStateSettings }
+
+/// The steady-state solver and its relative tolerance (roadrunner's names; the tolerance applies to nleq1/nleq2,
+/// the newton solvers have none). Defaults are the chosen solver's own. The library's other steady-state
+/// settings are left at their defaults: when a solve fails, its own last-resort solver runs whatever they say.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SteadyStateSettings {
+    /// one of roadrunner_nitro's STEADY_STATE_SOLVERS
+    pub solver: String,
+    pub relative_tolerance: f64,
+}
+impl Default for SteadyStateSettings {
+    /// nleq2: roadrunner's default steady-state solver
+    fn default() -> Self { SteadyStateSettings::for_solver("nleq2") }
+}
+impl SteadyStateSettings {
+    /// `solver`'s own defaults (nleq2's for an unknown name).
+    pub fn for_solver(solver: &str) -> Self {
+        use roadrunner_nitro::rr::Solver;
+        let nleq2 = Solver::steady_state("nleq2").unwrap();
+        let s = Solver::steady_state(solver).unwrap_or_else(|| nleq2.clone());
+        let rtol = if s.name.starts_with("nleq") { &s } else { &nleq2 };
+        SteadyStateSettings { solver: s.name.to_string(), relative_tolerance: rtol.num("relative_tolerance") }
+    }
+    /// whether `relative_tolerance` applies (the nleq solvers)
+    pub fn has_tolerance(&self) -> bool { self.solver.starts_with("nleq") }
+    /// Choose the solver on `rr` and set its tolerance (a session reuses its model).
+    pub fn apply(&self, rr: &mut RoadRunner) -> Result<(), Error> {
+        rr.set_steady_state_solver(&self.solver).map_err(Error::value)?;
+        if self.has_tolerance() {
+            rr.steady_state_solver_mut().set("relative_tolerance", Value::Double(self.relative_tolerance)).map_err(Error::value)?;
+        }
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -294,6 +329,7 @@ impl Session {
         self.model(source)?;
         self.reset()?;
         self.apply(&p.variable_values, &p.parameter_scan_options)?;
+        p.solver.apply(self.model(None)?)?;
         let rr = self.model(None)?;
         let value = rr.steady_state()?;
         let (nf, nr) = (rr.floating_ids().len(), rr.reaction_ids().len());

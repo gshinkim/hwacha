@@ -151,10 +151,10 @@ pub fn steady_state(ctx: &Ctx, source: &str, req: &SteadyStateRequest) -> Result
 /// One run per value; stops early (keeping what is done) when cancelled.
 pub fn scan(ctx: &Ctx, source: &str, base: &TimeCourseRequest, param: &str, values: &[f64], steady: bool) -> Result<Outcome, Error> {
     let settings = crate::project::ScanSettings { parameter: param.into(), steady, ..Default::default() };
-    Ok(run_scan(ctx, source, base.clone(), &settings, values, false, None)?.0)
+    Ok(run_scan(ctx, source, base.clone(), &settings, &Default::default(), values, false, None)?.0)
 }
 
-pub(crate) fn run_scan(ctx: &Ctx, source: &str, mut base: TimeCourseRequest, settings: &crate::project::ScanSettings, values: &[f64], record: bool, replay: Option<&str>) -> Result<(Outcome, Option<String>), Error> {
+pub(crate) fn run_scan(ctx: &Ctx, source: &str, mut base: TimeCourseRequest, settings: &crate::project::ScanSettings, solver: &hwacha_engine::SteadyStateSettings, values: &[f64], record: bool, replay: Option<&str>) -> Result<(Outcome, Option<String>), Error> {
     default_selection(ctx, source, &mut base)?;
     let (param, steady) = (settings.parameter.as_str(), settings.steady);
     let mut session = ctx.session();
@@ -165,7 +165,7 @@ pub(crate) fn run_scan(ctx: &Ctx, source: &str, mut base: TimeCourseRequest, set
         if ctx.cancelled() { break; }
         let opt = Some(ScanOptions { varying_parameter: param.into(), varying_parameter_value: v });
         if steady {
-            let ss = session.steady_state(Some(source), &SteadyStateRequest { variable_values: base.variable_values.clone(), parameter_scan_options: opt })?;
+            let ss = session.steady_state(Some(source), &SteadyStateRequest { variable_values: base.variable_values.clone(), parameter_scan_options: opt, solver: solver.clone() })?;
             let pick: Vec<&hwacha_engine::Named> = ss.concentrations.iter().filter(|c| base.selection_list.is_empty() || base.selection_list.contains(&c.name)).collect();
             if table.columns.is_empty() { table.columns = std::iter::once(label.to_string()).chain(pick.iter().map(|c| c.name.clone())).collect(); }
             table.rows.push(std::iter::once(v).chain(pick.iter().map(|c| c.value)).collect());

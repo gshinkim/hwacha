@@ -67,7 +67,7 @@ fn chain_time_course_and_steady_state() {
     assert!(cc.rows == ["S1"] && cc.columns == ["J1", "J2"] && (cc.values[0][0] - 1.0).abs() < 1e-4 && (cc.values[0][1] + 1.0).abs() < 1e-4);
     let el = &ss.elasticities;
     assert!(el.rows == ["J1", "J2"] && el.columns == ["S1"] && (el.values[1][0] - 1.0).abs() < 1e-6);
-    let ss = s.steady_state(None, &SteadyStateRequest { variable_values: vv("k1", 1.0), parameter_scan_options: scan("k2", 0.5) }).unwrap();
+    let ss = s.steady_state(None, &SteadyStateRequest { variable_values: vv("k1", 1.0), parameter_scan_options: scan("k2", 0.5), ..Default::default() }).unwrap();
     assert!((ss.concentrations[0].value - 20.0).abs() < 1e-6);
 }
 

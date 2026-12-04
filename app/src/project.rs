@@ -75,6 +75,9 @@ pub struct RunSettings {
     pub stochastic: Option<StochasticRunSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continuation: Option<String>,
+    /// the steady-state solver settings of a Steady State run or steady-state scan
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steady_state: Option<hwacha_engine::SteadyStateSettings>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -99,6 +102,8 @@ impl HistoryEntry {
 pub struct Project {
     pub id: String, pub name: String, pub created: u64, pub updated: u64, pub model: String,
     pub time_course: TimeCourseSettings, pub scan: ScanSettings,
+    /// the steady-state solver's settings (Steady State and steady-state scans share them)
+    pub steady_state: hwacha_engine::SteadyStateSettings,
     pub stochastic: crate::workspaces::stochastic::Settings,
     /// plotted variables (UI names); empty = all floating species
     pub selection: Vec<String>, pub x_axis: String,
@@ -135,7 +140,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Project { id: String::new(), name: String::new(), created: 0, updated: 0, model: STARTER.into(), time_course: Default::default(),
-                  scan: Default::default(), stochastic: Default::default(), selection: vec![], x_axis: "time".into(), sliders: vec![], history: vec![],
+                  scan: Default::default(), steady_state: Default::default(), stochastic: Default::default(), selection: vec![], x_axis: "time".into(), sliders: vec![], history: vec![],
                   line_width: 2.0, colors: Default::default(), line_styles: Default::default(), y_fixed: false, y_min: 0.0, y_max: 1.0, axis_titles: Default::default(), log_x: false, log_y: false, grid: true, grid_strength: 1.0, grid_x: true, grid_y: true, grid_minor_x: true, grid_minor_y: true, scan_colors: 0, datasets: vec![], data: None, _legacy_no_slider: None, workspaces: Default::default() }
     }
 }
