@@ -71,6 +71,17 @@ fn chain_time_course_and_steady_state() {
     assert!((ss.concentrations[0].value - 20.0).abs() < 1e-6);
 }
 
+/// Sliders send parameters and init(...) values together; an init value set after a parameter
+/// must not reset that parameter (the init value makes roadrunner reset the model).
+#[test]
+fn init_value_keeps_parameters_set_with_it() {
+    let mut s = Session::new();
+    let values: Values = vec![("k2".into(), 0.5), ("init([X0])".into(), 20.0)];
+    let r = s.time_course(Some(ANT), &TimeCourseRequest { variable_values: values, ..tc(&["S1"]) }, &NO).unwrap();
+    // S1 -> k1*X0/k2 = 0.5*20/0.5 = 20 (50 if k2 were dropped)
+    assert!((last(&r)[1] - 20.0).abs() < 0.1, "{:?}", last(&r));
+}
+
 #[test]
 fn rules_events_compartment() {
     let mut s = Session::new();
