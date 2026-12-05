@@ -397,9 +397,11 @@ fn steady_settings(ui: &mut egui::Ui, fields: &mut HashMap<String, NumField>, s:
     ui.add_space(4.0);
     let w = ui.available_width();
     let mut solver = s.solver.clone();
-    ui.add(Select::new("ss_solver", &mut solver).options([
-        ("nleq2", "NLEQ2 (default)"), ("nleq1", "NLEQ1"), ("newton", "Newton (KINSOL-style)"), ("newton_linesearch", "Newton with line search (KINSOL-style)"),
-    ].map(|(k, l)| (k.to_string(), l.to_string()))).label("Solver").width(w));
+    // radio buttons, not a dropdown: a dropdown's list is a popup of its own, and clicking in it closed this one
+    ui.label("Solver");
+    for (k, l) in [("nleq2", "NLEQ2 (default)"), ("nleq1", "NLEQ1"), ("newton", "Newton (KINSOL-style)"), ("newton_linesearch", "Newton with line search (KINSOL-style)")] {
+        ui.radio_value(&mut solver, k.to_string(), l);
+    }
     // each solver has its own defaults: start from them
     if solver != s.solver { *s = hwacha_engine::SteadyStateSettings::for_solver(&solver); fields.retain(|k, _| !k.starts_with("steady.")); }
     if s.has_tolerance() {
