@@ -569,6 +569,7 @@ impl State {
             variable_values: p.sliders.iter().filter(|s| s.value != s.model_value).map(|s| (s.name.clone(), s.value)).collect(),
             parameter_scan_options: None,
             stochastic: None,
+            integrator: tc.solver.clone(),
         }
     }
 
@@ -600,6 +601,7 @@ impl State {
             time_course: p.time_course.clone(), sliders: p.sliders.clone(),
             selection: p.selection.clone(), x_axis: p.x_axis.clone(), trajectory: self.traj.clone(),
             scan: (task == Task::Scan).then(|| p.scan.clone()), stochastic: None, continuation: None,
+            steady_state: (task == Task::Steady || task == Task::Scan && p.scan.steady).then(|| p.steady_state.clone()),
         };
         settings.time_course.reset = req.reset_initial_conditions;
         self.run_error = None;
@@ -625,16 +627,17 @@ impl State {
                 self.runner.spawn(move |c| stochastic::run(c, &src, req, stochastic::TRACES, events).map(RunOutput::Stochastic))
             }
             Task::Steady => {
-                let r = hwacha_engine::SteadyStateRequest { variable_values: req.variable_values.clone(), parameter_scan_options: None };
+                let r = hwacha_engine::SteadyStateRequest { variable_values: req.variable_values.clone(), parameter_scan_options: None, solver: p.steady_state.clone() };
                 self.runner.spawn(move |c| sim::steady_state(c, &src, &r).map(|o| RunOutput::Deterministic(o, None)))
             }
             Task::Scan => {
                 let s = p.scan.clone();
+                let steady = p.steady_state.clone();
                 let values = if s.use_list { sim::parse_list(&s.list) } else { sim::scan_values(s.min, s.max, s.count, s.log) };
                 let values = match values { Ok(v) => v, Err(e) => { self.run_error = Some((Task::Scan, e.clone())); self.error("Parameter scan not started", e); return; } };
                 if s.steady { req.selection_list = self.selection(); }
                 let state = self.take_continuation(task, s.steady || req.reset_initial_conditions);
-                self.runner.spawn(move |c| sim::run_scan(c, &src, req, &s, &values, true, state.as_deref())
+                self.runner.spawn(move |c| sim::run_scan(c, &src, req, &s, &steady, &values, true, state.as_deref())
                     .map(|(o, state)| RunOutput::Deterministic(o, state)))
             }
             Task::History => unreachable!(),
@@ -833,6 +836,7 @@ impl State {
                         p.time_course = s.time_course;
                     }
                     if let Some(scan) = s.scan { p.scan = scan; }
+                    if let Some(ss) = s.steady_state { p.steady_state = ss; }
                     self.traj = s.trajectory;
                     continuation = s.continuation.map(|state| (task, state));
                     self.task = task;
@@ -895,7 +899,7 @@ impl State {
                     "fixedGrid": run.fixed_grid}, "values": values}));
         }
         (&self.editor.text, json!({"startTime": p.time_course.start, "endTime": p.time_course.end,
-            "numberOfPoints": p.time_course.points, "selections": self.selection()}))
+            "numberOfPoints": p.time_course.points, "selections": self.selection(), "integrator": p.time_course.solver}))
     }
 
     /// One export's bytes, made on a worker thread.

@@ -61,7 +61,7 @@ impl Settings {
         } else {
             self.seed.trim().parse::<u64>().map_err(|_| "Seed must be a whole number (or tick Random seed)")?
         };
-        Ok((TimeCourseSettings { start, end, points, reset: true }, StochasticRunSettings { repeats: runs, fixed_grid: self.fixed_grid, seed }))
+        Ok((TimeCourseSettings { start, end, points, reset: true, ..Default::default() }, StochasticRunSettings { repeats: runs, fixed_grid: self.fixed_grid, seed }))
     }
 
     pub(crate) fn restore(&mut self, time: &TimeCourseSettings, run: &StochasticRunSettings) {

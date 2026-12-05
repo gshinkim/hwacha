@@ -352,6 +352,100 @@ pub(crate) fn plot_styled(ui: &mut egui::Ui, id: &str, x: &str, y: &str, series:
     r
 }
 
+/// The "Simulation" heading, with the Solver settings gear at its right (`gear`) when the panel runs the ODE solver.
+/// The gear carries a dot while any setting differs from the default, so changed settings are never out of sight.
+fn simulation_heading(ui: &mut egui::Ui, fields: &mut HashMap<String, NumField>, solver: &mut hwacha_engine::IntegratorSettings, gear: bool) {
+    if !gear { return section(ui, "Simulation"); }
+    let default = hwacha_engine::IntegratorSettings::default();
+    let changed = *solver != default;
+    let tip = if changed { "Solver settings (changed from the defaults)" } else { "Solver settings: tolerances and step sizes" };
+    gear_heading(ui, "Simulation", changed, tip, |ui| solver_settings(ui, fields, solver, &default));
+}
+
+/// A panel heading with the steady-state solver's gear at its right (Steady State, and steady-state scans).
+fn steady_heading(ui: &mut egui::Ui, title: &str, fields: &mut HashMap<String, NumField>, solver: &mut hwacha_engine::SteadyStateSettings) {
+    let default = hwacha_engine::SteadyStateSettings::default();
+    let changed = *solver != default;
+    let tip = if changed { "Steady-state solver settings (changed from the defaults)" } else { "Steady-state solver settings" };
+    gear_heading(ui, title, changed, tip, |ui| steady_settings(ui, fields, solver, &default));
+}
+
+/// A section heading with a settings gear at its right that opens `popover` beside it. The gear carries a dot
+/// while `changed`, so settings that differ from the defaults are never out of sight.
+fn gear_heading(ui: &mut egui::Ui, title: &str, changed: bool, tip: &str, popover: impl FnOnce(&mut egui::Ui)) {
+    let pal = Theme::current(ui.ctx()).palette;
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(title).strong().size(12.0).color(pal.text_muted));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let b = ui.add(Button::icon(glyphs::SETTINGS, tip).outline());
+            if changed { ui.painter().circle_filled(b.rect.right_top() + egui::vec2(-4.0, 4.0), 3.5, pal.focus); }
+            egui::Popup::from_toggle_button_response(&b)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .align(egui::RectAlign::RIGHT_START)
+                .show(popover);
+        });
+    });
+}
+
+/// The steady-state solver popover: which solver, and its relative tolerance (nleq1/nleq2 only).
+fn steady_settings(ui: &mut egui::Ui, fields: &mut HashMap<String, NumField>, s: &mut hwacha_engine::SteadyStateSettings, d: &hwacha_engine::SteadyStateSettings) {
+    let pal = Theme::current(ui.ctx()).palette;
+    ui.set_width(260.0);
+    ui.label(RichText::new("Steady-state solver").strong());
+    ui.label(RichText::new("Used by Steady State and steady-state parameter scans. Applied from the next run.").small().color(pal.text_muted));
+    ui.add_space(4.0);
+    let w = ui.available_width();
+    let mut solver = s.solver.clone();
+    // radio buttons, not a dropdown: a dropdown's list is a popup of its own, and clicking in it closed this one
+    ui.label("Solver");
+    for (k, l) in [("nleq2", "NLEQ2-like (default)"), ("nleq1", "NLEQ1-like"), ("newton", "Newton (KINSOL-like)"), ("newton_linesearch", "Newton with line search (KINSOL-like)")] {
+        ui.radio_value(&mut solver, k.to_string(), l);
+    }
+    // each solver has its own defaults: start from them
+    if solver != s.solver { *s = hwacha_engine::SteadyStateSettings::for_solver(&solver); fields.retain(|k, _| !k.starts_with("steady.")); }
+    if s.has_tolerance() {
+        num_field(ui, fields, "steady.rtol", "Relative tolerance", w, &mut s.relative_tolerance, false,
+                  |v| if v > 0.0 && v.is_finite() { Ok(()) } else { Err("Must be above 0".into()) });
+    } else {
+        ui.label(RichText::new("The Newton solvers use their own fixed tolerance.").small().color(pal.text_muted));
+    }
+    ui.add_space(4.0);
+    if ui.add(Button::icon_text(glyphs::REFRESH, "Restore defaults").outline().enabled(s != d)).clicked() {
+        *s = d.clone();
+        fields.retain(|k, _| !k.starts_with("steady."));
+    }
+}
+
+/// The Solver settings popover: the ODE integrator's tolerances, method and step limits.
+fn solver_settings(ui: &mut egui::Ui, fields: &mut HashMap<String, NumField>, s: &mut hwacha_engine::IntegratorSettings, d: &hwacha_engine::IntegratorSettings) {
+    let pal = Theme::current(ui.ctx()).palette;
+    ui.set_width(240.0);
+    ui.label(RichText::new("Solver settings").strong());
+    ui.label(RichText::new("Used by Time Course and Parameter Scan. Applied from the next run.").small().color(pal.text_muted));
+    ui.add_space(4.0);
+    let w = ui.available_width();
+    let positive = |v: f64| if v > 0.0 && v.is_finite() { Ok(()) } else { Err("Must be above 0".to_string()) };
+    let at_least_0 = |v: f64| if v >= 0.0 && v.is_finite() { Ok(()) } else { Err("Must be 0 or more".to_string()) };
+    num_field(ui, fields, "solver.rtol", "Relative tolerance", w, &mut s.relative_tolerance, false, positive);
+    num_field(ui, fields, "solver.atol", "Absolute tolerance", w, &mut s.absolute_tolerance, false, positive);
+    ui.add(Checkbox::new(&mut s.stiff, "Stiff solver (BDF)")).on_hover_text("Off: the non-stiff solver (Rodas4)");
+    let mut order = s.maximum_bdf_order as f64;
+    if num_field(ui, fields, "solver.order", "Maximum BDF order", w, &mut order, true,
+                 |v| if (1.0..=5.0).contains(&v) { Ok(()) } else { Err("Must be 1 to 5".into()) }) { s.maximum_bdf_order = order as u32; }
+    let mut steps = s.maximum_num_steps as f64;
+    if num_field(ui, fields, "solver.steps", "Maximum steps per output interval", w, &mut steps, true,
+                 |v| if (1.0..=1e9).contains(&v) { Ok(()) } else { Err("Must be 1 to 1,000,000,000".into()) }) { s.maximum_num_steps = steps as u32; }
+    num_field(ui, fields, "solver.hmax", "Maximum step size (0: no limit)", w, &mut s.maximum_time_step, false, at_least_0);
+    num_field(ui, fields, "solver.hmin", "Minimum step size (0: no limit)", w, &mut s.minimum_time_step, false, at_least_0);
+    num_field(ui, fields, "solver.h0", "Initial step size (0: estimated)", w, &mut s.initial_time_step, false, at_least_0);
+    ui.add_space(4.0);
+    if ui.add(Button::icon_text(glyphs::REFRESH, "Restore defaults").outline().enabled(s != d)).clicked() {
+        *s = d.clone();
+        fields.retain(|k, _| !k.starts_with("solver."));
+    }
+}
+
 fn section(ui: &mut egui::Ui, text: &str) {
     ui.add_space(6.0);
     ui.label(RichText::new(text).strong().size(12.0).color(Theme::current(ui.ctx()).palette.text_muted));
@@ -388,7 +482,7 @@ impl State {
                 self.y_axis(ui, true);
             }
             Task::Steady => {
-                section(ui, "Steady state");
+                if let Some(p) = &mut self.project { steady_heading(ui, "Steady state", &mut self.fields, &mut p.steady_state); }
                 ui.label(RichText::new("Finds the steady state from the model's starting values (with slider values applied), then the eigenvalues, Jacobian and control coefficients.").color(pal.text_muted));
             }
             Task::Scan => self.scan_panel(ui),
@@ -399,7 +493,7 @@ impl State {
     fn time_fields(&mut self, ui: &mut egui::Ui, key: &str) {
         let Some(p) = &mut self.project else { return };
         let tc = &mut p.time_course;
-        if key == "tc" { section(ui, "Simulation"); }
+        if key == "tc" { simulation_heading(ui, &mut self.fields, &mut tc.solver, true); }
         let w = ((ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0).floor();
         let (start, end) = (tc.start, tc.end);
         ui.horizontal_top(|ui| {
@@ -482,7 +576,9 @@ impl State {
         let set = self.info.as_ref().map(sim::settable).unwrap_or_default();
         {
             let Some(p) = &mut self.project else { return };
-            section(ui, "Simulation");
+            // the solver the scan runs: the ODE one (shared with Time Course) or the steady-state one (shared with Steady State)
+            if p.scan.steady { steady_heading(ui, "Simulation", &mut self.fields, &mut p.steady_state); }
+            else { simulation_heading(ui, &mut self.fields, &mut p.time_course.solver, true); }
             let mut mode = p.scan.steady as usize;
             ui.add(SegmentedControl::new(&mut mode, ["Time Course", "Steady State"]).fill().id_salt("scanmode"));
             p.scan.steady = mode == 1;
