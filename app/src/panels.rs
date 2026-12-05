@@ -399,7 +399,7 @@ fn steady_settings(ui: &mut egui::Ui, fields: &mut HashMap<String, NumField>, s:
     let mut solver = s.solver.clone();
     // radio buttons, not a dropdown: a dropdown's list is a popup of its own, and clicking in it closed this one
     ui.label("Solver");
-    for (k, l) in [("nleq2", "NLEQ2 (default)"), ("nleq1", "NLEQ1"), ("newton", "Newton (KINSOL-style)"), ("newton_linesearch", "Newton with line search (KINSOL-style)")] {
+    for (k, l) in [("nleq2", "NLEQ2-like (default)"), ("nleq1", "NLEQ1-like"), ("newton", "Newton (KINSOL-like)"), ("newton_linesearch", "Newton with line search (KINSOL-like)")] {
         ui.radio_value(&mut solver, k.to_string(), l);
     }
     // each solver has its own defaults: start from them
