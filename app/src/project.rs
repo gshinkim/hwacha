@@ -176,9 +176,11 @@ pub struct Settings {
     pub splitters: std::collections::BTreeMap<String, f32>,
     /// Graph options background for 2D/3D plots and exports. Same setting previously edited in Preferences.
     pub plot_bg: Option<[u8; 3]>,
+    /// Error and status messages in the bottom-left corner instead of the bottom-right.
+    pub messages_left: bool,
 }
 impl Default for Settings {
-    fn default() -> Self { Settings { light: false, dark_theme: DarkTheme::default(), light_theme: LightTheme::default(), last_project: None, show_sliders: false, editor_font: 13.0, auto_simulate: false, text_font: 13.0, ai_font: 16.0, chat_height: 0.0, splitters: Default::default(), plot_bg: None } }
+    fn default() -> Self { Settings { light: false, dark_theme: DarkTheme::default(), light_theme: LightTheme::default(), last_project: None, show_sliders: false, editor_font: 13.0, auto_simulate: false, text_font: 13.0, ai_font: 16.0, chat_height: 0.0, splitters: Default::default(), plot_bg: None, messages_left: false } }
 }
 
 /// Summary row for the start screen.

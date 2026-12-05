@@ -333,7 +333,7 @@ impl HwachaApp {
         #[cfg(not(feature = "assistant"))]
         let _ = dock;
         st.overlays(ui.ctx());
-        Toasts::new().render(ui.ctx());
+        Toasts::new().anchor(if st.settings.messages_left { egui::Align2::LEFT_BOTTOM } else { egui::Align2::RIGHT_BOTTOM }).render(ui.ctx());
 
         // §8: steady state lands on its tab; a time course keeps the results tab unless that is Steady State
         if let Some(t) = st.take_focus_tab() {
@@ -1222,6 +1222,13 @@ impl State {
                 ui.label("Light theme");
                 ui.radio_value(&mut self.settings.light_theme, LightTheme::Frost, "Frost");
                 ui.radio_value(&mut self.settings.light_theme, LightTheme::Paper, "Paper");
+                ui.end_row();
+            });
+            ui.separator();
+            egui::Grid::new("message_side").show(ui, |ui| {
+                ui.label("Messages").on_hover_text("Where error and status messages appear");
+                ui.radio_value(&mut self.settings.messages_left, true, "Bottom left");
+                ui.radio_value(&mut self.settings.messages_left, false, "Bottom right");
                 ui.end_row();
             });
             ui.separator();
